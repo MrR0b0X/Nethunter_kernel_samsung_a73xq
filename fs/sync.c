@@ -11,6 +11,7 @@
 #include <linux/export.h>
 #include <linux/namei.h>
 #include <linux/sched.h>
+#include <linux/sched/xacct.h>
 #include <linux/writeback.h>
 #include <linux/syscalls.h>
 #include <linux/linkage.h>
@@ -208,6 +209,7 @@ static int do_fsync(unsigned int fd, int datasync)
 	if (fd_empty(f))
 		return -EBADF;
 
+	inc_syscfs(current);
 	return vfs_fsync(fd_file(f), datasync);
 }
 

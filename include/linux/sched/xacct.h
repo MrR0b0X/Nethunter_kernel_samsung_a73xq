@@ -46,4 +46,11 @@ static inline void inc_syscw(struct task_struct *tsk)
 }
 #endif
 
+static inline void inc_syscfs(struct task_struct *tsk)
+{
+#ifdef CONFIG_UID_SYS_STATS
+	tsk->ioac.syscfs++;
+#endif
+}
+
 #endif /* _LINUX_SCHED_XACCT_H */

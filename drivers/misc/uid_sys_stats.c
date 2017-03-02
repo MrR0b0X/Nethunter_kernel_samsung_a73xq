@@ -355,6 +355,7 @@ static void __add_uid_io_stats(struct uid_entry *uid_entry,
 	io_slot->write_bytes += compute_write_bytes(ioac);
 	io_slot->rchar += ioac->rchar;
 	io_slot->wchar += ioac->wchar;
+	io_slot->fsync += ioac->syscfs;
 }
 
 static void add_uid_io_stats(struct uid_entry *uid_entry,
@@ -379,6 +380,7 @@ static void collect_task_io_stats(struct io_stats *io, struct task_struct *t)
 		io->write_bytes += compute_write_bytes(&t->ioac);
 		io->rchar += READ_ONCE(t->ioac.rchar);
 		io->wchar += READ_ONCE(t->ioac.wchar);
+		io->fsync += READ_ONCE(t->ioac.syscfs);
 	}
 }
 

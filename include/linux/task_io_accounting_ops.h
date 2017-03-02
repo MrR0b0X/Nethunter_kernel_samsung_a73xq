@@ -97,6 +97,9 @@ static inline void task_chr_io_accounting_add(struct task_io_accounting *dst,
 	dst->wchar += src->wchar;
 	dst->syscr += src->syscr;
 	dst->syscw += src->syscw;
+#ifdef CONFIG_UID_SYS_STATS
+	dst->syscfs += src->syscfs;
+#endif
 }
 #else
 static inline void task_chr_io_accounting_add(struct task_io_accounting *dst,
