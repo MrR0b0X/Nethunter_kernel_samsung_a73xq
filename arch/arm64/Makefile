@@ -185,6 +185,25 @@ $(BOOT_TARGETS): vmlinux
 Image.%: Image
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
+ifeq ($(CONFIG_ARCH_QCOM),y)
+DTBO_VARIANT ?= a73xq-eur-open
+dtbo-revisions-a52sxq-chn-tw := 00 01 02
+dtbo-revisions-a52sxq-eur-open := 00 01 02
+dtbo-revisions-a52sxq-kor-single := 00 01 02
+dtbo-revisions-a73xq-eur-open := 00 02
+dtbo-revisions-m52xq-cis-ser := 00 01 02 03 05
+dtbo-revisions-m52xq-eur-open := 00 01 02 03 05
+dtbo-revisions-m52xq-swa-ins := 00 01 02 03 05
+samsung-dtbo-files := $(foreach rev,$(dtbo-revisions-$(DTBO_VARIANT)),\
+	qcom/sm7325-samsung-$(DTBO_VARIANT)-r$(rev).dtbo)
+
+PHONY += dtbo.img
+dtbo.img: $(samsung-dtbo-files)
+	$(if $(samsung-dtbo-files),,$(error Unknown DTBO_VARIANT '$(DTBO_VARIANT)'))
+	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@ \
+		dtbo-files="$(addprefix $(boot)/dts/,$^)"
+endif
+
 ifeq ($(CONFIG_COMPRESSED_INSTALL),y)
  DEFAULT_KBUILD_IMAGE = $(KBUILD_IMAGE)
 else

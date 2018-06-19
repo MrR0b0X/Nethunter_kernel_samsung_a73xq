@@ -17,7 +17,7 @@
 OBJCOPYFLAGS_Image :=-O binary -R .note -R .note.gnu.build-id -R .comment -S
 
 targets := Image Image.bz2 Image.gz Image.lz4 Image.lzma Image.lzo \
-	Image.zst Image.xz image.fit
+	Image.zst Image.xz image.fit dtbo.img
 
 $(obj)/Image: vmlinux FORCE
 	$(call if_changed,objcopy)
@@ -45,6 +45,13 @@ $(obj)/Image.xz: $(obj)/Image FORCE
 
 $(obj)/image.fit: $(obj)/Image $(obj)/dts/dtbs-list FORCE
 	$(call if_changed,fit)
+
+quiet_cmd_mkdtboimg = DTBOIMG $@
+      cmd_mkdtboimg = mkdtimg create $@ \
+			 --page_size=4096 $(dtbo-files)
+
+$(obj)/dtbo.img: $(dtbo-files) FORCE
+	$(call if_changed,mkdtboimg)
 
 EFI_ZBOOT_PAYLOAD	:= Image
 EFI_ZBOOT_BFD_TARGET	:= elf64-littleaarch64
