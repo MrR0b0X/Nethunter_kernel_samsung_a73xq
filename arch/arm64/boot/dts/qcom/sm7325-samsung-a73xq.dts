@@ -23,7 +23,7 @@
 	qcom,board-id = <34 0>;
 
 	chosen {
-		bootargs = "quiet";
+		bootargs = "quiet noirqdebug";
 	};
 
 	aliases {
