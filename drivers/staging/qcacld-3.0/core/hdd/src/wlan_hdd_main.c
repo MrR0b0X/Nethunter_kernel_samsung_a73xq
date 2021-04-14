@@ -34,6 +34,7 @@
 #include <linux/etherdevice.h>
 #include <linux/firmware.h>
 #include <linux/kernel.h>
+#include <linux/mutex.h>
 #include <wlan_hdd_tx_rx.h>
 #include <wni_api.h>
 #include <wlan_hdd_cfg.h>
@@ -252,6 +253,10 @@ static unsigned int dev_num = 1;
 static struct cdev wlan_hdd_state_cdev;
 static struct class *class;
 static dev_t device;
+static bool hdd_loaded;
+#ifndef FEATURE_WLAN_RESIDENT_DRIVER
+static DEFINE_MUTEX(wlan_load_lock);
+#endif
 #if defined (SEC_READ_MACADDR_SYSFS) || defined (SEC_WRITE_VERSION_IN_SYSFS) || defined (SEC_WRITE_SOFTAP_INFO_IN_SYSFS) || defined (SEC_CONFIG_PSM_SYSFS)
 void hdd_sysfs_update_driver_status(int32_t status);
 #endif /* SEC_READ_MACADDR_SYSFS || SEC_WRITE_VERSION_IN_SYSFS || SEC_WRITE_SOFTAP_INFO_IN_SYSFS || SEC_CONFIG_PSM_SYSFS */
@@ -266,32 +271,6 @@ static int sec_hw_dbs_capable = 0;
 #endif //SEC_CONFIG_SUPPORT_MIMO
 static uint16_t sec_max_station = 0;
 #endif //SEC_WRITE_SOFTAP_INFO_IN_SYSFS
-#ifndef MODULE
-static struct gwlan_loader *wlan_loader;
-static ssize_t wlan_boot_cb(struct kobject *kobj,
-			    struct kobj_attribute *attr,
-			    const char *buf, size_t count);
-struct gwlan_loader {
-	bool loaded_state;
-	struct kobject *boot_wlan_obj;
-	struct attribute_group *attr_group;
-};
-
-static struct kobj_attribute wlan_boot_attribute =
-	__ATTR(boot_wlan, 0220, NULL, wlan_boot_cb);
-
-static struct attribute *attrs[] = {
-	&wlan_boot_attribute.attr,
-	NULL,
-};
-#define MODULE_INITIALIZED 1
-
-#ifdef MULTI_IF_NAME
-#define WLAN_LOADER_NAME "boot_" MULTI_IF_NAME
-#else
-#define WLAN_LOADER_NAME "boot_wlan"
-#endif
-#endif
 
 /* the Android framework expects this param even though we don't use it */
 #define BUF_LEN 20
@@ -17057,34 +17036,39 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 						size_t count,
 						loff_t *f_pos)
 {
-	char buf[3];
-	static const char wlan_off_str[] = "OFF";
-	static const char wlan_on_str[] = "ON";
-	int ret;
+	char buf[5];
 	unsigned long rc;
 	struct hdd_context *hdd_ctx;
-	bool turning_on = false;
 
-	if (copy_from_user(buf, user_buf, 3)) {
-		pr_err("Failed to read buffer\n");
+	if (!count || count >= sizeof(buf))
 		return -EINVAL;
-	}
+	if (copy_from_user(buf, user_buf, count))
+		return -EFAULT;
+	buf[count] = '\0';
 
-	if (strncmp(buf, wlan_off_str, strlen(wlan_off_str)) == 0) {
+	if (sysfs_streq(buf, "OFF")) {
 		hdd_info("Wifi turning off from UI\n");
-		hdd_inform_wifi_off();
-		goto exit;
+		if (READ_ONCE(hdd_loaded))
+			hdd_inform_wifi_off();
+		return count;
 	}
 
-	if (strncmp(buf, wlan_on_str, strlen(wlan_on_str)) == 0) {
-		hdd_info("Wifi Turning On from UI\n");
-		turning_on = true;
-	}
+	if (!sysfs_streq(buf, "ON"))
+		return -EINVAL;
 
-	if (strncmp(buf, wlan_on_str, strlen(wlan_on_str)) != 0) {
-		pr_err("Invalid value received from framework");
-		goto exit;
+	hdd_info("Wifi Turning On from UI\n");
+#ifndef FEATURE_WLAN_RESIDENT_DRIVER
+	scoped_guard(mutex, &wlan_load_lock) {
+		if (!hdd_loaded) {
+			int ret;
+
+			reinit_completion(&wlan_start_comp);
+			ret = hdd_driver_load();
+			if (ret)
+				return ret;
+		}
 	}
+#endif
 
 	hdd_info("is_driver_loaded %d is_driver_recovering %d",
 		 cds_is_driver_loaded(), cds_is_driver_recovering());
@@ -17094,8 +17078,7 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 				msecs_to_jiffies(HDD_WLAN_START_WAIT_TIME));
 		if (!rc) {
 			pr_err("Timed-out!!");
-			ret = -EINVAL;
-			return ret;
+			return -ETIMEDOUT;
 		}
 	}
 
@@ -17106,9 +17089,7 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
 	if (hdd_ctx)
 		hdd_psoc_idle_timer_stop(hdd_ctx);
-exit:
-	if (turning_on)
-		hdd_inform_wifi_on();
+	hdd_inform_wifi_on();
 
 	return count;
 }
@@ -17159,7 +17140,7 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	}
 	wlan_hdd_state_major = MAJOR(device);
 
-	class = class_create(THIS_MODULE, WLAN_MODULE_NAME);
+	class = class_create(WLAN_MODULE_NAME);
 	if (IS_ERR(class)) {
 		pr_err("wlan_hdd_state class_create error");
 		goto class_err;
@@ -17943,16 +17924,22 @@ int hdd_driver_load(void)
 
 	hdd_set_conparam(con_mode);
 
+#ifdef FEATURE_WLAN_RESIDENT_DRIVER
 	errno = wlan_hdd_state_ctrl_param_create();
 	if (errno) {
 		hdd_err("Failed to create ctrl param; errno:%d", errno);
 		goto wakelock_destroy;
 	}
+#endif
 
 	errno = pld_init();
 	if (errno) {
 		hdd_err("Failed to init PLD; errno:%d", errno);
+#ifdef FEATURE_WLAN_RESIDENT_DRIVER
 		goto param_destroy;
+#else
+		goto wakelock_destroy;
+#endif
 	}
 
 	/* driver mode pass to cnss2 platform driver*/
@@ -17972,6 +17959,7 @@ int hdd_driver_load(void)
 		goto pld_deinit;
 	}
 
+	WRITE_ONCE(hdd_loaded, true);
 	hdd_debug("%s: driver loaded", WLAN_MODULE_NAME);
 
 	return 0;
@@ -17988,11 +17976,13 @@ pld_deinit:
 	pld_deinit();
 
 	hdd_start_complete(errno);
+#ifdef FEATURE_WLAN_RESIDENT_DRIVER
 	/* Wait for any ref taken on /dev/wlan to be released */
 	while (qdf_atomic_read(&wlan_hdd_state_fops_ref))
 		;
 param_destroy:
 	wlan_hdd_state_ctrl_param_destroy();
+#endif
 wakelock_destroy:
 	qdf_wake_lock_destroy(&wlan_wake_lock);
 comp_deinit:
@@ -18083,7 +18073,10 @@ void hdd_driver_unload(void)
 
 	hdd_driver_mode_change_unregister();
 	pld_deinit();
+#ifdef FEATURE_WLAN_RESIDENT_DRIVER
 	wlan_hdd_state_ctrl_param_destroy();
+#endif
+	WRITE_ONCE(hdd_loaded, false);
 	hdd_set_conparam(0);
 	qdf_wake_lock_destroy(&wlan_wake_lock);
 	hdd_component_deinit();
@@ -18112,191 +18105,26 @@ int wlan_hdd_sec_get_psm(void)
 }
 #endif /* SEC_CONFIG_PSM_SYSFS */
 
-#ifndef MODULE
-/**
- * wlan_boot_cb() - Wlan boot callback
- * @kobj:      object whose directory we're creating the link in.
- * @attr:      attribute the user is interacting with
- * @buff:      the buffer containing the user data
- * @count:     number of bytes in the buffer
- *
- * This callback is invoked when the fs is ready to start the
- * wlan driver initialization.
- *
- * Return: 'count' on success or a negative error code in case of failure
- */
-static ssize_t wlan_boot_cb(struct kobject *kobj,
-			    struct kobj_attribute *attr,
-			    const char *buf,
-			    size_t count)
-{
-
-	if (wlan_loader->loaded_state) {
-		hdd_err("wlan driver already initialized");
-		return -EALREADY;
-	}
-
-	if (hdd_driver_load())
-		return -EIO;
-
-	wlan_loader->loaded_state = MODULE_INITIALIZED;
-
-	return count;
-}
-
-/**
- * hdd_sysfs_cleanup() - cleanup sysfs
- *
- * Return: None
- *
- */
-static void hdd_sysfs_cleanup(void)
-{
-	/* remove from group */
-	if (wlan_loader->boot_wlan_obj && wlan_loader->attr_group)
-		sysfs_remove_group(wlan_loader->boot_wlan_obj,
-				   wlan_loader->attr_group);
-
-	/* unlink the object from parent */
-	kobject_del(wlan_loader->boot_wlan_obj);
-
-	/* free the object */
-	kobject_put(wlan_loader->boot_wlan_obj);
-
-	kfree(wlan_loader->attr_group);
-	kfree(wlan_loader);
-
-	wlan_loader = NULL;
-}
-
-/**
- * wlan_init_sysfs() - Creates the sysfs to be invoked when the fs is
- * ready
- *
- * This is creates the syfs entry boot_wlan. Which shall be invoked
- * when the filesystem is ready.
- *
- * QDF API cannot be used here since this function is called even before
- * initializing WLAN driver.
- *
- * Return: 0 for success, errno on failure
- */
-static int wlan_init_sysfs(void)
-{
-	int ret = -ENOMEM;
-
-	wlan_loader = kzalloc(sizeof(*wlan_loader), GFP_KERNEL);
-	if (!wlan_loader)
-		return -ENOMEM;
-
-	wlan_loader->boot_wlan_obj = NULL;
-	wlan_loader->attr_group = kzalloc(sizeof(*(wlan_loader->attr_group)),
-					  GFP_KERNEL);
-	if (!wlan_loader->attr_group)
-		goto error_return;
-
-	wlan_loader->loaded_state = 0;
-	wlan_loader->attr_group->attrs = attrs;
-
-	wlan_loader->boot_wlan_obj = kobject_create_and_add(WLAN_LOADER_NAME,
-							    kernel_kobj);
-	if (!wlan_loader->boot_wlan_obj) {
-		hdd_err("sysfs create and add failed");
-		goto error_return;
-	}
-
-	ret = sysfs_create_group(wlan_loader->boot_wlan_obj,
-				 wlan_loader->attr_group);
-	if (ret) {
-		hdd_err("sysfs create group failed; errno:%d", ret);
-		goto error_return;
-	}
-
-	return 0;
-
-error_return:
-	hdd_sysfs_cleanup();
-
-	return ret;
-}
-
-/**
- * wlan_deinit_sysfs() - Removes the sysfs created to initialize the wlan
- *
- * Return: 0 on success or errno on failure
- */
-static int wlan_deinit_sysfs(void)
-{
-	if (!wlan_loader) {
-		hdd_err("wlan_loader is null");
-		return -EINVAL;
-	}
-
-	hdd_sysfs_cleanup();
-	return 0;
-}
-
-#endif /* MODULE */
-
-#ifdef MODULE
-/**
- * hdd_module_init() - Module init helper
- *
- * Module init helper function used by both module and static driver.
- *
- * Return: 0 for success, errno on failure
- */
 #ifdef FEATURE_WLAN_RESIDENT_DRIVER
-static int hdd_module_init(void)
+static int __init hdd_module_init(void)
 {
 	return 0;
 }
-#else
-static int hdd_module_init(void)
-{
-	if (hdd_driver_load())
-		return -EINVAL;
 
-	return 0;
+static void __exit hdd_module_exit(void)
+{
 }
-#endif
 #else
 static int __init hdd_module_init(void)
 {
-	int ret = -EINVAL;
-
-	ret = wlan_init_sysfs();
-	if (ret)
-		hdd_err("Failed to create sysfs entry");
-
-	return ret;
+	return wlan_hdd_state_ctrl_param_create();
 }
-#endif
 
-
-#ifdef MODULE
-/**
- * hdd_module_exit() - Exit function
- *
- * This is the driver exit point (invoked when module is unloaded using rmmod)
- *
- * Return: None
- */
-#ifdef FEATURE_WLAN_RESIDENT_DRIVER
 static void __exit hdd_module_exit(void)
 {
-}
-#else
-static void __exit hdd_module_exit(void)
-{
-	hdd_driver_unload();
-}
-#endif
-#else
-static void __exit hdd_module_exit(void)
-{
-	hdd_driver_unload();
-	wlan_deinit_sysfs();
+	wlan_hdd_state_ctrl_param_destroy();
+	if (hdd_loaded)
+		hdd_driver_unload();
 }
 #endif
 
