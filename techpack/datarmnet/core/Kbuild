@@ -2,7 +2,7 @@ ifneq (, $(filter y, $(CONFIG_ARCH_SUN) $(CONFIG_ARCH_CANOE) $(CONFIG_ARCH_VIENN
 ccflags-y	+= -DRMNET_LA_PLATFORM
 endif
 
-obj-m += rmnet_core.o
+obj-y += rmnet_core.o
 
 #core sources
 rmnet_core-y := \
@@ -29,7 +29,7 @@ rmnet_core-y += \
 	rmnet_ll_qmap.o
 
 ifneq (, $(filter y, $(CONFIG_ARCH_SUN) $(CONFIG_ARCH_CANOE) $(CONFIG_ARCH_VIENNA) $(CONFIG_ARCH_MONACO) $(CONFIG_ARCH_YUPIK) $(CONFIG_ARCH_BENGAL) $(CONFIG_ARCH_CHORA) $(CONFIG_ARCH_MALABAR)))
-obj-m += rmnet_ctl.o
+obj-y += rmnet_ctl.o
 rmnet_ctl-y := \
 	rmnet_ctl_client.o \
 	rmnet_ctl_ipa.o

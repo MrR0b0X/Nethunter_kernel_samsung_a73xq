@@ -3,7 +3,7 @@
 #
 
 config RMNET_CORE
-	default m
+	default y
 	depends on RMNET_MEM
 	select GRO_CELLS
 	help
@@ -13,7 +13,7 @@ config RMNET_CORE
 	  any IP mode physical device.
 
 config RMNET_CTL
-	default m
+	default y
 	help
 	  Enable the RMNET CTL module which is used for handling QMAP commands
 	  for flow control purposes.
