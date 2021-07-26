@@ -56,6 +56,11 @@
 	};
 
 	reserved-memory {
+		a73_ipa_gsi_mem: ipa-gsi@8b710000 {
+			reg = <0x0 0x8b710000 0x0 0xa000>;
+			no-map;
+		};
+
 		dummy@9c700000 {
 			reg = <0x0 0x9c700000 0x0 0x00100000>;
 			no-map;
@@ -386,6 +391,13 @@
 	};
 };
 
+&ipa {
+	firmware-name = "yupik_ipa_fws.mdt";
+	memory-region = <&a73_ipa_gsi_mem>;
+
+	status = "okay";
+};
+
 &mdss {
 	status = "okay";
 };
@@ -449,6 +461,12 @@
 };
 
 &qupv3_id_1 {
+	status = "okay";
+};
+
+&remoteproc_mpss {
+	firmware-name = "modem.mdt";
+
 	status = "okay";
 };
 
