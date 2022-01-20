@@ -11,6 +11,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/devfreq.h>
+#include <linux/of.h>
 #include <linux/pm_domain.h>
 #include <linux/soc/qcom/llcc-qcom.h>
 
@@ -2645,6 +2646,9 @@ static int a6xx_set_supported_hw(struct device *dev, struct a6xx_gpu *a6xx_gpu,
 	}
 
 	supp_hw = fuse_to_supp_hw(info, speedbin);
+	/* The A73 has its own OPPs for this fuse value. */
+	if (speedbin == 117 && of_machine_is_compatible("samsung,a73xq"))
+		supp_hw = BIT(3);
 
 	if (supp_hw == UINT_MAX) {
 		DRM_DEV_ERROR(dev,
