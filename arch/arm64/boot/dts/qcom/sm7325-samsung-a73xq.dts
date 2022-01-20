@@ -4,6 +4,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/power/qcom,rpmhpd.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 
 #include "sm7325.dtsi"
@@ -348,6 +349,37 @@
 
 &gpu {
 	status = "okay";
+};
+
+&gpu_opp_table {
+	/* The stock A73 uses a separate table for speed bin 117. */
+	opp-180000000 {
+		opp-hz = /bits/ 64 <180000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_RETENTION>;
+		opp-peak-kBps = <1804000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-320000000 {
+		opp-hz = /bits/ 64 <320000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+		opp-peak-kBps = <2188000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-450000000-1 {
+		opp-hz = /bits/ 64 <450000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
+		opp-peak-kBps = <4068000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-560000000 {
+		opp-hz = /bits/ 64 <560000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
+		opp-peak-kBps = <6832000>;
+		opp-supported-hw = <0x08>;
+	};
 };
 
 &gpu_zap_shader {
