@@ -54,6 +54,14 @@ endif
 KBUILD_CFLAGS	+= $(call cc-option,-mabi=lp64)
 KBUILD_AFLAGS	+= $(call cc-option,-mabi=lp64)
 
+ifdef CONFIG_ARM64_TUNE_SM7325
+ifdef CONFIG_CC_IS_CLANG
+KBUILD_CFLAGS	+= -mtune=cortex-a55
+else
+KBUILD_CFLAGS	+= -mtune=cortex-a76.cortex-a55
+endif
+endif
+
 # Avoid generating .eh_frame* sections.
 ifneq ($(CONFIG_UNWIND_TABLES),y)
 KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables -fno-unwind-tables
