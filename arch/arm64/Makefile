@@ -47,6 +47,10 @@ KBUILD_CFLAGS	+= $(CC_FLAGS_NO_FPU) \
 		   $(compat_vdso) $(cc_has_k_constraint)
 KBUILD_CFLAGS	+= $(call cc-disable-warning, psabi)
 
+# Preserve the 6.12 ISA baseline while retaining the reference A55 scheduling tune.
+ifeq ($(CONFIG_SAMSUNG_SM7325),y)
+KBUILD_CFLAGS += $(call cc-option,-mtune=cortex-a55)
+endif
 KBUILD_AFLAGS	+= $(compat_vdso)
 
 ifeq ($(call rustc-min-version, 108500),y)
