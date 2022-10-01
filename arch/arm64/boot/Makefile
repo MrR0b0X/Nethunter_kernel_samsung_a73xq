@@ -47,10 +47,10 @@ $(obj)/image.fit: $(obj)/Image $(obj)/dts/dtbs-list FORCE
 	$(call if_changed,fit)
 
 quiet_cmd_mkdtboimg = DTBOIMG $@
-      cmd_mkdtboimg = mkdtimg create $@ \
+      cmd_mkdtboimg = $(PYTHON3) $(srctree)/scripts/mkdtboimg.py create $@ \
 			 --page_size=4096 $(dtbo-files)
 
-$(obj)/dtbo.img: $(dtbo-files) FORCE
+$(obj)/dtbo.img: $(dtbo-files) $(srctree)/scripts/mkdtboimg.py FORCE
 	$(call if_changed,mkdtboimg)
 
 EFI_ZBOOT_PAYLOAD	:= Image
