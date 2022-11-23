@@ -1474,3 +1474,6 @@ endif
 
 #Flag to enable Dynamic MAC address update
 CONFIG_WLAN_FEATURE_DYNAMIC_MAC_ADDR_UPDATE := y
+
+# Disable DFS in AP mode
+CONFIG_FEATURE_WLAN_STA_AP_MODE_DFS_DISABLE := y
