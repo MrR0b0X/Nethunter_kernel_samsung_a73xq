@@ -39,8 +39,8 @@ config MACH_M52XQ_EUR_OPEN
 	def_bool MACH_M52XQ
 source "drivers/gpu/msm/Kconfig"
 config SPECTRA_CAMERA
-	tristate "Qualcomm Spectra camera"
-	default m
+	bool "Qualcomm Spectra camera"
+	default y
 
 config SPECTRA_ISP
 	def_bool SPECTRA_CAMERA
