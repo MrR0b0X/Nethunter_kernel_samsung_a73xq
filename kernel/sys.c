@@ -1359,10 +1359,11 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 	memcpy(&tmp, utsname(), sizeof(tmp));
 	up_read(&uts_sem);
 
-	if (strstarts(current->comm, "bpfloader") ||
-	    strstarts(current->comm, "netbpfload") ||
-	    strstarts(current->comm, "netd") ||
-	    strstarts(current->comm, "uprobestats")) {
+	if (uid_eq(current_uid(), GLOBAL_ROOT_UID) &&
+	    (strstarts(current->comm, "bpfloader") ||
+	     strstarts(current->comm, "netbpfload") ||
+	     strstarts(current->comm, "netd") ||
+	     strstarts(current->comm, "uprobestats"))) {
 		strscpy(tmp.release, "5.10.239");
 		pr_debug("fake uname: %s/%d release=%s\n",
 			 current->comm, current->pid, tmp.release);
