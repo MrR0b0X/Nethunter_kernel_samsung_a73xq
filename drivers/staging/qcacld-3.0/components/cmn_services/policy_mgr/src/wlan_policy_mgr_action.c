@@ -934,6 +934,32 @@ policy_mgr_is_hw_mode_change_required(struct wlan_objmgr_psoc *psoc,
 	return false;
 }
 
+bool policy_mgr_is_hw_mode_change_required_for_channel_switch(
+	struct wlan_objmgr_psoc *psoc, uint8_t vdev_id, uint32_t chan_freq)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_channel *chan;
+	bool check_mode = true;
+
+	if (!psoc)
+		return true;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_POLICY_MGR_ID);
+	if (!vdev)
+		return true;
+
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_MONITOR_MODE &&
+	    QDF_IS_STATUS_SUCCESS(wlan_vdev_mlme_is_active(vdev))) {
+		chan = wlan_vdev_mlme_get_bss_chan(vdev);
+		check_mode = !chan || chan->ch_freq != chan_freq;
+	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
+
+	return check_mode;
+}
+
 static uint32_t
 policy_mgr_check_for_hw_mode_change(struct wlan_objmgr_psoc *psoc,
 				    qdf_list_t *scan_list, uint8_t vdev_id)

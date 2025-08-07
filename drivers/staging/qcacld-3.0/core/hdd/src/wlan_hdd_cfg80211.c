@@ -25019,9 +25019,13 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 	wlan_reg_set_channel_params_for_freq(hdd_ctx->pdev,
 					     chandef->chan->center_freq,
 					     sec_ch_2g_freq, &ch_params);
-	if (wlan_hdd_change_hw_mode_for_given_chnl(adapter,
-						   chandef->chan->center_freq,
-						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
+
+	/* An active monitor VIF on the same channel needs no mode update. */
+	if (policy_mgr_is_hw_mode_change_required_for_channel_switch(
+		    hdd_ctx->psoc, adapter->vdev_id, chandef->chan->center_freq) &&
+	    wlan_hdd_change_hw_mode_for_given_chnl(
+		    adapter, chandef->chan->center_freq,
+		    POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
 		hdd_err("Failed to change hw mode");
 		return -EINVAL;
 	}

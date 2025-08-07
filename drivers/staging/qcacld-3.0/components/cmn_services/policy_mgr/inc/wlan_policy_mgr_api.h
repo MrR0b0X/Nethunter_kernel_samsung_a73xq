@@ -518,6 +518,19 @@ bool policy_mgr_check_for_session_conc(struct wlan_objmgr_psoc *psoc,
 				       uint8_t session_id, uint32_t ch_freq);
 
 /**
+ * policy_mgr_is_hw_mode_change_required_for_channel_switch() - check whether
+ *	a channel request can skip the hardware mode update
+ * @psoc: PSOC object pointer
+ * @vdev_id: VDEV identifier
+ * @chan_freq: Channel frequency to switch to
+ *
+ * Return: false if the monitor vdev is already active on the requested
+ * channel, true if the caller must check for a hardware mode update.
+ */
+bool policy_mgr_is_hw_mode_change_required_for_channel_switch(
+	struct wlan_objmgr_psoc *psoc, uint8_t vdev_id, uint32_t chan_freq);
+
+/**
  * policy_mgr_handle_conc_multiport() - to handle multiport concurrency
  * @session_id: Session ID
  * @ch_freq: Channel frequency
