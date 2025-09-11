@@ -2276,7 +2276,7 @@ int rtw_register_hw(struct rtw_dev *rtwdev, struct ieee80211_hw *hw)
 
 	hw->wiphy->sar_capa = &rtw_sar_capa;
 
-	ret = rtw_regd_init(rtwdev);
+	ret = rtw88_regd_init(rtwdev);
 	if (ret) {
 		rtw_err(rtwdev, "failed to init regd\n");
 		return ret;
