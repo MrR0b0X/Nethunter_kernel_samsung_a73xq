@@ -333,7 +333,7 @@ static
 void rtw_regd_notifier(struct wiphy *wiphy, struct regulatory_request *request);
 
 /* call this before ieee80211_register_hw() */
-int rtw_regd_init(struct rtw_dev *rtwdev)
+int rtw88_regd_init(struct rtw_dev *rtwdev)
 {
 	struct wiphy *wiphy = rtwdev->hw->wiphy;
 	const struct rtw_regulatory *chip_reg;
