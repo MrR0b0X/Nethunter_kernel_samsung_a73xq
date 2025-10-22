@@ -65,9 +65,13 @@ enum i2c_op {
  * @addr: i2c bus address
  * @stretch: stretch the clock at eot
  * @set_config: set peripheral config
+ * @clk_src: source clock selector
  * @rx_len: receive length for buffer
  * @op: i2c cmd
  * @multi_msg: is part of multi i2c r-w msgs
+ * @shared: serial engine is shared with another execution environment
+ * @first_msg: first message of the transfer, acquires the engine
+ * @last_msg: last message of the transfer, releases the engine
  */
 struct gpi_i2c_config {
 	u8 set_config;
@@ -77,10 +81,14 @@ struct gpi_i2c_config {
 	u8 low_count;
 	u8 addr;
 	u8 stretch;
+	u8 clk_src;
 	u16 clk_div;
 	u32 rx_len;
 	enum i2c_op op;
 	bool multi_msg;
+	bool shared;
+	bool first_msg;
+	bool last_msg;
 };
 
 #endif /* QCOM_GPI_DMA_H */

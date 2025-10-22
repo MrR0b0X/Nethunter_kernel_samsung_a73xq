@@ -21,6 +21,8 @@
 #define TRE_TYPE_IMMEDIATE_DMA	0x11
 #define TRE_TYPE_GO		0x20
 #define TRE_TYPE_CONFIG0	0x22
+#define TRE_TYPE_LOCK		0x30
+#define TRE_TYPE_UNLOCK		0x31
 
 /* TRE flags */
 #define TRE_FLAGS_CHAIN		BIT(0)
@@ -518,7 +520,7 @@ struct gpii {
 	bool ieob_set;
 };
 
-#define MAX_TRE 3
+#define MAX_TRE 5
 
 struct gpi_desc {
 	struct virt_dma_desc vd;
@@ -527,6 +529,7 @@ struct gpi_desc {
 	struct gchan *gchan;
 	struct gpi_tre tre[MAX_TRE];
 	u32 num_tre;
+	bool wait_for_unlock;
 };
 
 static const u32 GPII_CHAN_DIR[MAX_CHANNELS_PER_GPII] = {
@@ -1041,6 +1044,10 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 
 	/* update must be visible to other cores */
 	smp_wmb();
+
+	/* A chained TX DMA completion precedes the shared-engine unlock. */
+	if (gpi_desc->wait_for_unlock && compl_event->code == MSM_GPI_TCE_EOT)
+		return;
 
 	chid = compl_event->chid;
 	if (compl_event->code == MSM_GPI_TCE_EOT && gpii->ieob_set) {
@@ -1625,13 +1632,21 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 			      unsigned long flags)
 {
 	struct gpi_i2c_config *i2c = chan->config;
+	bool shared_tx = i2c->shared && direction == DMA_MEM_TO_DEV;
+	bool unlock = shared_tx && i2c->last_msg;
 	struct device *dev = chan->gpii->gpi_dev->dev;
 	unsigned int tre_idx = 0;
 	dma_addr_t address;
 	struct gpi_tre *tre;
 	unsigned int i;
 
-	/* first create config tre if applicable */
+	if (shared_tx && i2c->first_msg) {
+		tre = &desc->tre[tre_idx++];
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_LOCK, TRE_FLAGS_TYPE) |
+				TRE_FLAGS_CHAIN;
+	}
+
+	/* Configure the serial engine after taking the lock. */
 	if (i2c->set_config) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
@@ -1645,6 +1660,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[1] = 0;
 
 		tre->dword[2] = u32_encode_bits(i2c->clk_div, TRE_C0_CLK_DIV);
+		tre->dword[2] |= u32_encode_bits(i2c->clk_src, TRE_C0_CLK_SRC);
 
 		tre->dword[3] = u32_encode_bits(TRE_TYPE_CONFIG0, TRE_FLAGS_TYPE);
 		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
@@ -1668,10 +1684,13 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 
 		tre->dword[3] = u32_encode_bits(TRE_TYPE_GO, TRE_FLAGS_TYPE);
 
-		if (i2c->multi_msg)
+		if (i2c->multi_msg) {
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_LINK);
-		else
+			if (shared_tx && !unlock)
+				tre->dword[3] |= TRE_FLAGS_IEOB;
+		} else {
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+		}
 	}
 
 	if (i2c->op == I2C_READ || i2c->multi_msg == false) {
@@ -1690,6 +1709,16 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 
 		if (!(flags & DMA_PREP_INTERRUPT))
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_BEI);
+
+		if (unlock)
+			tre->dword[3] |= TRE_FLAGS_CHAIN;
+	}
+
+	if (unlock) {
+		tre = &desc->tre[tre_idx++];
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_UNLOCK, TRE_FLAGS_TYPE) |
+				TRE_FLAGS_IEOB;
+		desc->wait_for_unlock = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
@@ -1823,8 +1852,15 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	set_config = *(u32 *)gchan->config;
 	if (!set_config)
 		nr_tre = 2;
-	if (direction == DMA_DEV_TO_MEM) /* rx */
+	if (direction == DMA_DEV_TO_MEM) { /* rx */
 		nr_tre = 1;
+	} else if (gchan->protocol == QCOM_GPI_I2C) {
+		const struct gpi_i2c_config *i2c = gchan->config;
+
+		nr_tre = 1 + !!i2c->set_config + !i2c->multi_msg;
+		if (i2c->shared)
+			nr_tre += i2c->first_msg + i2c->last_msg;
+	}
 
 	/* calculate # of elements required & available */
 	nr = gpi_ring_num_elements_avail(ch_ring);

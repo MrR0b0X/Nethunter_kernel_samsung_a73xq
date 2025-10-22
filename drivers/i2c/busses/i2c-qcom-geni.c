@@ -861,6 +861,9 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	peripheral.high_count = itr->t_high_cnt;
 	peripheral.low_count = itr->t_low_cnt;
 	peripheral.clk_div = itr->clk_div;
+	peripheral.shared = gi2c->se.shared;
+	if (peripheral.shared)
+		peripheral.clk_src = gi2c->clk_idx;
 	peripheral.set_config = 1;
 	peripheral.multi_msg = false;
 
@@ -878,7 +881,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	 * If number of write messages are two and higher then
 	 * configure hardware for multi descriptor transfers with BEI.
 	 */
-	if (num >= QCOM_I2C_MIN_NUM_OF_MSGS_MULTI_DESC) {
+	if (!peripheral.shared && num >= QCOM_I2C_MIN_NUM_OF_MSGS_MULTI_DESC) {
 		gi2c->is_tx_multi_desc_xfer = true;
 		for (i = 0; i < num; i++) {
 			if (msgs[i].flags & I2C_M_RD) {
@@ -914,6 +917,11 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 			peripheral.stretch = 1;
 
 		peripheral.addr = msgs[i].addr;
+		if (peripheral.shared) {
+			peripheral.first_msg = i == 0;
+			peripheral.last_msg = i == num - 1;
+			peripheral.set_config = 1;
+		}
 		if (i > 0 && (!(msgs[i].flags & I2C_M_RD)))
 			peripheral.multi_msg = false;
 
@@ -934,6 +942,14 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		if (!gi2c->is_tx_multi_desc_xfer) {
 			dma_async_issue_pending(gi2c->tx_c);
 			time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
+			/*
+			 * A shared read completes on both channels. The last
+			 * message's TX completion indicates that the bus lock
+			 * has been released.
+			 */
+			if (time_left && !gi2c->err &&
+			    peripheral.shared && (msgs[i].flags & I2C_M_RD))
+				time_left = wait_for_completion_timeout(&gi2c->done, time_left);
 			if (!time_left) {
 				dev_err(gi2c->se.dev, "%s:I2C timeout\n", __func__);
 				gi2c->err = -ETIMEDOUT;
@@ -1009,9 +1025,12 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 		return ret;
 	}
 
-	ret = gi2c->dev_data->set_rate(&gi2c->se, gi2c->clk_freq_out);
-	if (ret)
-		goto out_pm;
+	/* The shared engine's clock is configured by its GPI descriptor. */
+	if (!gi2c->se.shared) {
+		ret = gi2c->dev_data->set_rate(&gi2c->se, gi2c->clk_freq_out);
+		if (ret)
+			goto out_pm;
+	}
 
 	if (gi2c->gpi_mode)
 		ret = geni_i2c_gpi_xfer(gi2c, msgs, num);
@@ -1048,7 +1067,13 @@ static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 {
 	int ret;
 
-	geni_se_select_mode(&gi2c->se, GENI_GPI_DMA);
+	if (!gi2c->se.shared || !readl_relaxed(gi2c->se.base + SE_GSI_EVENT_EN)) {
+		if (gi2c->se.shared &&
+		    readl_relaxed(gi2c->se.base + SE_GENI_STATUS) &
+		    (M_GENI_CMD_ACTIVE | S_GENI_CMD_ACTIVE))
+			return -EPROBE_DEFER;
+		geni_se_select_mode(&gi2c->se, GENI_GPI_DMA);
+	}
 	gi2c->tx_c = dma_request_chan(gi2c->se.dev, "tx");
 	if (IS_ERR(gi2c->tx_c)) {
 		ret = dev_err_probe(gi2c->se.dev, PTR_ERR(gi2c->tx_c),
@@ -1086,6 +1111,11 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
 
 	proto = geni_se_read_proto(&gi2c->se);
 	if (proto == GENI_SE_INVALID_PROTO) {
+		if (gi2c->se.shared) {
+			ret = dev_err_probe(gi2c->se.dev, -ENXIO,
+					    "shared engine firmware is unavailable\n");
+			goto err;
+		}
 		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
 		if (ret) {
 			dev_err_probe(gi2c->se.dev, ret, "i2c firmware load failed ret: %d\n", ret);
@@ -1101,6 +1131,12 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
 		gi2c->no_dma = true;
 	} else {
 		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
+	}
+
+	if (gi2c->se.shared && !fifo_disable) {
+		ret = dev_err_probe(gi2c->se.dev, -EINVAL,
+				    "shared engine requires GPI DMA\n");
+		goto err;
 	}
 
 	if (fifo_disable) {
@@ -1166,6 +1202,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	gi2c->se.dev = dev;
+	gi2c->se.shared = device_property_read_bool(dev, "qcom,shared");
 	gi2c->se.wrapper = dev_get_drvdata(dev->parent);
 	gi2c->se.base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(gi2c->se.base))

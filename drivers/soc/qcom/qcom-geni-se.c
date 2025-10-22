@@ -1058,9 +1058,11 @@ int geni_se_resources_deactivate(struct geni_se *se)
 	if (se->has_opp)
 		dev_pm_opp_set_rate(se->dev, 0);
 
-	ret = pinctrl_pm_select_sleep_state(se->dev);
-	if (ret)
-		return ret;
+	if (!se->shared) {
+		ret = pinctrl_pm_select_sleep_state(se->dev);
+		if (ret)
+			return ret;
+	}
 
 	geni_se_clks_off(se);
 
@@ -1095,10 +1097,12 @@ int geni_se_resources_activate(struct geni_se *se)
 	if (ret)
 		goto out_icc_disable;
 
-	ret = pinctrl_pm_select_default_state(se->dev);
-	if (ret) {
-		geni_se_clks_off(se);
-		goto out_icc_disable;
+	if (!se->shared) {
+		ret = pinctrl_pm_select_default_state(se->dev);
+		if (ret) {
+			geni_se_clks_off(se);
+			goto out_icc_disable;
+		}
 	}
 
 	return 0;
