@@ -982,6 +982,9 @@ endif
 
 # Limit inlining across translation units to reduce binary size
 KBUILD_LDFLAGS += -mllvm -import-instr-limit=5
+ifeq ($(CONFIG_SAMSUNG_SM7325),y)
+KBUILD_LDFLAGS += --lto-O3
+endif
 endif
 
 ifdef CONFIG_LTO
