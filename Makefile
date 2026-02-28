@@ -1116,7 +1116,7 @@ CC_FLAGS_LTO	+= -fvisibility=hidden
 KBUILD_LDFLAGS += -mllvm -import-instr-limit=5
 
 ifdef CONFIG_ARM64_TUNE_SM7325
-KBUILD_LDFLAGS += --plugin-opt=O3
+KBUILD_LDFLAGS += --lto-O3
 endif
 endif
 
