@@ -56,3 +56,4 @@ usb_f_printer-y			:= f_printer.o
 obj-$(CONFIG_USB_F_PRINTER)	+= usb_f_printer.o
 usb_f_tcm-y			:= f_tcm.o
 obj-$(CONFIG_USB_F_TCM)		+= usb_f_tcm.o
+obj-$(CONFIG_ANDROID_USB_CONFIGFS_F_ACC) += android_f_accessory.o
