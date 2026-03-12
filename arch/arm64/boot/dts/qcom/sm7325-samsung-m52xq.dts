@@ -7,6 +7,17 @@
 	model = "Samsung Galaxy M52 5G";
 	compatible = "samsung,m52xq", "qcom,sm7325";
 
+	fingerprint: fingerprint {
+		compatible = "etspi,et5xx";
+		vdd-supply = <&vreg_l3c>;
+		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default", "active", "sleep";
+		pinctrl-0 = <&fingerprint_reset>, <&fingerprint_irq_active>;
+		pinctrl-1 = <&fingerprint_irq_active>;
+		pinctrl-2 = <&fingerprint_irq_sleep>;
+	};
+
 	battery: battery {
 		compatible = "simple-battery";
 		charge-term-current-microamp = <250000>;
@@ -137,7 +148,33 @@
 	};
 };
 
+&vreg_l3c {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+};
+
 &tlmm {
+	fingerprint_reset: fingerprint-reset-state {
+		pins = "gpio35";
+		function = "gpio";
+	};
+
+	fingerprint_irq_active: fingerprint-irq-active-state {
+		pins = "gpio60";
+		function = "gpio";
+		drive-strength = <6>;
+		input-enable;
+		bias-disable;
+	};
+
+	fingerprint_irq_sleep: fingerprint-irq-sleep-state {
+		pins = "gpio60";
+		function = "gpio";
+		drive-strength = <6>;
+		input-enable;
+		bias-pull-down;
+	};
+
 	tsp_on: tsp-on-state {
 		pins = "gpio81";
 		function = "gpio";
