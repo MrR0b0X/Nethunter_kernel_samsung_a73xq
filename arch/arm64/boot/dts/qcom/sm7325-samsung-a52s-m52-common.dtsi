@@ -47,6 +47,12 @@
 		regulator-min-microvolt = <3700000>;
 		regulator-max-microvolt = <3700000>;
 	};
+	nfc_pvdd: regulator-nfc-pvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "nfc-pvdd";
+		gpio = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
 };
 
 &apps_rsc {
@@ -318,6 +324,42 @@
 	};
 };
 
+&i2c9 {
+	clock-frequency = <1000000>;
+	status = "okay";
+
+	nfc@27 {
+		compatible = "samsung,sec-nfc";
+		reg = <0x27>;
+		interrupts-extended = <&tlmm 41 IRQ_TYPE_EDGE_RISING>;
+		irq-gpios = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+		enable-gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+		firmware-gpios = <&tlmm 40 GPIO_ACTIVE_HIGH>;
+		clock-request-gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		pvdd-supply = <&nfc_pvdd>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_inputs>, <&nfc_outputs>;
+		wakeup-source;
+	};
+};
+
 &qupv3_id_0 {
 	status = "okay";
+};
+
+&tlmm {
+	nfc_inputs: nfc-inputs-state {
+		pins = "gpio39", "gpio41";
+		function = "gpio";
+		input-enable;
+		bias-pull-down;
+		drive-strength = <6>;
+	};
+
+	nfc_outputs: nfc-outputs-state {
+		pins = "gpio38", "gpio40", "gpio42";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <6>;
+	};
 };
