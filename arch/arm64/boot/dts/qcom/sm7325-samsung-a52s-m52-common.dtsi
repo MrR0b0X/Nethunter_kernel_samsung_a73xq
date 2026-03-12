@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/qcom,spmi-adc7-pm7325.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
@@ -184,6 +185,18 @@
 };
 
 &pm7325_gpios {
+	bat_thm_default: battery-thermistor-state {
+		pins = "gpio3";
+		function = "normal";
+		bias-high-impedance;
+	};
+
+	chg_thm_default: charger-thermistor-state {
+		pins = "gpio2";
+		function = "normal";
+		bias-high-impedance;
+	};
+
 	volume_up_default: volume-up-state {
 		pins = "gpio6";
 		function = "normal";
@@ -255,5 +268,43 @@
 	vdda18-supply = <&vreg_l1c>;
 	vdda33-supply = <&vreg_l2b>;
 
+	status = "okay";
+};
+
+&i2c3 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	sm5714_charger: charger@49 {
+		compatible = "siliconmitus,sm5714-charger";
+		reg = <0x49>;
+		monitored-battery = <&battery>;
+		io-channels = <&pmk8350_vadc PM7325_ADC7_GPIO2_100K_PU>,
+			      <&pmk8350_vadc PM7325_ADC7_GPIO1_100K_PU>;
+		io-channel-names = "battery-temp", "charger-temp";
+		pinctrl-names = "default";
+		pinctrl-0 = <&bat_thm_default>, <&chg_thm_default>;
+	};
+};
+
+&pmk8350_vadc {
+	channel@14a {
+		reg = <PM7325_ADC7_GPIO1_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		label = "charger_therm";
+	};
+
+	channel@14b {
+		reg = <PM7325_ADC7_GPIO2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		label = "battery_therm";
+	};
+};
+
+&qupv3_id_0 {
 	status = "okay";
 };

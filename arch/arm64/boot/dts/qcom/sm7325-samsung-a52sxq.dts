@@ -7,6 +7,13 @@
 	model = "Samsung Galaxy A52s 5G";
 	compatible = "samsung,a52sxq", "qcom,sm7325";
 
+	battery: battery {
+		compatible = "simple-battery";
+		charge-term-current-microamp = <225000>;
+		constant-charge-current-max-microamp = <550000>;
+		constant-charge-voltage-max-microvolt = <4380000>;
+	};
+
 	secure-touch {
 		compatible = "samsung,ss_touch";
 		ss_touch,numbers = <1>;
