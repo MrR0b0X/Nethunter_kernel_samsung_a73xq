@@ -66,15 +66,6 @@ config DRM_PANEL_BOE_BF060Y8M_AJ0
 	  uses 24 bit RGB per pixel. It provides a MIPI DSI interface to
 	  the host and backlight is controlled through DSI commands.
 
-config DRM_PANEL_BOE_BF067XMM
-	bool "BOE BF067XMM AMOLED panel"
-	depends on GPIOLIB && OF
-	depends on DRM_MIPI_DSI
-	depends on BACKLIGHT_CLASS_DEVICE
-	help
-	  Enable support for the BOE BF067XMM command mode AMOLED panel
-	  used in the Samsung Galaxy A73 5G.
-
 config DRM_PANEL_BOE_HIMAX8279D
 	tristate "Boe Himax8279d panel"
 	depends on OF
@@ -1018,6 +1009,15 @@ config DRM_PANEL_SAMSUNG_S6E3FC2X01
 	  Currently supported panels:
 
 	    Samsung AMS641RW (found in the OnePlus 6T smartphone)
+
+config DRM_PANEL_SAMSUNG_SM7325
+	bool "Samsung SM7325 AMOLED panels"
+	depends on GPIOLIB && OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Enable support for the command mode AMOLED panels used in
+	  Samsung Galaxy phones based on the Qualcomm SM7325.
 
 config DRM_PANEL_SAMSUNG_S6E3HA2
 	tristate "Samsung S6E3HA2 DSI video mode panel"

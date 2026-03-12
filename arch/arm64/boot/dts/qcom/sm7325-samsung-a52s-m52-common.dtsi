@@ -153,6 +153,14 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		vreg_l8c: ldo8 {
+			regulator-name = "pm8350c_l8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-boot-on;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_l9c: ldo9 {
 			regulator-name = "pm8350c_l9";
 			regulator-min-microvolt = <2960000>;
@@ -174,6 +182,14 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		vreg_l13c: ldo13 {
+			regulator-name = "pm8350c_l13";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-boot-on;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_bob: bob {
 			regulator-name = "pm8350c_bob";
 			regulator-min-microvolt = <3008000>;
@@ -181,6 +197,35 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 	};
+};
+
+&mdss_dsi {
+	vdda-supply = <&vreg_l6b>;
+
+	panel: panel@0 {
+		compatible = "samsung,ams646yd01-lo";
+		reg = <0>;
+		reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+		vddi-supply = <&vreg_l8c>;
+		vci-supply = <&vreg_l13c>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_te>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi_phy {
+	vdds-supply = <&vreg_l10c>;
 };
 
 &pm7325_gpios {
@@ -270,4 +315,13 @@
 
 &qupv3_id_0 {
 	status = "okay";
+};
+
+&tlmm {
+	panel_te: panel-te-state {
+		pins = "gpio80";
+		function = "mdp_vsync";
+		bias-pull-down;
+		drive-strength = <2>;
+	};
 };
