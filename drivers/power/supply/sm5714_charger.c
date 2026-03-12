@@ -23,8 +23,10 @@
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/regulator/driver.h>
 #include <linux/workqueue.h>
 
 #define SM5714_CHG_REG_STATUS1		0x0d
@@ -42,6 +44,7 @@
 #define SM5714_CHG_STATUS3_FASTTMROFF	BIT(5)
 #define SM5714_CHG_STATUS3_TRICKLETMROFF BIT(4)
 #define SM5714_CHG_STATUS3_THEMSHDN	BIT(1)
+#define SM5714_CHG_STATUS3_OTGFAIL	BIT(2)
 #define SM5714_CHG_REG_CNTL1		0x13
 #define SM5714_CHG_CNTL1_AICLEN_VBUS	BIT(6)
 #define SM5714_CHG_CNTL1_ENQ4FET	BIT(3)
@@ -49,6 +52,7 @@
 #define SM5714_CHG_CNTL2_OP_MODE	GENMASK(3, 0)
 #define SM5714_CHG_OP_MODE_SUSPEND	0x0
 #define SM5714_CHG_OP_MODE_CHG_ON_VBUS	0x5
+#define SM5714_CHG_OP_MODE_USB_OTG	0x7
 #define SM5714_CHG_REG_VBUSCNTL		0x15
 #define SM5714_CHG_VBUSCNTL_LIMIT	GENMASK(6, 0)
 #define SM5714_CHG_REG_CHGCNTL2		0x18	/* fast charge current */
@@ -66,11 +70,25 @@
 #define SM5714_CHG_WDTCNTL_TMR		GENMASK(2, 1)
 #define SM5714_CHG_WDT_90S		0x2
 #define SM5714_CHG_WDTCNTL_EN		BIT(0)
+#define SM5714_CHG_REG_BSTCNTL1		0x23
+#define SM5714_CHG_BSTCNTL1_OTG_CURRENT	GENMASK(7, 6)
+#define SM5714_CHG_BSTCNTL1_VOUT		GENMASK(3, 0)
+#define SM5714_CHG_BST_900MA		0x1
+#define SM5714_CHG_BST_5100MV		0x6
 #define SM5714_CHG_REG_CHGCNTL11	0x46
 #define SM5714_CHG_CHGCNTL11_AICL_TH	GENMASK(7, 6)
 #define SM5714_CHG_AICL_TH_4500MV	0x2
 #define SM5714_CHG_REG_DEVICEID		0x50
 #define SM5714_CHG_DEVICEID_VENDOR	GENMASK(2, 0)
+
+#define SM5714_MUIC_ADDRESS		0x25
+#define SM5714_MUIC_CNTL		0x05
+#define SM5714_MUIC_CNTL_BC12OFF		BIT(1)
+#define SM5714_MUIC_MANUAL_SW		0x06
+#define SM5714_MUIC_SW_MANUAL		BIT(7)
+#define SM5714_MUIC_SW_PATH		GENMASK(5, 0)
+#define SM5714_MUIC_SW_USB		0x09
+#define SM5714_OTG_SETTLE_MS		1000
 
 /*
  * Limits for a USB port (SEC_BATTERY_CABLE_USB, cable-info current_group_12
@@ -107,6 +125,7 @@ MODULE_PARM_DESC(enable_charging,
 struct sm5714_chg {
 	struct device *dev;
 	struct regmap *regmap;
+	struct regmap *muic;
 	struct power_supply *psy;
 	struct iio_channel *battery_temp;
 	struct iio_channel *charger_temp;
@@ -123,6 +142,14 @@ struct sm5714_chg {
 	bool charging;		/* driver has enabled charging */
 	bool resync;		/* reprogram on the next poll */
 	bool temp_ok;
+	bool otg;
+	bool otg_restore;
+	bool otg_stopping;
+	unsigned long otg_settled;
+	unsigned int boot_mode;
+	unsigned int boot_boost;
+	unsigned int boot_muic_cntl;
+	unsigned int boot_muic_sw;
 	u8 last_status1;
 	u8 last_status2;
 };
@@ -209,6 +236,14 @@ static int sm5714_chg_read(struct sm5714_chg *chg, unsigned int reg, u8 *val)
 	return 0;
 }
 
+/* Report VBUS from the connected source, excluding our own OTG output. */
+static bool sm5714_chg_has_input(struct sm5714_chg *chg, u8 status)
+{
+	return !chg->otg_restore &&
+	       (!chg->otg_settled || time_after_eq(jiffies, chg->otg_settled)) &&
+	       (status & SM5714_CHG_STATUS1_VBUSPOK);
+}
+
 static int sm5714_chg_get_status(struct sm5714_chg *chg, int *status)
 {
 	u8 st1, st2;
@@ -227,7 +262,7 @@ static int sm5714_chg_get_status(struct sm5714_chg *chg, int *status)
 		*status = POWER_SUPPLY_STATUS_FULL;
 	else if (st2 & SM5714_CHG_STATUS2_CHGON)
 		*status = POWER_SUPPLY_STATUS_CHARGING;
-	else if (st1 & SM5714_CHG_STATUS1_VBUSPOK)
+	else if (sm5714_chg_has_input(chg, st1))
 		*status = POWER_SUPPLY_STATUS_NOT_CHARGING;
 	else
 		*status = POWER_SUPPLY_STATUS_DISCHARGING;
@@ -438,6 +473,155 @@ static int sm5714_chg_disable(struct sm5714_chg *chg)
 	return 0;
 }
 
+/* Caller holds chg->lock. Switch off the boost before restoring the USB path. */
+static int sm5714_otg_off(struct sm5714_chg *chg)
+{
+	int ret;
+
+	if (!chg->otg_restore)
+		return 0;
+
+	chg->otg_stopping = true;
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+				 SM5714_CHG_CNTL2_OP_MODE, chg->boot_mode);
+	if (ret)
+		return ret;
+	if (chg->otg) {
+		chg->otg = false;
+		chg->otg_settled = jiffies + msecs_to_jiffies(SM5714_OTG_SETTLE_MS);
+	}
+
+	ret = regmap_write(chg->regmap, SM5714_CHG_REG_BSTCNTL1, chg->boot_boost);
+	if (!ret)
+		ret = regmap_write(chg->muic, SM5714_MUIC_MANUAL_SW, chg->boot_muic_sw);
+	if (!ret)
+		ret = regmap_write(chg->muic, SM5714_MUIC_CNTL, chg->boot_muic_cntl);
+	if (!ret) {
+		chg->otg_restore = false;
+		chg->otg_stopping = false;
+	}
+	return ret;
+}
+
+static int sm5714_otg_enable(struct regulator_dev *rdev)
+{
+	struct sm5714_chg *chg = rdev_get_drvdata(rdev);
+	unsigned int boost, status;
+	int ret;
+
+	guard(mutex)(&chg->lock);
+	if (chg->otg_restore)
+		return -EBUSY;
+	ret = regmap_read(chg->regmap, SM5714_CHG_REG_STATUS1, &status);
+	if (ret)
+		return ret;
+	if (status & SM5714_CHG_STATUS1_VBUSPOK)
+		return -EBUSY;
+	ret = regmap_read(chg->regmap, SM5714_CHG_REG_CNTL2, &chg->boot_mode);
+	if (ret)
+		return ret;
+	chg->boot_mode &= SM5714_CHG_CNTL2_OP_MODE;
+	if (chg->boot_mode != SM5714_CHG_OP_MODE_CHG_ON_VBUS &&
+	    chg->boot_mode != SM5714_CHG_OP_MODE_SUSPEND)
+		return -EBUSY;
+
+	ret = regmap_read(chg->regmap, SM5714_CHG_REG_BSTCNTL1, &chg->boot_boost);
+	if (!ret)
+		ret = regmap_read(chg->muic, SM5714_MUIC_CNTL, &chg->boot_muic_cntl);
+	if (!ret)
+		ret = regmap_read(chg->muic, SM5714_MUIC_MANUAL_SW, &chg->boot_muic_sw);
+	if (ret)
+		return ret;
+
+	if (chg->managed) {
+		ret = sm5714_chg_disable(chg);
+		if (ret)
+			return ret;
+		chg->charging = false;
+	}
+
+	chg->otg_restore = true;
+	boost = FIELD_PREP(SM5714_CHG_BSTCNTL1_OTG_CURRENT, SM5714_CHG_BST_900MA) |
+		FIELD_PREP(SM5714_CHG_BSTCNTL1_VOUT, SM5714_CHG_BST_5100MV);
+	ret = regmap_set_bits(chg->muic, SM5714_MUIC_CNTL, SM5714_MUIC_CNTL_BC12OFF);
+	if (!ret)
+		ret = regmap_update_bits(chg->muic, SM5714_MUIC_MANUAL_SW,
+					 SM5714_MUIC_SW_MANUAL | SM5714_MUIC_SW_PATH,
+					 SM5714_MUIC_SW_MANUAL | SM5714_MUIC_SW_USB);
+	if (!ret)
+		ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_BSTCNTL1,
+					 SM5714_CHG_BSTCNTL1_OTG_CURRENT | SM5714_CHG_BSTCNTL1_VOUT,
+					 boost);
+	if (!ret)
+		ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+					 SM5714_CHG_CNTL2_OP_MODE, SM5714_CHG_OP_MODE_USB_OTG);
+	if (ret) {
+		sm5714_otg_off(chg);
+		return ret;
+	}
+	chg->otg = true;
+	mod_delayed_work(system_wq, &chg->poll_work, 0);
+	return 0;
+}
+
+static int sm5714_otg_disable(struct regulator_dev *rdev)
+{
+	struct sm5714_chg *chg = rdev_get_drvdata(rdev);
+	int ret;
+
+	guard(mutex)(&chg->lock);
+	ret = sm5714_otg_off(chg);
+	mod_delayed_work(system_wq, &chg->poll_work, msecs_to_jiffies(SM5714_OTG_SETTLE_MS));
+	return ret;
+}
+
+static int sm5714_otg_is_enabled(struct regulator_dev *rdev)
+{
+	struct sm5714_chg *chg = rdev_get_drvdata(rdev);
+
+	guard(mutex)(&chg->lock);
+	return chg->otg;
+}
+
+static const struct regulator_ops sm5714_otg_ops = {
+	.enable = sm5714_otg_enable,
+	.disable = sm5714_otg_disable,
+	.is_enabled = sm5714_otg_is_enabled,
+};
+
+static const struct regulator_desc sm5714_otg_desc = {
+	.name = "usb-otg-vbus",
+	.of_match = "usb-otg-vbus",
+	.type = REGULATOR_VOLTAGE,
+	.owner = THIS_MODULE,
+	.ops = &sm5714_otg_ops,
+	.fixed_uV = 5100000,
+	.n_voltages = 1,
+	.enable_time = 5000,
+};
+
+static int sm5714_otg_register(struct sm5714_chg *chg, struct i2c_client *client)
+{
+	struct regulator_config cfg = { .dev = chg->dev, .driver_data = chg };
+	struct device_node *node;
+	struct regulator_dev *rdev;
+	struct i2c_client *muic;
+
+	node = of_get_available_child_by_name(client->dev.of_node, "usb-otg-vbus");
+	if (!node)
+		return 0;
+	of_node_put(node);
+	muic = devm_i2c_new_dummy_device(chg->dev, client->adapter, SM5714_MUIC_ADDRESS);
+	if (IS_ERR(muic))
+		return PTR_ERR(muic);
+	chg->muic = devm_regmap_init_i2c(muic, &sm5714_chg_regmap_config);
+	if (IS_ERR(chg->muic))
+		return PTR_ERR(chg->muic);
+
+	rdev = devm_regulator_register(chg->dev, &sm5714_otg_desc, &cfg);
+	return PTR_ERR_OR_ZERO(rdev);
+}
+
 static bool sm5714_chg_update_temp(struct sm5714_chg *chg)
 {
 	int battery, charger;
@@ -510,12 +694,25 @@ static void sm5714_chg_poll(struct work_struct *work)
 	struct sm5714_chg *chg = container_of(work, struct sm5714_chg,
 					      poll_work.work);
 	bool changed = false;
-	u8 st1, st2;
+	unsigned int interval = SM5714_CHG_POLL_MS;
+	u8 st1, st2, st3;
 
 	mutex_lock(&chg->lock);
 
+	if (chg->otg && !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3) &&
+	    (st3 & SM5714_CHG_STATUS3_OTGFAIL))
+		chg->otg_stopping = true;
+	if (chg->otg_stopping && sm5714_otg_off(chg))
+		dev_err_ratelimited(chg->dev, "failed to turn off OTG VBUS\n");
+	if (chg->otg_restore)
+		interval = SM5714_OTG_SETTLE_MS;
+	if (chg->otg_settled && time_after_eq(jiffies, chg->otg_settled))
+		chg->otg_settled = 0;
+
 	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &st1) &&
 	    !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS2, &st2)) {
+		if (!sm5714_chg_has_input(chg, st1))
+			st1 &= ~SM5714_CHG_STATUS1_VBUSPOK;
 		changed = st1 != chg->last_status1 || st2 != chg->last_status2;
 		chg->last_status1 = st1;
 		chg->last_status2 = st2;
@@ -532,7 +729,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 		power_supply_changed(chg->psy);
 
 	schedule_delayed_work(&chg->poll_work,
-			      msecs_to_jiffies(SM5714_CHG_POLL_MS));
+			      msecs_to_jiffies(interval));
 }
 
 static const enum power_supply_property sm5714_chg_properties[] = {
@@ -557,10 +754,12 @@ static int sm5714_chg_get_property(struct power_supply *psy,
 	u8 v = 0;
 	int ret;
 
+	guard(mutex)(&chg->lock);
+
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		ret = sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &v);
-		val->intval = !!(v & SM5714_CHG_STATUS1_VBUSPOK);
+		val->intval = sm5714_chg_has_input(chg, v);
 		return ret;
 	case POWER_SUPPLY_PROP_STATUS:
 		return sm5714_chg_get_status(chg, &val->intval);
@@ -718,6 +917,8 @@ static void sm5714_chg_cancel_work(void *data)
 	struct sm5714_chg *chg = data;
 
 	cancel_delayed_work_sync(&chg->poll_work);
+	guard(mutex)(&chg->lock);
+	sm5714_otg_off(chg);
 }
 
 static int sm5714_chg_probe(struct i2c_client *client)
@@ -785,6 +986,10 @@ static int sm5714_chg_probe(struct i2c_client *client)
 		chg->resync = true;
 	}
 
+	ret = sm5714_otg_register(chg, client);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to register OTG VBUS\n");
+
 	ret = devm_add_action_or_reset(dev, sm5714_chg_cancel_work, chg);
 	if (ret)
 		return ret;
@@ -801,6 +1006,7 @@ static void sm5714_chg_shutdown(struct i2c_client *client)
 	cancel_delayed_work_sync(&chg->poll_work);
 
 	mutex_lock(&chg->lock);
+	sm5714_otg_off(chg);
 	if (chg->managed) {
 		/* Downstream sm5714_charger_shutdown() */
 		regmap_clear_bits(chg->regmap, SM5714_CHG_REG_CNTL1,

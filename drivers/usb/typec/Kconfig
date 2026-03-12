@@ -88,6 +88,15 @@ config TYPEC_HD3SS3220
 	  If you choose to build this driver as a dynamically linked module, the
 	  module will be called hd3ss3220.ko.
 
+config TYPEC_SM5714
+	tristate "Silicon Mitus SM5714 USB Type-C port"
+	depends on I2C && REGULATOR && USB_ROLE_SWITCH
+	select REGMAP_I2C
+	help
+	  Use the CC interface of the SM5714 to determine the data role
+	  of the USB controller and turn on VBUS for USB host mode.
+	  USB Power Delivery is not supported by this driver.
+
 config TYPEC_STUSB160X
 	tristate "STMicroelectronics STUSB160x Type-C controller driver"
 	depends on USB_ROLE_SWITCH || !USB_ROLE_SWITCH

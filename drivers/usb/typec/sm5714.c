@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * The Type-C port of the Silicon Mitus SM5714 (charger, fuel gauge, USB
+ * switch and a Type-C/PD block in one chip, found in the Samsung Galaxy
+ * A13 SM-A137F): its CC logic only, for USB OTG.
+ *
+ * The bootloader leaves the port a sink only. This driver makes it dual
+ * role (the chip toggles Rp and Rd by itself) and follows what the chip
+ * finds on CC:
+ *
+ * - a source (a PC, a charger): the USB controller stays a device;
+ * - a sink (an OTG adapter, a USB-C flash drive): VBUS out (a regulator:
+ *   the charger's boost) and the USB controller a host;
+ * - nothing, an audio or a debug accessory: VBUS off, a device.
+ *
+ * A device is the USB controller's default role too, so that a USB link to
+ * a PC works whatever happens here. While VBUS goes out the phone stays
+ * awake (a sleep would leave the devices on the port without their host).
+ *
+ * USB PD is not spoken: the chip's PD block is left as the bootloader left
+ * it, and a PD source gives its 5 V default. Nor is the role ever swapped
+ * once attached.
+ */
+
+#include <linux/bitfield.h>
+#include <linux/i2c.h>
+#include <linux/interrupt.h>
+#include <linux/mod_devicetable.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
+#include <linux/property.h>
+#include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/usb/role.h>
+#include <linux/usb/typec.h>
+#include <linux/workqueue.h>
+
+/* interrupts (cleared by reading) and their masks (1: masked) */
+#define SM5714_TC_INT1			0x01
+#define SM5714_TC_INT_NUM		5
+#define SM5714_TC_INT_MASK1		0x06
+#define  SM5714_TC_INT1_VBUSPOK		BIT(0)
+#define  SM5714_TC_INT1_ATTACH		BIT(3)
+#define  SM5714_TC_INT1_DETACH		BIT(4)
+#define SM5714_TC_STATUS1		0x0b
+#define  SM5714_TC_STATUS1_VBUSPOK	BIT(0)
+#define  SM5714_TC_STATUS1_ATTACH	BIT(3)
+#define SM5714_TC_STATUS3		0x0d
+#define  SM5714_TC_STATUS3_WATER		BIT(0)
+#define  SM5714_TC_INT3_WATER_RELEASE	BIT(4)
+#define SM5714_TC_CC_STATUS		0x28
+/* what is on the other end */
+#define  SM5714_TC_CC_ATTACH		GENMASK(2, 0)
+#define   SM5714_TC_PARTNER_SOURCE	1
+#define   SM5714_TC_PARTNER_SINK	2
+#define   SM5714_TC_PARTNER_AUDIO	3
+#define   SM5714_TC_PARTNER_DEBUG	4
+#define   SM5714_TC_PARTNER_DEBUG_ORI	5
+/* the plug the other way round: CC2 */
+#define  SM5714_TC_CC_FLIP		BIT(5)
+#define SM5714_TC_CC_CNTL1		0x29
+/* 0: dual role, 1: sink only, 2: source only */
+#define  SM5714_TC_CC_PORT		GENMASK(3, 2)
+#define   SM5714_TC_PORT_DRP		0
+
+/* the interrupts listened to: the rest (PD, water, the ADC) stay masked */
+#define SM5714_TC_INT1_OPEN		(SM5714_TC_INT1_ATTACH | \
+					 SM5714_TC_INT1_DETACH | \
+					 SM5714_TC_INT1_VBUSPOK)
+
+/* without the interrupt: how often to look */
+#define SM5714_TC_POLL			HZ
+
+/*
+ * Off: the port stays a sink only, as the bootloader leaves it (no OTG):
+ * sm5714.dual_role=0 on the command line, should a dual role port on the
+ * other end (a PC's USB-C port) take the phone for a host
+ */
+static bool dual_role = true;
+module_param(dual_role, bool, 0444);
+MODULE_PARM_DESC(dual_role, "the port dual role, for USB OTG (default on)");
+
+enum sm5714_tc_state {
+	SM5714_TC_DETACHED,
+	SM5714_TC_SINK,		/* the other end a source: we take power */
+	SM5714_TC_SOURCE,	/* the other end a sink: VBUS out, a host */
+	SM5714_TC_AUDIO,
+	SM5714_TC_DEBUG,
+};
+
+static const char * const sm5714_tc_states[] = {
+	[SM5714_TC_DETACHED] = "nothing",
+	[SM5714_TC_SINK] = "a source (the phone a device)",
+	[SM5714_TC_SOURCE] = "a sink (VBUS out, the phone a host)",
+	[SM5714_TC_AUDIO] = "an audio accessory",
+	[SM5714_TC_DEBUG] = "a debug accessory",
+};
+
+struct sm5714_tc {
+	struct device *dev;
+	struct regmap *regmap;
+	struct regulator *vbus;
+	struct usb_role_switch *role_sw;
+	struct typec_port *port;
+	struct typec_partner *partner;
+	/* the state's changes; the poll without the interrupt */
+	struct mutex lock;
+	struct delayed_work poll;
+	bool polling;
+	enum sm5714_tc_state state;
+	bool vbus_on;
+	enum usb_role role;
+	/* CC_CNTL1 as the bootloader left it, to give back */
+	unsigned int boot_cc_cntl1;
+};
+
+static const struct regmap_config sm5714_tc_regmap = {
+	.reg_bits = 8,
+	.val_bits = 8,
+	.max_register = 0xff,
+};
+
+static int sm5714_tc_vbus(struct sm5714_tc *tc, bool on)
+{
+	int ret;
+
+	if (on == tc->vbus_on)
+		return 0;
+	ret = on ? regulator_enable(tc->vbus) : regulator_disable(tc->vbus);
+	if (ret) {
+		dev_err(tc->dev, "cannot switch VBUS out %s (%d)\n",
+			on ? "on" : "off", ret);
+		return ret;
+	}
+	tc->vbus_on = on;
+	return 0;
+}
+
+static int sm5714_tc_role(struct sm5714_tc *tc, enum usb_role role)
+{
+	int ret;
+
+	if (role == tc->role)
+		return 0;
+	ret = usb_role_switch_set_role(tc->role_sw, role);
+	if (ret) {
+		dev_err(tc->dev, "cannot make the USB controller %s (%d)\n",
+			usb_role_string(role), ret);
+		return ret;
+	}
+	tc->role = role;
+	return 0;
+}
+
+/* the port's state for user space (/sys/class/typec) */
+static void sm5714_tc_partner(struct sm5714_tc *tc, enum sm5714_tc_state st,
+			      unsigned int cc)
+{
+	struct typec_partner_desc desc = {};
+
+	if (tc->partner) {
+		typec_unregister_partner(tc->partner);
+		tc->partner = NULL;
+	}
+	typec_set_orientation(tc->port, st == SM5714_TC_DETACHED ?
+			      TYPEC_ORIENTATION_NONE :
+			      cc & SM5714_TC_CC_FLIP ?
+			      TYPEC_ORIENTATION_REVERSE :
+			      TYPEC_ORIENTATION_NORMAL);
+	typec_set_pwr_role(tc->port, st == SM5714_TC_SOURCE ? TYPEC_SOURCE :
+							    TYPEC_SINK);
+	typec_set_data_role(tc->port, st == SM5714_TC_SOURCE ? TYPEC_HOST :
+							     TYPEC_DEVICE);
+	if (st == SM5714_TC_DETACHED)
+		return;
+
+	if (st == SM5714_TC_AUDIO)
+		desc.accessory = TYPEC_ACCESSORY_AUDIO;
+	else if (st == SM5714_TC_DEBUG)
+		desc.accessory = TYPEC_ACCESSORY_DEBUG;
+	tc->partner = typec_register_partner(tc->port, &desc);
+	if (IS_ERR(tc->partner)) {
+		dev_warn(tc->dev, "cannot register the partner (%ld)\n",
+			 PTR_ERR(tc->partner));
+		tc->partner = NULL;
+	}
+}
+
+static enum sm5714_tc_state sm5714_tc_state_of(unsigned int st1,
+					       unsigned int cc)
+{
+	if (!(st1 & SM5714_TC_STATUS1_ATTACH))
+		return SM5714_TC_DETACHED;
+
+	switch (FIELD_GET(SM5714_TC_CC_ATTACH, cc)) {
+	case SM5714_TC_PARTNER_SOURCE:
+		return SM5714_TC_SINK;
+	case SM5714_TC_PARTNER_SINK:
+		return SM5714_TC_SOURCE;
+	case SM5714_TC_PARTNER_AUDIO:
+		return SM5714_TC_AUDIO;
+	case SM5714_TC_PARTNER_DEBUG:
+	case SM5714_TC_PARTNER_DEBUG_ORI:
+		return SM5714_TC_DEBUG;
+	default:
+		return SM5714_TC_DETACHED;
+	}
+}
+
+/*
+ * What is on the port now, and the port after it (tc->lock held): out of
+ * the host role before VBUS goes; VBUS out before the host role starts.
+ */
+static void sm5714_tc_update(struct sm5714_tc *tc)
+{
+	enum sm5714_tc_state st;
+	unsigned int st1, st3, cc;
+
+	if (regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1) ||
+	    regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3) ||
+	    regmap_read(tc->regmap, SM5714_TC_CC_STATUS, &cc))
+		return;
+	st = st3 & SM5714_TC_STATUS3_WATER ? SM5714_TC_DETACHED : sm5714_tc_state_of(st1, cc);
+	if (st == tc->state)
+		return;
+	dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
+		 sm5714_tc_states[st], st1, cc);
+
+	if (st != SM5714_TC_SOURCE) {
+		sm5714_tc_role(tc, USB_ROLE_DEVICE);
+		sm5714_tc_vbus(tc, false);
+		if (tc->state == SM5714_TC_SOURCE)
+			pm_relax(tc->dev);
+	} else {
+		/* An externally powered hub may already be supplying VBUS. */
+		if (!(st1 & SM5714_TC_STATUS1_VBUSPOK) && sm5714_tc_vbus(tc, true))
+			return;
+		if (sm5714_tc_role(tc, USB_ROLE_HOST)) {
+			sm5714_tc_vbus(tc, false);
+			return;
+		}
+		pm_stay_awake(tc->dev);
+	}
+	sm5714_tc_partner(tc, st, cc);
+	tc->state = st;
+}
+
+/* the interrupts cleared: whether any was raised */
+static bool sm5714_tc_clear(struct sm5714_tc *tc)
+{
+	u8 ints[SM5714_TC_INT_NUM] = {};
+	int i;
+
+	if (regmap_bulk_read(tc->regmap, SM5714_TC_INT1, ints, sizeof(ints)))
+		return false;
+	for (i = 0; i < SM5714_TC_INT_NUM; i++)
+		if (ints[i])
+			return true;
+	return false;
+}
+
+/*
+ * None raised: not this chip's (or a line held low otherwise), told so,
+ * so that a stuck line ends up disabled rather than looked at forever
+ */
+static irqreturn_t sm5714_tc_irq(int irq, void *data)
+{
+	struct sm5714_tc *tc = data;
+	bool raised;
+
+	guard(mutex)(&tc->lock);
+	raised = sm5714_tc_clear(tc);
+	sm5714_tc_update(tc);
+	return raised ? IRQ_HANDLED : IRQ_NONE;
+}
+
+static void sm5714_tc_poll(struct work_struct *work)
+{
+	struct sm5714_tc *tc = container_of(work, struct sm5714_tc, poll.work);
+
+	mutex_lock(&tc->lock);
+	sm5714_tc_update(tc);
+	mutex_unlock(&tc->lock);
+	queue_delayed_work(system_freezable_wq, &tc->poll, SM5714_TC_POLL);
+}
+
+/*
+ * Going away (or the phone going down): VBUS off, a device, the port a
+ * sink only as the bootloader left it, the interrupts masked
+ */
+static void sm5714_tc_stop(struct sm5714_tc *tc)
+{
+	u8 masks[SM5714_TC_INT_NUM];
+
+	memset(masks, 0xff, sizeof(masks));
+	guard(mutex)(&tc->lock);
+	sm5714_tc_role(tc, USB_ROLE_DEVICE);
+	sm5714_tc_vbus(tc, false);
+	if (tc->state == SM5714_TC_SOURCE)
+		pm_relax(tc->dev);
+	tc->state = SM5714_TC_DETACHED;
+	regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
+	regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
+}
+
+static void sm5714_tc_remove_action(void *data)
+{
+	struct sm5714_tc *tc = data;
+
+	if (tc->polling)
+		cancel_delayed_work_sync(&tc->poll);
+	sm5714_tc_stop(tc);
+	if (tc->partner)
+		typec_unregister_partner(tc->partner);
+	typec_unregister_port(tc->port);
+	usb_role_switch_put(tc->role_sw);
+}
+
+static int sm5714_tc_probe(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	struct typec_capability cap = {};
+	struct fwnode_handle *connector;
+	u8 masks[SM5714_TC_INT_NUM];
+	struct sm5714_tc *tc;
+	unsigned int cntl1;
+	int ret;
+
+	tc = devm_kzalloc(dev, sizeof(*tc), GFP_KERNEL);
+	if (!tc)
+		return -ENOMEM;
+	tc->dev = dev;
+	tc->state = SM5714_TC_DETACHED;
+	tc->role = USB_ROLE_NONE;
+	ret = devm_mutex_init(dev, &tc->lock);
+	if (ret)
+		return ret;
+	INIT_DELAYED_WORK(&tc->poll, sm5714_tc_poll);
+
+	tc->regmap = devm_regmap_init_i2c(client, &sm5714_tc_regmap);
+	if (IS_ERR(tc->regmap))
+		return PTR_ERR(tc->regmap);
+	ret = regmap_read(tc->regmap, SM5714_TC_CC_CNTL1, &tc->boot_cc_cntl1);
+	if (ret)
+		return dev_err_probe(dev, ret, "no answer\n");
+
+	tc->vbus = devm_regulator_get(dev, "vbus");
+	if (IS_ERR(tc->vbus))
+		return dev_err_probe(dev, PTR_ERR(tc->vbus), "no VBUS out\n");
+
+	connector = device_get_named_child_node(dev, "connector");
+	if (!connector)
+		return dev_err_probe(dev, -ENODEV, "no connector node\n");
+	tc->role_sw = fwnode_usb_role_switch_get(connector);
+	if (IS_ERR_OR_NULL(tc->role_sw)) {
+		fwnode_handle_put(connector);
+		return dev_err_probe(dev, tc->role_sw ? PTR_ERR(tc->role_sw) :
+				     -EPROBE_DEFER, "no USB role switch\n");
+	}
+
+	cap.type = TYPEC_PORT_DRP;
+	cap.data = TYPEC_PORT_DRD;
+	cap.revision = USB_TYPEC_REV_1_2;
+	cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
+	cap.orientation_aware = true;
+	cap.fwnode = connector;
+	tc->port = typec_register_port(dev, &cap);
+	fwnode_handle_put(connector);
+	if (IS_ERR(tc->port)) {
+		usb_role_switch_put(tc->role_sw);
+		return dev_err_probe(dev, PTR_ERR(tc->port),
+				     "cannot register the port\n");
+	}
+	ret = devm_add_action_or_reset(dev, sm5714_tc_remove_action, tc);
+	if (ret)
+		return ret;
+	i2c_set_clientdata(client, tc);
+
+	/* the interrupts listened to; those the bootloader left, cleared */
+	memset(masks, 0xff, sizeof(masks));
+	masks[0] = 0xff & ~SM5714_TC_INT1_OPEN;
+	masks[2] = 0xff & ~(SM5714_TC_STATUS3_WATER | SM5714_TC_INT3_WATER_RELEASE);
+	ret = regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks,
+				sizeof(masks));
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot set the interrupts\n");
+	sm5714_tc_clear(tc);
+
+	/* a dual role port: the chip toggles between sink and source */
+	if (dual_role) {
+		cntl1 = (tc->boot_cc_cntl1 & ~SM5714_TC_CC_PORT) |
+			FIELD_PREP(SM5714_TC_CC_PORT, SM5714_TC_PORT_DRP);
+		ret = regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, cntl1);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "cannot make the port dual role\n");
+		dev_info(dev, "dual role (CC_CNTL1 %02x, the bootloader's %02x)\n",
+			 cntl1, tc->boot_cc_cntl1);
+	} else {
+		dev_info(dev, "dual_role off: the bootloader's port (CC_CNTL1 %02x), no OTG\n",
+			 tc->boot_cc_cntl1);
+	}
+
+	ret = devm_device_init_wakeup(dev);
+	if (ret)
+		return ret;
+	mutex_lock(&tc->lock);
+	sm5714_tc_role(tc, USB_ROLE_DEVICE);
+	sm5714_tc_update(tc);
+	mutex_unlock(&tc->lock);
+
+	if (client->irq > 0) {
+		ret = devm_request_threaded_irq(dev, client->irq, NULL,
+						sm5714_tc_irq, IRQF_ONESHOT,
+						dev_name(dev), tc);
+		if (ret)
+			return dev_err_probe(dev, ret, "no interrupt\n");
+		/* an OTG device plugged in wakes the phone */
+		ret = devm_pm_set_wake_irq(dev, client->irq);
+		if (ret)
+			dev_warn(dev, "no wake-up by the interrupt (%d)\n", ret);
+	} else {
+		dev_info(dev, "no interrupt: CC is looked at every second\n");
+		tc->polling = true;
+		queue_delayed_work(system_freezable_wq, &tc->poll,
+				   SM5714_TC_POLL);
+	}
+
+	return 0;
+}
+
+static void sm5714_tc_shutdown(struct i2c_client *client)
+{
+	struct sm5714_tc *tc = i2c_get_clientdata(client);
+
+	if (tc)
+		sm5714_tc_stop(tc);
+}
+
+static const struct of_device_id sm5714_tc_of_match[] = {
+	{ .compatible = "siliconmitus,sm5714-typec" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, sm5714_tc_of_match);
+
+static struct i2c_driver sm5714_tc_driver = {
+	.driver = {
+		.name = "sm5714-typec",
+		.of_match_table = sm5714_tc_of_match,
+	},
+	.probe = sm5714_tc_probe,
+	.shutdown = sm5714_tc_shutdown,
+};
+module_i2c_driver(sm5714_tc_driver);
+
+MODULE_DESCRIPTION("Silicon Mitus SM5714 Type-C port (CC only)");
+MODULE_LICENSE("GPL");

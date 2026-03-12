@@ -1053,11 +1053,12 @@ config FUEL_GAUGE_SC27XX
 
 config CHARGER_SM5714
 	tristate "Silicon Mitus SM5714 USB charger"
-	depends on I2C && IIO
+	depends on I2C && IIO && REGULATOR
 	select REGMAP_I2C
 	help
 	  Report the charger state and manage conservative USB charging
-	  using the battery and charger thermistors.
+	  using the battery and charger thermistors. Provide the USB OTG
+	  VBUS regulator on boards that describe it.
 
 config FUEL_GAUGE_SM5714
 	tristate "Silicon Mitus SM5714 fuel gauge"
