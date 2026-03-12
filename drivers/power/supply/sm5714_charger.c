@@ -8,8 +8,9 @@
  * that state. Charging is managed only after userspace writes "auto" to
  * charge_behaviour or the driver is loaded with enable_charging=1; it then
  * programs the limits from the monitored-battery node, capped to what the
- * Samsung kernel uses for a USB port. Control requires separate battery
- * and charger thermistors.
+ * Samsung kernel uses for a USB port. The reported charger type comes from
+ * the MUIC's BC1.2 detector. Control requires separate battery and charger
+ * thermistors.
  *
  * Register layout, encodings and the enable sequence come from the Samsung
  * downstream driver (drivers/battery/charger/sm5714_charger).
@@ -91,6 +92,7 @@
 #define SM5714_CHG_DEVICEID_VENDOR	GENMASK(2, 0)
 
 #define SM5714_MUIC_ADDRESS		0x25
+#define SM5714_MUIC_DEVICEID		0x00
 #define SM5714_MUIC_INT2		0x02
 #define SM5714_MUIC_VBUS_UPDATE		BIT(2)
 #define SM5714_MUIC_INTMASK2		0x04
@@ -100,9 +102,20 @@
 #define SM5714_MUIC_SW_MANUAL		BIT(7)
 #define SM5714_MUIC_SW_PATH		GENMASK(5, 0)
 #define SM5714_MUIC_SW_USB		0x09
+#define SM5714_MUIC_DEVICETYPE1		0x07
+#define SM5714_MUIC_TYPE1_LO_TA		BIT(7)
+#define SM5714_MUIC_TYPE1_QC		BIT(6)
+#define SM5714_MUIC_TYPE1_AFC		BIT(5)
+#define SM5714_MUIC_TYPE1_U200		BIT(4)
+#define SM5714_MUIC_TYPE1_CDP		BIT(3)
+#define SM5714_MUIC_TYPE1_DCP		BIT(2)
+#define SM5714_MUIC_TYPE1_SDP		BIT(1)
+#define SM5714_MUIC_TYPE2_JIG_MASK	(BIT(7) | GENMASK(3, 0))
 #define SM5714_MUIC_AFC_CNTL		0x09
 #define SM5714_MUIC_AFC_VBUS_READ	BIT(3)
 #define SM5714_MUIC_VBUS_VOLTAGE		0x0c
+#define SM5714_MUIC_VBUS_STATUS		0x3b
+#define SM5714_MUIC_VBUS_PRESENT	BIT(2)
 #define SM5714_OTG_SETTLE_MS		1000
 #define SM5714_TORCH_MIN_UA		50000
 #define SM5714_TORCH_STEP_UA		25000
@@ -112,8 +125,8 @@
 
 /*
  * Limits for a USB port (SEC_BATTERY_CABLE_USB, cable-info current_group_12
- * in the stock DT: input 475 mA, charge 550 mA). Without BC1.2/Type-C
- * detection every input is treated as a USB port.
+ * in the stock DT: input 475 mA, charge 550 mA). These limits apply to
+ * every input type until the Type-C charging policy is supported.
  */
 #define SM5714_CHG_USB_INPUT_MA		475
 #define SM5714_CHG_USB_CHARGE_UA	550000
@@ -179,6 +192,7 @@ struct sm5714_chg {
 	unsigned int boot_muic_sw;
 	u8 last_status1;
 	u8 last_status2;
+	enum power_supply_usb_type last_usb_type;
 };
 
 static const struct regmap_config sm5714_chg_regmap_config = {
@@ -803,17 +817,51 @@ static int sm5714_muic_init(struct sm5714_chg *chg, struct i2c_client *client)
 {
 	struct regmap *map;
 	struct i2c_client *muic;
+	unsigned int id;
+	int ret;
 
-	if (chg->muic)
-		return 0;
 	muic = devm_i2c_new_dummy_device(chg->dev, client->adapter, SM5714_MUIC_ADDRESS);
 	if (IS_ERR(muic))
 		return PTR_ERR(muic);
 	map = devm_regmap_init_i2c(muic, &sm5714_chg_regmap_config);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
+	ret = regmap_read(map, SM5714_MUIC_DEVICEID, &id);
+	if (ret)
+		return ret;
+	if (id != 0x01)
+		return -ENODEV;
+
 	chg->muic = map;
 	return 0;
+}
+
+static enum power_supply_usb_type sm5714_muic_usb_type(struct sm5714_chg *chg, bool vbus)
+{
+	struct regmap *map = chg->muic;
+	unsigned int status, ctrl;
+	u8 types[2];
+
+	if (!map || !vbus ||
+	    regmap_read(map, SM5714_MUIC_CNTL, &ctrl) ||
+	    (ctrl & SM5714_MUIC_CNTL_BC12OFF) ||
+	    regmap_read(map, SM5714_MUIC_VBUS_STATUS, &status) ||
+	    !(status & SM5714_MUIC_VBUS_PRESENT) ||
+	    regmap_bulk_read(map, SM5714_MUIC_DEVICETYPE1, types, sizeof(types)))
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	/* Use only BC1.2 port types; the stock driver handles the jigs separately. */
+	if ((types[1] & SM5714_MUIC_TYPE2_JIG_MASK) ||
+	    (types[0] & (SM5714_MUIC_TYPE1_LO_TA | SM5714_MUIC_TYPE1_U200)))
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	if (types[0] & SM5714_MUIC_TYPE1_CDP)
+		return POWER_SUPPLY_USB_TYPE_CDP;
+	if (types[0] & (SM5714_MUIC_TYPE1_DCP | SM5714_MUIC_TYPE1_AFC | SM5714_MUIC_TYPE1_QC))
+		return POWER_SUPPLY_USB_TYPE_DCP;
+	if (types[0] & SM5714_MUIC_TYPE1_SDP)
+		return POWER_SUPPLY_USB_TYPE_SDP;
+
+	return POWER_SUPPLY_USB_TYPE_UNKNOWN;
 }
 
 static int sm5714_otg_register(struct sm5714_chg *chg, struct i2c_client *client)
@@ -821,21 +869,19 @@ static int sm5714_otg_register(struct sm5714_chg *chg, struct i2c_client *client
 	struct regulator_config cfg = { .dev = chg->dev, .driver_data = chg };
 	struct device_node *node;
 	struct regulator_dev *rdev;
-	int ret;
 
+	if (!chg->muic)
+		return 0;
 	node = of_get_available_child_by_name(client->dev.of_node, "usb-otg-vbus");
 	if (!node)
 		return 0;
 	of_node_put(node);
-	ret = sm5714_muic_init(chg, client);
-	if (ret)
-		return ret;
 
 	rdev = devm_regulator_register(chg->dev, &sm5714_otg_desc, &cfg);
 	return PTR_ERR_OR_ZERO(rdev);
 }
 
-static int sm5714_torch_register(struct sm5714_chg *chg, struct i2c_client *client)
+static int sm5714_torch_register(struct sm5714_chg *chg)
 {
 	struct fwnode_handle *node __free(fwnode_handle) = NULL;
 	struct led_init_data init = {};
@@ -843,7 +889,7 @@ static int sm5714_torch_register(struct sm5714_chg *chg, struct i2c_client *clie
 	u32 max_ua;
 	int ret;
 
-	if (!IS_REACHABLE(CONFIG_LEDS_CLASS))
+	if (!IS_REACHABLE(CONFIG_LEDS_CLASS) || !chg->muic)
 		return 0;
 	node = device_get_named_child_node(chg->dev, "led");
 	if (!node || !fwnode_device_is_available(node))
@@ -859,10 +905,6 @@ static int sm5714_torch_register(struct sm5714_chg *chg, struct i2c_client *clie
 	torch = devm_fwnode_gpiod_get(chg->dev, node, "torch", GPIOD_OUT_LOW, "torch-en");
 	if (IS_ERR(torch))
 		return PTR_ERR(torch);
-	ret = sm5714_muic_init(chg, client);
-	if (ret)
-		return ret;
-
 	chg->torch_gpio = torch;
 	ret = sm5714_torch_off(chg);
 	if (ret)
@@ -951,6 +993,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 					      poll_work.work);
 	bool changed = false;
 	unsigned int interval = SM5714_CHG_POLL_MS;
+	enum power_supply_usb_type usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 	u8 st1, st2, st3;
 	bool vbus;
 	int ret;
@@ -976,6 +1019,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &st1) &&
 	    !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS2, &st2)) {
 		vbus = sm5714_chg_has_input(chg, st1);
+		usb_type = sm5714_muic_usb_type(chg, vbus);
 		if (!vbus)
 			st1 &= ~SM5714_CHG_STATUS1_VBUSPOK;
 		changed = st1 != chg->last_status1 || st2 != chg->last_status2;
@@ -997,6 +1041,8 @@ static void sm5714_chg_poll(struct work_struct *work)
 		sm5714_chg_manage(chg, false, false);
 	}
 
+	changed |= usb_type != chg->last_usb_type;
+	chg->last_usb_type = usb_type;
 	mutex_unlock(&chg->lock);
 
 	if (changed)
@@ -1008,6 +1054,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 
 static const enum power_supply_property sm5714_chg_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_USB_TYPE,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
@@ -1035,6 +1082,12 @@ static int sm5714_chg_get_property(struct power_supply *psy,
 		ret = sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &v);
 		val->intval = sm5714_chg_has_input(chg, v);
 		return ret;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		ret = sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &v);
+		if (ret)
+			return ret;
+		val->intval = sm5714_muic_usb_type(chg, sm5714_chg_has_input(chg, v));
+		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
 		return sm5714_chg_get_status(chg, &val->intval);
 	case POWER_SUPPLY_PROP_HEALTH:
@@ -1125,6 +1178,8 @@ static int sm5714_chg_property_is_writeable(struct power_supply *psy,
 static const struct power_supply_desc sm5714_chg_desc = {
 	.name = "sm5714-charger",
 	.type = POWER_SUPPLY_TYPE_USB,
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) | BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_CDP) | BIT(POWER_SUPPLY_USB_TYPE_DCP),
 	.properties = sm5714_chg_properties,
 	.num_properties = ARRAY_SIZE(sm5714_chg_properties),
 	.get_property = sm5714_chg_get_property,
@@ -1245,6 +1300,9 @@ static int sm5714_chg_probe(struct i2c_client *client)
 
 	dev_info(dev, "SM5714 rev %lu\n", FIELD_GET(GENMASK(7, 3), id));
 	sm5714_chg_dump(chg);
+	ret = sm5714_muic_init(chg, client);
+	if (ret)
+		dev_warn(dev, "MUIC unavailable: %d\n", ret);
 
 	psy_cfg.drv_data = chg;
 	psy_cfg.fwnode = dev_fwnode(dev);
@@ -1266,7 +1324,7 @@ static int sm5714_chg_probe(struct i2c_client *client)
 	ret = sm5714_otg_register(chg, client);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register OTG VBUS\n");
-	ret = sm5714_torch_register(chg, client);
+	ret = sm5714_torch_register(chg);
 	if (ret == -EPROBE_DEFER)
 		return ret;
 	if (ret)
