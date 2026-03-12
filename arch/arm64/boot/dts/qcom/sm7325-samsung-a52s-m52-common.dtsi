@@ -257,3 +257,17 @@
 
 	status = "okay";
 };
+
+&i2c3 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	fuel-gauge@71 {
+		compatible = "siliconmitus,sm5714-fuel-gauge";
+		reg = <0x71>;
+	};
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
