@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config INPUT_SEC_INPUT
+	tristate "Samsung touchscreen input layer"
+	depends on I2C && GPIOLIB && OF
+	select DRV_SAMSUNG
+	help
+	  Provide the common Samsung touchscreen and factory command interfaces.
+
+config SEC_DEBUG_TSP_LOG
+	tristate "Samsung touchscreen diagnostics log"
+	depends on INPUT_SEC_INPUT && PROC_FS
+
+config INPUT_TOUCHSCREEN_TCLMV2
+	tristate "Samsung touchscreen calibration manager"
+	depends on INPUT_SEC_INPUT
+
+config INPUT_SEC_SECURE_TOUCH
+	tristate "Samsung secure touch"
+	depends on INPUT_SEC_INPUT
+
+config TOUCHSCREEN_DUMP_MODE
+	tristate "Samsung touchscreen diagnostic dump"
+	depends on INPUT_SEC_INPUT
+
+config INPUT_SEC_NOTIFIER
+	tristate "Samsung input notifier"
+	depends on INPUT_SEC_INPUT
+
+source "drivers/input/sec_input/synaptics/Kconfig"

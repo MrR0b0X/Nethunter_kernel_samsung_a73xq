@@ -1086,6 +1086,7 @@ properties:
           - enum:
               - motorola,dubai
               - nothing,spacewar
+              - samsung,a73xq
               - xiaomi,taoyao
           - const: qcom,sm7325
 
@@ -1355,6 +1356,7 @@ allOf:
               - qcom,sm7225
               - qcom,sm8150
               - qcom,sm8250
+              - samsung,a73xq
     then:
       properties:
         qcom,board-id: true

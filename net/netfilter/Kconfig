@@ -1514,6 +1514,19 @@ config NETFILTER_XT_MATCH_QUOTA
 	  If you want to compile it as a module, say M here and read
 	  <file:Documentation/kbuild/modules.rst>.  If unsure, say `N'.
 
+config NETFILTER_XT_MATCH_QUOTA2
+	tristate '"quota2" match support'
+	depends on NETFILTER_ADVANCED && PROC_FS
+	help
+	  Provide the named byte and packet quotas used by Android's
+	  bandwidth controller.
+
+config NETFILTER_XT_MATCH_QUOTA2_LOG
+	bool 'Log "quota2" limit notifications'
+	depends on NETFILTER_XT_MATCH_QUOTA2
+	help
+	  Notify userspace via NETLINK_NFLOG when a quota is first exceeded.
+
 config NETFILTER_XT_MATCH_RATEEST
 	tristate '"rateest" match support'
 	depends on NETFILTER_ADVANCED
