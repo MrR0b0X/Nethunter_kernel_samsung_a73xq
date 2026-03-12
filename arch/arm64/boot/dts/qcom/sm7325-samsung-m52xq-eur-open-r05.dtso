@@ -11,6 +11,10 @@
 	dtbo-hw_rev_end = <0x20>;
 };
 
+&panel {
+	compatible = "boe,bf067xmm-m52";
+};
+
 &tsp {
 	status = "okay";
 };

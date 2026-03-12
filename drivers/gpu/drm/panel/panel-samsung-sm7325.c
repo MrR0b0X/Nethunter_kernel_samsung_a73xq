@@ -32,9 +32,12 @@ struct sm7325_panel_cmd {
 struct sm7325_panel_sequence {
 	const struct sm7325_panel_cmd *commands;
 	size_t count;
+	bool low_power;
 };
 
 #define SM7325_PANEL_SEQ(_table) { .commands = (_table), .count = ARRAY_SIZE(_table) }
+#define SM7325_PANEL_SEQ_LP(_table)					\
+	{ .commands = (_table), .count = ARRAY_SIZE(_table), .low_power = true }
 
 struct sm7325_panel_desc {
 	const char *boot_name;
@@ -47,6 +50,10 @@ struct sm7325_panel_desc {
 	u16 max_brightness;
 	u8 slice_height;
 	u16 poweroff_delay_us;
+	u16 reset_assert_us;
+	u16 reset_release_us;
+	unsigned long hs_rate;
+	bool all_slices_per_packet;
 };
 
 #define SM7325_PANEL_CMD(_type, _delay, ...)				\
@@ -218,6 +225,10 @@ static const struct sm7325_panel_desc bf067xmm_desc = {
 	.max_brightness = 0xbef,
 	.slice_height = 60,
 	.poweroff_delay_us = 1000,
+	.reset_assert_us = 10000,
+	.reset_release_us = 10000,
+	.hs_rate = 1125000000,
+	.all_slices_per_packet = true,
 };
 
 static const struct sm7325_panel_cmd ams646yd01_on[] = {
@@ -300,6 +311,316 @@ static const struct sm7325_panel_desc ams646yd01_desc = {
 	.max_brightness = 0x3ff,
 	.slice_height = 40,
 	.poweroff_delay_us = 2000,
+	.reset_assert_us = 10000,
+	.reset_release_us = 10000,
+	.hs_rate = 1125000000,
+};
+
+static const struct sm7325_panel_cmd bf067xmm_m52_on[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_PICTURE_PARAMETER_SET, 0,
+			0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x60,
+			0x04, 0x38, 0x00, 0x3c, 0x02, 0x1c, 0x02, 0x1c,
+			0x02, 0x00, 0x02, 0x0e, 0x00, 0x20, 0x05, 0xd2,
+			0x00, 0x07, 0x00, 0x0c, 0x01, 0xa1, 0x01, 0xb2,
+			0x18, 0x00, 0x10, 0xf0, 0x03, 0x0c, 0x20, 0x00,
+			0x06, 0x0b, 0x0b, 0x33, 0x0e, 0x1c, 0x2a, 0x38,
+			0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7b,
+			0x7d, 0x7e, 0x01, 0x02, 0x01, 0x00, 0x09, 0x40,
+			0x09, 0xbe, 0x19, 0xfc, 0x19, 0xfa, 0x19, 0xf8,
+			0x1a, 0x38, 0x1a, 0x78, 0x1a, 0xb6, 0x2a, 0xb6,
+			0x2a, 0xf4, 0x2a, 0xf4, 0x4b, 0x34, 0x63, 0x74,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa1),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb6, 0x01),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa2),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0xb3, 0x00, 0x00, 0x2c, 0x66, 0x07, 0x33, 0x00,
+			0x10, 0x87, 0x33, 0x00, 0x00, 0x00, 0x00, 0x06,
+			0x00, 0x00, 0x10, 0x00, 0x00, 0x0f, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x11, 0x15, 0x15, 0x00, 0x00, 0x00, 0x11,
+			0x38, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x66, 0x22, 0x00, 0x00,
+			0x00, 0x00, 0x38, 0x40, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0xbb, 0x26, 0x1e, 0x0c, 0x20, 0x10, 0x20, 0x14,
+			0x20, 0x18, 0x20, 0x20, 0x18, 0x1c, 0x18, 0x1c,
+			0x18, 0x01, 0x21, 0x33, 0x32, 0x42, 0x30, 0x00,
+			0x00, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa6),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0xf7, 0xac),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0xfc, 0x00, 0x00, 0x00, 0x81, 0x80, 0x8b, 0x44),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xca),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x2a, 0x00, 0x00, 0x04, 0x37),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x2b, 0x00, 0x00, 0x09, 0x5f),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0x30, 0x00, 0x00, 0x09, 0x5f, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x31, 0x00, 0x00, 0x04, 0x37),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0x35, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0x4d, 0x19),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x3d, 0x00, 0x01),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0x53, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0x55, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10,
+			0x00, 0x10, 0x00, 0x72, 0xd0, 0x1c, 0x70, 0xd0,
+			0xe1),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x68, 0x0b, 0x02),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x69, 0x00, 0x00, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 50, 0x11),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x53, 0x20, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa3),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0xb3, 0x20, 0xe2, 0x40, 0x00, 0x08, 0x06, 0x40,
+			0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa4),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0xb1, 0x07, 0xf4, 0xff, 0x3f, 0xff, 0x3f, 0x7f,
+			0x87, 0x20, 0x80, 0x68, 0x88, 0x68, 0x89, 0x89,
+			0x69, 0x2f, 0xff, 0x4f, 0xff, 0x6e, 0xee, 0xc8,
+			0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+			0xff, 0x24, 0xff, 0xff, 0x04, 0x04, 0x00, 0x37,
+			0x09, 0x00, 0x5f, 0xc0, 0xc0, 0x20),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa1),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0,
+			0xf0, 0x32, 0x01, 0x1a, 0x01, 0x1b, 0x01, 0x0e,
+			0x01, 0x0f, 0x80, 0x95, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xa7),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0xb1, 0xe0, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE_PARAM, 0, 0xb0, 0xca),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x57, 0x03),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_LONG_WRITE, 0, 0x51, 0x0f, 0xff),
+};
+
+static const struct sm7325_panel_cmd bf067xmm_m52_enable[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 50, 0x29, 0x00),
+};
+
+static const struct sm7325_panel_desc bf067xmm_m52_desc = {
+	.boot_name = "ss_dsi_panel_SW83109_BF067XMM_FHD",
+	.mode = &bf067xmm_mode,
+	.on = SM7325_PANEL_SEQ(bf067xmm_m52_on),
+	.enable = SM7325_PANEL_SEQ(bf067xmm_m52_enable),
+	.off = SM7325_PANEL_SEQ(bf067xmm_off),
+	.first_supply = "vddi",
+	.second_supply = "vci",
+	.max_brightness = 0xbef,
+	.slice_height = 60,
+	.poweroff_delay_us = 1000,
+	.reset_assert_us = 10000,
+	.reset_release_us = 10000,
+	.hs_rate = 1125000000,
+	.all_slices_per_packet = true,
+};
+
+static const struct sm7325_panel_cmd amb667an01_m52_on[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xfc, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_COMPRESSION_MODE, 0, 0x01),
+	SM7325_PANEL_CMD(MIPI_DSI_PICTURE_PARAMETER_SET, 10,
+			0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x60,
+			0x04, 0x38, 0x00, 0x28, 0x02, 0x1c, 0x02, 0x1c,
+			0x02, 0x00, 0x02, 0x0e, 0x00, 0x20, 0x03, 0xdd,
+			0x00, 0x07, 0x00, 0x0c, 0x02, 0x77, 0x02, 0x8b,
+			0x18, 0x00, 0x10, 0xf0, 0x03, 0x0c, 0x20, 0x00,
+			0x06, 0x0b, 0x0b, 0x33, 0x0e, 0x1c, 0x2a, 0x38,
+			0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7b,
+			0x7d, 0x7e, 0x01, 0x02, 0x01, 0x00, 0x09, 0x40,
+			0x09, 0xbe, 0x19, 0xfc, 0x19, 0xfa, 0x19, 0xf8,
+			0x1a, 0x38, 0x1a, 0x78, 0x1a, 0xb6, 0x2a, 0xf6,
+			0x2b, 0x34, 0x2b, 0x74, 0x3b, 0x74, 0x6b, 0xf4,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0xa9, 0x96),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0,
+			0x96, 0x04, 0xfd, 0x20, 0x00, 0x00, 0x50, 0x55),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x97, 0x0a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x28, 0x98),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x98, 0x00, 0x51, 0x00, 0x61, 0x55),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x73, 0x91),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x91, 0x01, 0x7f),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 20, 0x11),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0b, 0xf2),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf2, 0x00, 0x10),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 55, 0xfc, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0b, 0xf2),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf2, 0x09, 0x90),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0c, 0xef),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xef, 0x46),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x35, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xed, 0x06, 0x4c),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0,
+			0xb9, 0x00, 0xc0, 0x81, 0x09, 0x00, 0x00, 0x00,
+			0x11, 0x03),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x3c, 0x91),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x91, 0x02),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0b, 0xb1),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb1, 0x08),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x53, 0xb5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x54, 0xb5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x57, 0xb5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x60, 0x20),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x06, 0xf3),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf3, 0xc0),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x18, 0xf6),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf6, 0x01),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x53, 0x20),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x02, 0xb5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x56),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0b, 0xb1),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb1, 0x08),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x0b, 0x92),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x92, 0x6d),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x19),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x51, 0x07, 0xff),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf7, 0x0f),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0x5a, 0x5a),
+};
+
+static const struct sm7325_panel_cmd amb667an01_m52_enable[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 0, 0x29),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0x5a, 0x5a),
+};
+
+static const struct sm7325_panel_cmd amb667an01_m52_off[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 0, 0x28),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x9f, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 0, 0x10),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 120, 0x9f, 0x5a, 0x5a),
+};
+
+static const struct sm7325_panel_cmd amb667um36_on[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 120, 0x11, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x35, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x2a, 0x00, 0x00, 0x04, 0x37),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x2b, 0x00, 0x00, 0x09, 0x5f),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xfc, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xe5, 0x13),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xed, 0x00, 0x4c, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xfc, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x04, 0xb6),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb6, 0x08),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x53, 0x20),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb5, 0x19, 0x8d, 0x10),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0x51, 0x03, 0xff),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0,
+			0xb9, 0x00, 0x80, 0xe8, 0x09, 0x00, 0x00, 0x00,
+			0x11, 0x03),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct sm7325_panel_cmd amb667um36_off[] = {
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 20, 0x28, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_DCS_SHORT_WRITE, 0, 0x10, 0x00),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf0, 0x5a, 0x5a),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xb0, 0x05),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 0, 0xf4, 0x01),
+	SM7325_PANEL_CMD(MIPI_DSI_GENERIC_LONG_WRITE, 120, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct drm_display_mode amb667an01_mode = {
+	.clock = (1080 + 60 + 4 + 60) * (2400 + 40 + 4 + 20) * 120 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 60,
+	.hsync_end = 1080 + 60 + 4,
+	.htotal = 1080 + 60 + 4 + 60,
+	.vdisplay = 2400,
+	.vsync_start = 2400 + 40,
+	.vsync_end = 2400 + 40 + 4,
+	.vtotal = 2400 + 40 + 4 + 20,
+	.width_mm = 69,
+	.height_mm = 154,
+};
+
+static const struct sm7325_panel_desc amb667an01_m52_desc = {
+	.boot_name = "ss_dsi_panel_S6E3HAB_AMB667AN01_FHD",
+	.mode = &amb667an01_mode,
+	.on = SM7325_PANEL_SEQ_LP(amb667an01_m52_on),
+	.enable = SM7325_PANEL_SEQ(amb667an01_m52_enable),
+	.off = SM7325_PANEL_SEQ(amb667an01_m52_off),
+	.first_supply = "vci",
+	.second_supply = "vddi",
+	.max_brightness = 0x7ff,
+	.slice_height = 40,
+	.reset_release_us = 5000,
+	.hs_rate = 1125000000,
+	.all_slices_per_packet = true,
+};
+
+static const struct drm_display_mode amb667um36_mode = {
+	.clock = (1080 + 91 + 88 + 92) * (2400 + 16 + 2 + 2) * 60 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 91,
+	.hsync_end = 1080 + 91 + 88,
+	.htotal = 1080 + 91 + 88 + 92,
+	.vdisplay = 2400,
+	.vsync_start = 2400 + 16,
+	.vsync_end = 2400 + 16 + 2,
+	.vtotal = 2400 + 16 + 2 + 2,
+	.width_mm = 70,
+	.height_mm = 155,
+};
+
+static const struct sm7325_panel_desc amb667um36_desc = {
+	.boot_name = "ss_dsi_panel_S6E3FA9_AMB667UM36_FHD",
+	.mode = &amb667um36_mode,
+	.on = SM7325_PANEL_SEQ_LP(amb667um36_on),
+	.enable = SM7325_PANEL_SEQ(bf067xmm_enable),
+	.off = SM7325_PANEL_SEQ(amb667um36_off),
+	.first_supply = "vci",
+	.second_supply = "vddi",
+	.max_brightness = 0x3ff,
+	.reset_assert_us = 10000,
+	.reset_release_us = 10000,
+	.hs_rate = 1176500000,
 };
 
 static int sm7325_panel_send(struct sm7325_panel *ctx, const struct sm7325_panel_sequence *seq)
@@ -307,6 +628,9 @@ static int sm7325_panel_send(struct sm7325_panel *ctx, const struct sm7325_panel
 	struct mipi_dsi_msg msg = { .channel = ctx->dsi->channel };
 	ssize_t ret;
 	size_t i;
+
+	if (seq->low_power)
+		msg.flags = MIPI_DSI_MSG_USE_LPM;
 
 	for (i = 0; i < seq->count; i++) {
 		const struct sm7325_panel_cmd *cmd = &seq->commands[i];
@@ -330,7 +654,8 @@ static void sm7325_panel_power_off(struct sm7325_panel *ctx)
 {
 	ctx->powered = false;
 	gpiod_set_value_cansleep(ctx->reset, 1);
-	fsleep(ctx->desc->poweroff_delay_us);
+	if (ctx->desc->poweroff_delay_us)
+		fsleep(ctx->desc->poweroff_delay_us);
 	regulator_disable(ctx->second_supply);
 	regulator_disable(ctx->first_supply);
 }
@@ -352,10 +677,12 @@ static int sm7325_panel_prepare(struct drm_panel *panel)
 		goto unlock;
 	}
 
-	gpiod_set_value_cansleep(ctx->reset, 1);
-	fsleep(10000);
+	if (ctx->desc->reset_assert_us) {
+		gpiod_set_value_cansleep(ctx->reset, 1);
+		fsleep(ctx->desc->reset_assert_us);
+	}
 	gpiod_set_value_cansleep(ctx->reset, 0);
-	fsleep(10000);
+	fsleep(ctx->desc->reset_release_us);
 
 	ret = sm7325_panel_send(ctx, &ctx->desc->on);
 	if (ret)
@@ -439,19 +766,37 @@ static const struct backlight_ops sm7325_panel_backlight_ops = {
 	.update_status = sm7325_panel_update_brightness,
 };
 
+static const struct sm7325_panel_desc *sm7325_panel_select(struct device *dev)
+{
+	static const struct sm7325_panel_desc * const m52_panels[] = {
+		&ams646yd01_desc, &bf067xmm_m52_desc, &amb667an01_m52_desc, &amb667um36_desc,
+	};
+	const struct sm7325_panel_desc *desc = of_device_get_match_data(dev);
+	unsigned int i;
+
+	if (!desc || !sm7325_boot_panel[0] || !strcmp(sm7325_boot_panel, desc->boot_name))
+		return desc;
+
+	if (!of_machine_is_compatible("samsung,m52xq"))
+		return NULL;
+
+	for (i = 0; i < ARRAY_SIZE(m52_panels); i++)
+		if (!strcmp(sm7325_boot_panel, m52_panels[i]->boot_name))
+			return m52_panels[i];
+
+	return NULL;
+}
+
 static int sm7325_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct backlight_properties props = { .type = BACKLIGHT_RAW };
 	struct device *dev = &dsi->dev;
-	const struct sm7325_panel_desc *desc = of_device_get_match_data(dev);
+	const struct sm7325_panel_desc *desc = sm7325_panel_select(dev);
 	struct sm7325_panel *ctx;
 	int ret;
 
 	if (!desc)
-		return -ENODEV;
-
-	if (sm7325_boot_panel[0] && strcmp(sm7325_boot_panel, desc->boot_name))
-		return dev_err_probe(dev, -ENODEV, "bootloader selected a different panel\n");
+		return dev_err_probe(dev, -ENODEV, "no driver for the selected panel\n");
 
 	ctx = devm_drm_panel_alloc(dev, struct sm7325_panel, panel,
 				   &sm7325_panel_panel_funcs, DRM_MODE_CONNECTOR_DSI);
@@ -497,11 +842,11 @@ static int sm7325_panel_probe(struct mipi_dsi_device *dsi)
 		.block_pred_enable = true,
 	};
 
-	dsi->dsc = &ctx->dsc;
+	dsi->dsc = desc->slice_height ? &ctx->dsc : NULL;
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	dsi->mode_flags = MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT;
-	dsi->hs_rate = 1125000000;
+	dsi->mode_flags = desc->all_slices_per_packet ? MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT : 0;
+	dsi->hs_rate = desc->hs_rate;
 
 	mipi_dsi_set_drvdata(dsi, ctx);
 	ctx->panel.prepare_prev_first = true;
@@ -510,6 +855,7 @@ static int sm7325_panel_probe(struct mipi_dsi_device *dsi)
 	ret = mipi_dsi_attach(dsi);
 	if (ret) {
 		drm_panel_remove(&ctx->panel);
+		dsi->dsc = NULL;
 		return dev_err_probe(dev, ret, "failed to attach panel\n");
 	}
 
@@ -522,10 +868,12 @@ static void sm7325_panel_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
+	dsi->dsc = NULL;
 }
 
 static const struct of_device_id sm7325_panel_of_match[] = {
 	{ .compatible = "boe,bf067xmm-a73", .data = &bf067xmm_desc },
+	{ .compatible = "boe,bf067xmm-m52", .data = &bf067xmm_m52_desc },
 	{ .compatible = "samsung,ams646yd01-lo", .data = &ams646yd01_desc },
 	{ }
 };

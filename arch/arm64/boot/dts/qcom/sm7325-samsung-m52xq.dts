@@ -92,6 +92,18 @@
 	};
 };
 
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi {
+	status = "okay";
+};
+
+&mdss_dsi_phy {
+	status = "okay";
+};
+
 &qupv3_id_1 {
 	status = "okay";
 };
