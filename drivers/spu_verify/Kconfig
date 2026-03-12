@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config SPU_VERIFY
+	tristate "Samsung SPU firmware signature verification"
+	depends on ASYMMETRIC_PUBLIC_KEY_SUBTYPE
+	select CRYPTO_RSA
+	select CRYPTO_SHA256
+	help
+	  Verify signed firmware updates for Samsung peripheral devices.

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config DRV_SAMSUNG
+	bool "Samsung device class"
+	help
+	  Provide the sec device class used by Samsung platform drivers.
+
+config SAMSUNG_PRODUCT_SHIP
+	def_bool DRV_SAMSUNG
