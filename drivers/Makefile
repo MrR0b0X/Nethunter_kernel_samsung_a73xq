@@ -196,6 +196,7 @@ obj-$(CONFIG_CDX_BUS)		+= cdx/
 obj-$(CONFIG_DPLL)		+= dpll/
 obj-y				+= resctrl/
 obj-$(CONFIG_DRV_SAMSUNG)	+= samsung/
+obj-$(CONFIG_KPERFMON)		+= kperfmon/
 obj-$(CONFIG_SPU_VERIFY)	+= spu_verify/
 
 obj-$(CONFIG_DIBS)		+= dibs/

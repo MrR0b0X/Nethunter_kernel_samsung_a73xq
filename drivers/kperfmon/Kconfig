@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config KPERFMON
+	bool "Samsung performance logging"
+	depends on ARCH_QCOM && OF && PROC_FS
+	help
+	  Enable Samsung's performance logging interface for the Galaxy A52s.
+	  The driver provides the /proc/kperfmon packet interface used by
+	  Samsung Android userspace.
