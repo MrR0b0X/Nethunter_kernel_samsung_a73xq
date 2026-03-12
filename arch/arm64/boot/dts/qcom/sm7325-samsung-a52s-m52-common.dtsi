@@ -285,6 +285,13 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&bat_thm_default>, <&chg_thm_default>;
 	};
+
+	fuel-gauge@71 {
+		compatible = "siliconmitus,sm5714-fuel-gauge";
+		reg = <0x71>;
+		monitored-battery = <&battery>;
+		power-supplies = <&sm5714_charger>;
+	};
 };
 
 &pmk8350_vadc {
