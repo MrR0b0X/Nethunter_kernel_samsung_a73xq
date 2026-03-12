@@ -366,6 +366,16 @@ config USB_CONFIGFS_F_LB_SS
 	  test software, like the "usbtest" driver, to put your hardware
 	  and its driver through a basic set of functional tests.
 
+config USB_F_CONN_GADGET
+	tristate
+
+config USB_CONFIGFS_F_CONN_GADGET
+	bool "Samsung SideSync USB function"
+	depends on USB_CONFIGFS
+	select USB_F_CONN_GADGET
+	help
+	  Provide the USB transport used by Samsung SideSync.
+
 config USB_CONFIGFS_F_FS
 	bool "Function filesystem (FunctionFS)"
 	depends on USB_CONFIGFS
