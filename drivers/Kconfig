@@ -64,6 +64,7 @@ source "drivers/net/Kconfig"
 # input before char - char/joystick depends on it. As does USB.
 
 source "drivers/input/Kconfig"
+source "drivers/fingerprint/Kconfig"
 
 source "drivers/char/Kconfig"
 

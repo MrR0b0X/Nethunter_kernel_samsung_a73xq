@@ -7,6 +7,14 @@
 	model = "Samsung Galaxy A52s 5G";
 	compatible = "samsung,a52sxq", "qcom,sm7325";
 
+	fingerprint {
+		compatible = "etspi,et7xx";
+		vdd-supply = <&vreg_l3c>;
+		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fingerprint_reset>;
+	};
+
 	battery: battery {
 		compatible = "simple-battery";
 		charge-term-current-microamp = <225000>;
@@ -57,6 +65,13 @@
 };
 
 &tlmm {
+	fingerprint_reset: fingerprint-reset-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
 	tsp_on: tsp-on-state {
 		pins = "gpio81";
 		function = "gpio";
