@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "qcom,yupik-idp", "qcom,yupik", "qcom,idp";
+	qcom,msm-id = <0x1db 0x10000 0x203 0x10000>;
+	qcom,board-id = <0x22 0x0>;
+	dtbo-version = <0x0>;
+	dtbo-hw_rev = <0x0>;
+	dtbo-hw_rev_end = <0x0>;
+};
+
+&tsp_stm {
+	status = "okay";
+};
+
+&tsp_secure {
+	status = "okay";
+};
+
+&vreg_l7c {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-boot-on;
+};
+
+&sdhc_2 {
+	status = "okay";
+};

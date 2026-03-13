@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include "sm7325-samsung-a52s-m52-common.dtsi"
+
+/ {
+	model = "Samsung Galaxy M52 5G";
+	compatible = "samsung,m52xq", "qcom,sm7325";
+
+	tsp_vdd_gpio106: regulator-touchscreen-gpio106 {
+		compatible = "regulator-fixed";
+		regulator-name = "touchscreen-gpio106";
+		gpio = <&tlmm 106 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	tsp_vdd_gpio99: regulator-touchscreen-gpio99 {
+		compatible = "regulator-fixed";
+		regulator-name = "touchscreen-gpio99";
+		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
+
+	tsp_secure: secure-touch {
+		compatible = "samsung,ss_touch";
+		ss_touch,numbers = <1>;
+		status = "disabled";
+	};
+};
+
+&i2c13 {
+	status = "okay";
+
+	tsp_stm: touchscreen@49 {
+		compatible = "stm,stm_ts";
+		reg = <0x49>;
+		interrupts-extended = <&tlmm 81 IRQ_TYPE_LEVEL_LOW>;
+		irq-gpios = <&tlmm 81 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "on_state", "off_state";
+		pinctrl-0 = <&tsp_on>;
+		pinctrl-1 = <&tsp_off>;
+		tsp_io_ldo-supply = <&tsp_vdd_gpio106>;
+		tsp_avdd_ldo-supply = <&vreg_l7c>;
+		sec,project_name = "m52xq", "m52xq";
+		sec,bringup = <1>;
+		sec,ss_touch_num = <1>;
+		sec,tclm_level = <1>;
+		sec,afe_base = <0>;
+		sec,area-size = <0x85 0x10a 0x155>;
+		sec,max_coords = <0x1000 0x1000>;
+		enable_settings_aot;
+		support_dex_mode;
+		support_mis_calibration_test;
+		support_ear_detect_mode;
+		support_open_short_test;
+		sec,firmware_name = "tsp_stm/fts5cu56a_m52xq.bin";
+		sec,regulator_boot_on;
+		status = "disabled";
+	};
+
+	tsp: touchscreen@4b {
+		compatible = "synaptics,synaptics_ts";
+		reg = <0x4b>;
+		interrupts-extended = <&tlmm 81 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "on_state", "off_state";
+		pinctrl-0 = <&tsp_on>;
+		pinctrl-1 = <&tsp_off>;
+		tsp_io_ldo-supply = <&vreg_l7c>;
+		tsp_avdd_ldo-supply = <&tsp_vdd_gpio106>;
+		irq-gpios = <&tlmm 81 GPIO_ACTIVE_LOW>;
+		sec,project_name = "m52xq", "m52xq";
+		sec,ss_touch_num = <1>;
+		sec,area-size = <0x85 0x10a 0x155>;
+		sec,max_coords = <0x1000 0x1000>;
+		enable_settings_aot;
+		support_dex_mode;
+		support_ear_detect_mode;
+		support_refresh_rate_mode;
+		support_open_short_test;
+		support_fod;
+		support_fod_lp_mode;
+		support_vrr;
+		sec,lcdid_mask = <0xff0000>;
+		sec,select_lcdid = <0x800000 0x10000>;
+		sec,firmware_name = "tsp_synaptics/s3908_m52xq_sdc.bin",
+				    "tsp_synaptics/s3908_m52xq_boe.bin";
+		sec,tclm_level = <0xff>;
+		sec,afe_base = <0>;
+		not_support_temp_noti;
+		status = "disabled";
+	};
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&tlmm {
+	tsp_on: tsp-on-state {
+		pins = "gpio81";
+		function = "gpio";
+		input-enable;
+		bias-disable;
+	};
+
+	tsp_off: tsp-off-state {
+		pins = "gpio81";
+		function = "gpio";
+		input-enable;
+		bias-pull-down;
+	};
+};

@@ -1087,6 +1087,7 @@ properties:
               - motorola,dubai
               - nothing,spacewar
               - samsung,a52sxq
+              - samsung,m52xq
               - samsung,a73xq
               - xiaomi,taoyao
           - const: qcom,sm7325
@@ -1358,6 +1359,7 @@ allOf:
               - qcom,sm8150
               - qcom,sm8250
               - samsung,a52sxq
+              - samsung,m52xq
               - samsung,a73xq
     then:
       properties:
