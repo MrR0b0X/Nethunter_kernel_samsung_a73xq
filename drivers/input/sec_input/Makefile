@@ -6,3 +6,4 @@ obj-$(CONFIG_INPUT_SEC_SECURE_TOUCH)	+= sec_secure_touch.o
 obj-$(CONFIG_TOUCHSCREEN_DUMP_MODE)	+= sec_tsp_dumpkey.o
 obj-$(CONFIG_INPUT_SEC_NOTIFIER)		+= sec_input_notifier.o
 obj-$(CONFIG_TOUCHSCREEN_SYNAPTICS)	+= synaptics/
+obj-$(CONFIG_TOUCHSCREEN_STM)		+= stm/

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include "sm7325-samsung-a52s-m52-common.dtsi"
+
+/ {
+	model = "Samsung Galaxy A52s 5G";
+	compatible = "samsung,a52sxq", "qcom,sm7325";
+
+	secure-touch {
+		compatible = "samsung,ss_touch";
+		ss_touch,numbers = <1>;
+	};
+};
+
+&i2c13 {
+	status = "okay";
+
+	touchscreen@49 {
+		compatible = "stm,stm_ts";
+		reg = <0x49>;
+		interrupts-extended = <&tlmm 81 IRQ_TYPE_LEVEL_LOW>;
+		irq-gpios = <&tlmm 81 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "on_state", "off_state";
+		pinctrl-0 = <&tsp_on>;
+		pinctrl-1 = <&tsp_off>;
+		tsp_avdd_ldo-supply = <&vreg_l7c>;
+		not_support_io_ldo;
+		sec,project_name = "a52sxq", "a52sxq";
+		sec,ss_touch_num = <1>;
+		sec,tclm_level = <2>;
+		sec,afe_base = <0x27>;
+		sec,area-size = <0x85 0x10a 0x155>;
+		sec,max_coords = <0x1000 0x1000>;
+		enable_settings_aot;
+		support_dex_mode;
+		support_fod;
+		support_fod_lp_mode;
+		support_mis_calibration_test;
+		support_ear_detect_mode;
+		support_open_short_test;
+		sec,firmware_name = "tsp_stm/fts5cu56a_a52sxq.bin";
+		sec,regulator_boot_on;
+		sec,unuse_dvdd_power;
+	};
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&tlmm {
+	tsp_on: tsp-on-state {
+		pins = "gpio81";
+		function = "gpio";
+		input-enable;
+		bias-disable;
+	};
+
+	tsp_off: tsp-off-state {
+		pins = "gpio81";
+		function = "gpio";
+		input-enable;
+		bias-pull-down;
+	};
+};
+
+&vreg_l7c {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-boot-on;
+};

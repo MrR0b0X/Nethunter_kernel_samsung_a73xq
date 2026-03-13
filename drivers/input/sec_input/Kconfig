@@ -27,3 +27,4 @@ config INPUT_SEC_NOTIFIER
 	depends on INPUT_SEC_INPUT
 
 source "drivers/input/sec_input/synaptics/Kconfig"
+source "drivers/input/sec_input/stm/Kconfig"
