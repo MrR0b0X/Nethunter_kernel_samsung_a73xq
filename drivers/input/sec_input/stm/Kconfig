@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config TOUCHSCREEN_STM
+	bool "Samsung STM I2C touchscreen"
+	depends on INPUT_SEC_INPUT && SPU_VERIFY
+	help
+	  Support the STMicroelectronics touchscreen found in Samsung devices.
