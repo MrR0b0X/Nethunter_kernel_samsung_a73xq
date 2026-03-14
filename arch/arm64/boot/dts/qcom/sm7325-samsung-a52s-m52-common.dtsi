@@ -16,7 +16,9 @@
 	qcom,board-id = <34 0>;
 
 	aliases {
+		bluetooth0 = &bluetooth;
 		mmc0 = &sdhc_2;
+		wifi0 = &wifi;
 	};
 
 	reserved-memory {
@@ -45,6 +47,50 @@
 		regulator-name = "vph_pwr";
 		regulator-min-microvolt = <3700000>;
 		regulator-max-microvolt = <3700000>;
+	};
+
+	wcn6750-pmu {
+		compatible = "qcom,wcn6750-pmu";
+		pinctrl-0 = <&bt_en_default>, <&bt_sw_ctrl_default>;
+		pinctrl-names = "default";
+
+		vddio-supply = <&vreg_l19b>;
+		vddaon-supply = <&vreg_s7b>;
+		vddasd-supply = <&vreg_l11c>;
+		vddpmu-supply = <&vreg_s7b>;
+		vddrfa0p8-supply = <&vreg_s7b>;
+		vddrfa1p2-supply = <&vreg_s8b>;
+		vddrfa1p7-supply = <&vreg_s1b>;
+		vddrfa2p2-supply = <&vreg_s1c>;
+
+		bt-enable-gpios = <&tlmm 85 GPIO_ACTIVE_HIGH>;
+		swctrl-gpios = <&tlmm 86 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			vreg_pmu_rfa_cmn: ldo0 {
+				regulator-name = "vreg_pmu_rfa_cmn";
+			};
+
+			vreg_pmu_aon: ldo1 {
+				regulator-name = "vreg_pmu_aon";
+			};
+
+			vreg_pmu_btcmx: ldo4 {
+				regulator-name = "vreg_pmu_btcmx";
+			};
+
+			vreg_pmu_rfa_0p8: ldo5 {
+				regulator-name = "vreg_pmu_rfa_0p8";
+			};
+
+			vreg_pmu_rfa_1p2: ldo6 {
+				regulator-name = "vreg_pmu_rfa_1p2";
+			};
+
+			vreg_pmu_rfa_1p7: ldo7 {
+				regulator-name = "vreg_pmu_rfa_1p7";
+			};
+		};
 	};
 };
 
@@ -260,6 +306,19 @@
 };
 
 &tlmm {
+	bt_en_default: bt-en-state {
+		pins = "gpio85";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	bt_sw_ctrl_default: bt-sw-ctrl-state {
+		pins = "gpio86";
+		function = "gpio";
+		bias-pull-down;
+	};
+
 	sd_cd: sd-cd-state {
 		pins = "gpio91";
 		function = "gpio";
@@ -324,4 +383,28 @@
 		bias-pull-down;
 		drive-strength = <2>;
 	};
+};
+
+&remoteproc_wpss {
+	firmware-name = "wpss.mdt";
+
+	status = "okay";
+};
+
+&uart7 {
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn6750-bt";
+		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&vreg_pmu_aon>;
+		vddbtcmx-supply = <&vreg_pmu_btcmx>;
+		vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
+		vddrfa1p7-supply = <&vreg_pmu_rfa_1p7>;
+	};
+};
+
+&wifi {
+	status = "okay";
 };
