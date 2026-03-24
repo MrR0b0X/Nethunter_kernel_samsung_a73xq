@@ -92,6 +92,7 @@ struct acc_dev {
 	/* Protects driver state; always acquired after ep_lock when nested */
 	spinlock_t lock;
 	struct kref kref;
+	bool restrict_hid;
 
 	struct usb_ep *ep_in;
 	struct usb_ep *ep_out;
@@ -807,6 +808,10 @@ static int acc_register_hid(struct acc_dev *dev, int id, int desc_length)
 	if (dev->cleanup) {
 		spin_unlock_irqrestore(&dev->lock, flags);
 		return -ENODEV;
+	}
+	if (dev->restrict_hid) {
+		spin_unlock_irqrestore(&dev->lock, flags);
+		return -EOPNOTSUPP;
 	}
 	if (dev->dead_hid_count >= MAX_HID_DEVICES) {
 		spin_unlock_irqrestore(&dev->lock, flags);
@@ -1913,8 +1918,49 @@ static struct configfs_item_operations acc_item_ops = {
 	.release        = acc_attr_release,
 };
 
+static ssize_t usb_acc_restrict_show(struct config_item *item, char *page)
+{
+	struct acc_dev *dev = get_acc_dev();
+	unsigned long flags;
+	bool restrict_hid;
+
+	if (!dev)
+		return -ENODEV;
+	spin_lock_irqsave(&dev->lock, flags);
+	restrict_hid = dev->restrict_hid;
+	spin_unlock_irqrestore(&dev->lock, flags);
+	put_acc_dev(dev);
+	return sysfs_emit(page, "%u\n", restrict_hid);
+}
+
+static ssize_t usb_acc_restrict_store(struct config_item *item,
+				      const char *page, size_t len)
+{
+	struct acc_dev *dev;
+	unsigned long flags;
+
+	if (len != 1 || (page[0] != '0' && page[0] != '1'))
+		return -EINVAL;
+	dev = get_acc_dev();
+	if (!dev)
+		return -ENODEV;
+	spin_lock_irqsave(&dev->lock, flags);
+	dev->restrict_hid = page[0] == '1';
+	spin_unlock_irqrestore(&dev->lock, flags);
+	put_acc_dev(dev);
+	return len;
+}
+
+CONFIGFS_ATTR(usb_acc_, restrict);
+
+static struct configfs_attribute *acc_attrs[] = {
+	&usb_acc_attr_restrict,
+	NULL,
+};
+
 static struct config_item_type acc_func_type = {
 	.ct_item_ops    = &acc_item_ops,
+	.ct_attrs       = acc_attrs,
 	.ct_owner       = THIS_MODULE,
 };
 
