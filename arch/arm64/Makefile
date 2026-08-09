@@ -185,7 +185,7 @@ $(BOOT_TARGETS): vmlinux
 Image.%: Image
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
-ifeq ($(CONFIG_ARCH_QCOM),y)
+ifeq ($(CONFIG_ARCH_QCOM)$(CONFIG_OF_OVERLAY),yy)
 DTBO_VARIANT ?= a73xq-eur-open
 dtbo-revisions-a52sxq-chn-tw := 00 01 02
 dtbo-revisions-a52sxq-eur-open := 00 01 02
