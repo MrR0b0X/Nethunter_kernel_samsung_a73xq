@@ -1347,7 +1347,9 @@ static void vfe_try_format(struct vfe_line *line,
 		if (i >= line->nformats)
 			fmt->code = MEDIA_BUS_FMT_UYVY8_1X16;
 
-		fmt->width = clamp_t(u32, fmt->width, 1, 8191);
+		fmt->width = clamp_t(u32, fmt->width, 1,
+				     line->id == VFE_LINE_PIX ? CAMSS_FRAME_MAX_WIDTH :
+				     camss_rdi_max_width(to_vfe(line)->camss));
 		fmt->height = clamp_t(u32, fmt->height, 1, 8191);
 
 		fmt->field = V4L2_FIELD_NONE;

@@ -163,6 +163,13 @@ struct parent_dev_ops {
 	void __iomem *(*get_base_address)(struct camss *camss, int id);
 };
 
+#define CAMSS_FRAME_MAX_WIDTH 8191
+
+static inline unsigned int camss_rdi_max_width(const struct camss *camss)
+{
+	return camss->res->version == CAMSS_7280 ? 16383 : CAMSS_FRAME_MAX_WIDTH;
+}
+
 void camss_add_clock_margin(u64 *rate);
 int camss_enable_clocks(int nclocks, struct camss_clock *clock,
 			struct device *dev);

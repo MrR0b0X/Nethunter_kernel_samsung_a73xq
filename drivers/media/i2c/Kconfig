@@ -110,6 +110,12 @@ config VIDEO_GC2145
 	  To compile this driver as a module, choose M here: the
 	  module will be called gc2145.
 
+config VIDEO_GC5035
+	tristate "GalaxyCore GC5035 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  This is a Video4Linux2 sensor driver for the GalaxyCore GC5035 camera.
+
 config VIDEO_HI556
 	tristate "Hynix Hi-556 sensor support"
 	help
@@ -298,6 +304,12 @@ config VIDEO_IMX471
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called imx471.
+
+config VIDEO_IMX616
+	tristate "Sony IMX616 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  This is a Video4Linux2 sensor driver for the Sony IMX616 camera.
 
 config VIDEO_IMX678
 	tristate "Sony IMX678 sensor support"
@@ -816,6 +828,12 @@ config VIDEO_S5K6A3
 	  This is a V4L2 sensor driver for Samsung S5K6A3 raw
 	  camera sensor.
 
+config VIDEO_S5KGW3
+	tristate "Samsung S5KGW3 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  This is a Video4Linux2 sensor driver for the Samsung S5KGW3 camera.
+
 config VIDEO_S5KJN1
 	tristate "Samsung S5KJN1 sensor support"
 	select V4L2_CCI_I2C
@@ -948,6 +966,11 @@ config VIDEO_DW9807_VCM
 	  DW9807 is a 10 bit DAC with 100mA output current sink
 	  capability. This is designed for linear control of
 	  voice coil motors, controlled via I2C serial interface.
+
+config VIDEO_FP5529
+	tristate "Fitipower FP5529 lens driver"
+	help
+	  Support the Fitipower FP5529 camera lens autofocus actuator.
 
 endif
 
