@@ -11,6 +11,7 @@
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
@@ -206,7 +207,8 @@ static irqreturn_t q6v5_handover_interrupt(int irq, void *data)
 	if (q6v5->handover)
 		q6v5->handover(q6v5);
 
-	icc_set_bw(q6v5->path, 0, 0);
+	if (!q6v5->keep_interconnect_vote)
+		icc_set_bw(q6v5->path, 0, 0);
 
 	return IRQ_HANDLED;
 }
@@ -375,6 +377,9 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	if (IS_ERR(q6v5->path))
 		return dev_err_probe(&pdev->dev, PTR_ERR(q6v5->path),
 				     "failed to acquire interconnect path\n");
+
+	q6v5->keep_interconnect_vote =
+		device_property_read_bool(&pdev->dev, "qcom,keep-interconnect-vote");
 
 	return 0;
 }

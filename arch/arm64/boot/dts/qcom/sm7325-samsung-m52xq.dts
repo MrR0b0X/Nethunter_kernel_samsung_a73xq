@@ -2,6 +2,7 @@
 /dts-v1/;
 
 #include "sm7325-samsung-a52s-m52-common.dtsi"
+#include "sm7325-samsung-a52s-m52-audio.dtsi"
 
 / {
 	model = "Samsung Galaxy M52 5G";
@@ -152,6 +153,10 @@
 
 &qupv3_id_1 {
 	status = "okay";
+};
+
+&sound {
+	model = "SM-M526B-WCD938X";
 };
 
 &sm5714_charger {

@@ -2,6 +2,7 @@
 /dts-v1/;
 
 #include "sm7325-samsung-a52s-m52-common.dtsi"
+#include "sm7325-samsung-a52s-m52-audio.dtsi"
 
 / {
 	model = "Samsung Galaxy A52s 5G";
@@ -26,6 +27,14 @@
 		compatible = "samsung,ss_touch";
 		ss_touch,numbers = <1>;
 	};
+};
+
+&sound {
+	model = "Samsung Galaxy A52s 5G";
+};
+
+&wcd9385 {
+	qcom,micbias2-microvolt = <2800000>;
 };
 
 &i2c13 {

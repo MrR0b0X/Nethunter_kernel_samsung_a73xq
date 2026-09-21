@@ -110,7 +110,7 @@
 };
 
 &apps_rsc {
-	regulators-0 {
+	regulators_pm7325: regulators-0 {
 		compatible = "qcom,pm7325-rpmh-regulators";
 		qcom,pmic-id = "b";
 

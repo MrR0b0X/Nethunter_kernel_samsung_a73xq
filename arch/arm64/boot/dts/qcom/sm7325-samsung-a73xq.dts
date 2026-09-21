@@ -3,9 +3,12 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interconnect/qcom,sc7280.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/power/qcom,rpmhpd.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
 
 #include "sm7325.dtsi"
 #include "pm7325.dtsi"
@@ -418,6 +421,31 @@
 	};
 };
 
+&lpass_audiocc {
+	compatible = "qcom,qcm6490-lpassaudiocc";
+	/delete-property/ power-domains;
+};
+
+&lpass_tlmm {
+	status = "okay";
+};
+
+&lpass_va_macro {
+	clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+	clock-names = "mclk", "macro", "dcodec";
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&lpass_dmic01_clk>, <&lpass_dmic01_data>,
+		    <&lpass_dmic23_clk>, <&lpass_dmic23_data>;
+	qcom,dmic-sample-rate = <600000>;
+
+	status = "okay";
+};
+
 &mdss {
 	status = "okay";
 };
@@ -485,6 +513,9 @@
 };
 
 &remoteproc_adsp {
+	interconnects = <&gem_noc MASTER_APPSS_PROC 0 &lpass_ag_noc SLAVE_LPASS_CORE_CFG 0>;
+	qcom,keep-interconnect-vote;
+
 	status = "okay";
 };
 
@@ -504,6 +535,35 @@
 	vmmc-supply = <&vreg_l9c>;
 	vqmmc-supply = <&vreg_l6c>;
 	cd-gpios = <&tlmm 91 GPIO_ACTIVE_HIGH>;
+};
+
+&sound {
+	compatible = "qcom,sm8250-sndcard";
+	model = "Samsung Galaxy A73 5G";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	va-dai-link {
+		link-name = "VA Capture";
+
+		cpu {
+			sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+		};
+
+		codec {
+			sound-dai = <&lpass_va_macro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
 };
 
 &tlmm {
