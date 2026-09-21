@@ -1358,6 +1358,15 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
 	up_read(&uts_sem);
+
+	if (strstarts(current->comm, "bpfloader") ||
+	    strstarts(current->comm, "netbpfload") ||
+	    strstarts(current->comm, "netd") ||
+	    strstarts(current->comm, "uprobestats")) {
+		strscpy(tmp.release, "5.10.239");
+		pr_debug("fake uname: %s/%d release=%s\n",
+			 current->comm, current->pid, tmp.release);
+	}
 	if (copy_to_user(name, &tmp, sizeof(tmp)))
 		return -EFAULT;
 
