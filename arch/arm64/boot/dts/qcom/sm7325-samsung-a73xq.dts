@@ -695,6 +695,11 @@
 	status = "okay";
 };
 
+&venus {
+	firmware-name = "vpu20_1v.mdt";
+	status = "okay";
+};
+
 &wifi {
 	status = "okay";
 };
