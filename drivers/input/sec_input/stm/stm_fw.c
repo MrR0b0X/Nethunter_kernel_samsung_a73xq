@@ -508,7 +508,7 @@ ERROR:
 	return rc;
 }
 
-static const int stm_ts_fw_updater(struct stm_ts_data *ts, const u8 *fw_data)
+static int stm_ts_fw_updater(struct stm_ts_data *ts, const u8 *fw_data)
 {
 	const struct stm_ts_header *header;
 	int retval;
