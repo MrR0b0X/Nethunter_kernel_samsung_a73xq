@@ -33,6 +33,7 @@
 #include <linux/power_supply.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pm.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
 #include <linux/property.h>
@@ -893,6 +894,31 @@ static void sm5714_tc_shutdown(struct i2c_client *client)
 		sm5714_tc_stop(tc);
 }
 
+/* Keep the handler from touching I2C and switching USB roles until the
+ * whole system has resumed. The IRQ remains armed as a wake source.
+ */
+static int sm5714_tc_prepare(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+
+	if (client->irq > 0)
+		disable_irq(client->irq);
+	return 0;
+}
+
+static void sm5714_tc_complete(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+
+	if (client->irq > 0)
+		enable_irq(client->irq);
+}
+
+static const struct dev_pm_ops sm5714_tc_pm_ops = {
+	.prepare = pm_sleep_ptr(sm5714_tc_prepare),
+	.complete = pm_sleep_ptr(sm5714_tc_complete),
+};
+
 static const struct of_device_id sm5714_tc_of_match[] = {
 	{ .compatible = "siliconmitus,sm5714-typec" },
 	{ }
@@ -903,6 +929,7 @@ static struct i2c_driver sm5714_tc_driver = {
 	.driver = {
 		.name = "sm5714-typec",
 		.of_match_table = sm5714_tc_of_match,
+		.pm = pm_sleep_ptr(&sm5714_tc_pm_ops),
 	},
 	.probe = sm5714_tc_probe,
 	.shutdown = sm5714_tc_shutdown,
