@@ -1057,7 +1057,7 @@ static int ss_gct_write(struct samsung_display_driver_data *vdd)
 	/* prevent sw reset to trigger esd recovery */
 	LCD_INFO(vdd, "disable esd interrupt\n");
 	if (vdd->esd_recovery.esd_irq_enable)
-		vdd->esd_recovery.esd_irq_enable(false, true, (void *)vdd);
+		vdd->esd_recovery.esd_irq_enable(false, true, (void *)vdd, ESD_MASK_GCT_TEST);
 
 	mutex_lock(&vdd->exclusive_tx.ex_tx_lock);
 	vdd->exclusive_tx.enable = 1;
@@ -1157,7 +1157,7 @@ static int ss_gct_write(struct samsung_display_driver_data *vdd)
 	/* enable esd interrupt */
 	LCD_INFO(vdd, "enable esd interrupt\n");
 	if (vdd->esd_recovery.esd_irq_enable)
-		vdd->esd_recovery.esd_irq_enable(true, true, (void *)vdd);
+		vdd->esd_recovery.esd_irq_enable(true, true, (void *)vdd, ESD_MASK_GCT_TEST);
 
 	return ret;
 }
