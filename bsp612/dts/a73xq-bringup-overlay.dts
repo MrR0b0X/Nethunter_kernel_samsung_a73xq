@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Samsung Galaxy A73 5G (SM-A736B, a73xq): Phase 1 bring-up overlay for Qualcomm's 6.12
+ * yupik.dtb (bsp612/out/dist/dtb/yupik.dtb, downstream 6.12 bindings, built with -@).
+ *
+ * Goal of Phase 1: clean early boot of GKI 6.12.81 + core first-stage modules (UFS, USB 2.0,
+ * PMIC/SPMI, clocks, pinctrl, PON/keys, zram) on the A73 while keeping pstore/ramoops
+ * (last_kmsg) alive in the stock 5.4 layout (1 MiB @ 0xf0b00000, 0x40000 zones).
+ *
+ * Intentionally excluded in Phase 1 (zero I2C/SPI/GPIO conflicts with A52s peripherals):
+ *   - No display (msm_drm) — L8C/L13C left untouched so continuous splash stays as ABL left it
+ *   - No touch (Synaptics S3908 / STM), IFPMIC (S2MU106 / SM5714), audio, fingerprint, NFC, camera
+ *
+ * Hardware reference (read-only):
+ *   - Nova-Kernel arch/arm64/boot/dts/samsung/a73/a73xq/a73xq_eur_open_w00_r02.dts
+ *   - Live A73 SM-A736B (rev 8, A736BXXSAFYH2) 6.12 dmesg-ramoops log
+ *
+ * Plain dtc (no cpp/includes); merged offline into yupik.dtb by fdtoverlay to form vendor_boot.dtb.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	model = "Samsung A73XQ PROJECT (bsp612 phase1)";
+	compatible = "qcom,yupik-idp", "qcom,yupik", "qcom,idp";
+	qcom,msm-id = <0x1db 0x10000 0x203 0x10000>;
+	qcom,board-id = <0x22 0x02>;
+	dtbo-version = <0x00>;
+	dtbo-hw_rev = <0x02>;
+	dtbo-hw_rev_end = <0x20>;
+};
+
+/* ------------------------------------------------------------------ memory map */
+
+/*
+ * A73 5.4 memory map (verified against live dmesg-ramoops on SM-A736B rev 8):
+ *   adsp@86700000           0x84700000 + 0x4800000 (72 MiB)
+ *   cvp@8b200000            0x8b200000 + 0x0500000 (5 MiB)
+ *   removed_region@c0000000 0xc0000000 + 0x7d00000 (125 MiB; A52s uses 0x6a00000)
+ *   qseecom_region          0x1c00000 (28 MiB)
+ *   qseecom_ta_region       0x2000000 (32 MiB)
+ *   ramoops@F0B00000        0xf0b00000 + 0x100000 (1 MiB, 0x40000 zones — stock 5.4 layout)
+ */
+&pil_adsp_mem {
+	reg = <0x0 0x84700000 0x0 0x4800000>;
+};
+
+/* Inside Samsung's ADSP range on yupik 6.12 base; not referenced by active Phase 1 nodes */
+&video_mem {
+	status = "disabled";
+};
+
+&pil_cvp_mem {
+	status = "disabled";
+};
+
+/* A73 stock/live size is 0x7d00000 (125 MiB) */
+&removed_mem {
+	reg = <0x0 0xc0000000 0x0 0x7d00000>;
+};
+
+/* A73 QSEECOM CMA pool sizes */
+&qseecom_mem {
+	size = <0x0 0x1c00000>;
+};
+
+&qseecom_ta_mem {
+	size = <0x0 0x2000000>;
+};
+
+/* Base 6.12 regions not used on Samsung yupik boards (avoid wasting RAM / heap init errors) */
+&non_secure_display_memory {
+	status = "disabled";
+};
+
+&dump_mem {
+	status = "disabled";
+};
+
+&ramoops_mem {
+	status = "disabled";
+};
+
+&cdsp_secure_heap_mem {
+	status = "disabled";
+};
+
+&pil_trustedvm_mem {
+	status = "disabled";
+};
+
+/*
+ * Disable DMA-heap children and mem_dump whose backing regions were disabled above:
+ * parse_heap_dt() fails the entire dma-heap probe if any enabled child has no reserved region.
+ */
+&{/soc/qcom,dma-heaps/qcom,display} {
+	status = "disabled";
+};
+
+&{/soc/qcom,dma-heaps/qcom,secure_cdsp} {
+	status = "disabled";
+};
+
+&{/soc/mem_dump} {
+	status = "disabled";
+};
+
+&reserved_memory {
+	a73_cvp_mem: cvp@8b200000 {
+		reg = <0x0 0x8b200000 0x0 0x500000>;
+		no-map;
+	};
+
+	a73_dummy_mem: dummy_mem@9c700000 {
+		reg = <0x0 0x9c700000 0x0 0x100000>;
+		no-map;
+	};
+
+	/* Samsung HDM, KASLR seed (written by ABL) and TIMA */
+	a73_hdm_mem: hdm_region@9fb00000 {
+		reg = <0x0 0x9fb00000 0x0 0x1000>;
+		no-map;
+	};
+
+	a73_kaslr_mem: kaslr_region@a0001000 {
+		reg = <0x0 0xa0001000 0x0 0x1000>;
+		no-map;
+	};
+
+	a73_tima_mem: tima_region@b0100000 {
+		reg = <0x0 0xb0100000 0x0 0x100000>;
+		no-map;
+	};
+
+	/* Keep 8 MiB gap at 0xd0000000 out of kernel linear RAM (5.4 DT has size 0 warning) */
+	a73_modem_shared_mem: modem_shared_mem_region@d0000000 {
+		reg = <0x0 0xd0000000 0x0 0x800000>;
+		no-map;
+	};
+
+	/* Samsung debug regions: sec_debug (9 MiB) and ss_plog (2 MiB) */
+	a73_sec_debug_mem: sec_debug_region@f0000000 {
+		reg = <0x0 0xf0000000 0x0 0x900000>;
+		no-map;
+	};
+
+	a73_ss_plog_mem: ss_plog@f0900000 {
+		reg = <0x0 0xf0900000 0x0 0x200000>;
+		no-map;
+	};
+
+	/*
+	 * Stock 5.4 ramoops layout (1 MiB @ 0xf0b00000, 256 KiB per zone).
+	 * Kept at 0x100000 (NOT shrunk to 0xe0000) so stock 5.4 One UI / TWRP can always read
+	 * console-ramoops-0 and dmesg-ramoops-0 written by 6.12 after a crash or reboot.
+	 */
+	a73_ramoops: ramoops@F0B00000 {
+		compatible = "ramoops";
+		reg = <0x0 0xf0b00000 0x0 0x100000>;
+		record-size = <0x40000>;
+		console-size = <0x40000>;
+		ftrace-size = <0x40000>;
+		pmsg-size = <0x40000>;
+	};
+};
+
+/* ------------------------------------------------------------------ regulators */
+
+/*
+ * A73 RPMh regulator deltas vs Qualcomm 6.12 yupik base:
+ *   - pm8350c_l2  : 1.8 V always-on on A73 (not overridden on A52s)
+ *   - pm8350c_l7  : 3.3 V on A73 (touch IO rail; 3.0 V on A52s), no boot-on
+ *   - pm8350c_l12 : 1.8 V always-on (same as A52s)
+ *   - pm7325_s1   : min 1.856 V (same as A52s)
+ *   - L8C / L13C  : deliberately untouched in Phase 1 (no display consumer yet)
+ */
+&pm8350c_l2 {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,init-voltage = <1800000>;
+	regulator-always-on;
+};
+
+&pm8350c_l7 {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	qcom,init-voltage = <3300000>;
+};
+
+&pm8350c_l12 {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,init-voltage = <1800000>;
+	regulator-always-on;
+};
+
+&pm7325_s1 {
+	regulator-min-microvolt = <1856000>;
+};
+
+&apps_rsc {
+	drv@2 {
+		rpmh-regulator-ldoc6 {
+			qcom,mode-threshold-currents = <0x0 0x2710>;
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ pins */
+
+/*
+ * 56..59: TrustZone-owned fingerprint SPI pins (CONFIG_FINGERPRINT_SECURE on A73 too);
+ * touching them resets the SoC. 32, 33, 48..51 are the base yupik reserved pins.
+ */
+&tlmm {
+	qcom,gpios-reserved = <32 33 48 49 50 51 56 57 58 59>;
+};
+
+/* ------------------------------------------------------------------ clocks */
+
+/*
+ * Base protected-clocks (41) + 15 firmware-owned GCC clocks present in 6.12 gcc-sc7280
+ * that retail SM7325 TrustZone protects (touching them triggers an immediate reset).
+ */
+&gcc {
+	protected-clocks = <0x07 0x08 0x15 0x27 0x28 0x29 0x2a 0x2b 0x2c 0x2d 0x2e 0x2f 0x30
+			    0x31 0x32 0x33 0x34 0x35 0x36 0x37 0x38 0x39 0x3a 0x3b 0x78 0xb0
+			    0x10 0x91 0x92 0x93 0x94 0x95 0x96 0x9c 0x9d 0x9e 0x9f 0xa0 0xb2
+			    0xb1 0xb3
+			    166 167 168 169 170 171 172 173 174 175 180 181 182 183 184>;
+};
+
+/* ------------------------------------------------------------------ firmware */
+
+/* Required for Android init/avb vbmeta discovery (missing in 6.12 base) */
+&firmware {
+	android {
+		compatible = "android,firmware";
+	};
+};
+
+/* ------------------------------------------------------------------ PMICs */
+
+&spmi_bus {
+	a73_pmk8350: qcom,pmk8350@0 {
+		compatible = "qcom,spmi-pmic";
+		reg = <0 0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		a73_pon: pon@1300 {
+			compatible = "qcom,pmk8350-pon";
+			reg = <0x1300>, <0x800>;
+			reg-names = "hlos", "pbs";
+
+			pwrkey {
+				compatible = "qcom,pmk8350-pwrkey";
+				interrupts = <0 0x13 0x7 3>;	/* IRQ_TYPE_EDGE_BOTH */
+				linux,code = <116>;		/* KEY_POWER */
+			};
+
+			resin {
+				compatible = "qcom,pmk8350-resin";
+				interrupts = <0 0x13 0x6 3>;
+				linux,code = <114>;		/* KEY_VOLUMEDOWN */
+			};
+		};
+
+		a73_sdam_2: sdam@7100 {
+			compatible = "qcom,spmi-sdam";
+			reg = <0x7100>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			a73_restart_reason: restart@48 {
+				reg = <0x48 0x1>;
+				bits = <1 7>;
+			};
+		};
+	};
+
+	a73_pm7325: qcom,pm7325@1 {
+		compatible = "qcom,spmi-pmic";
+		reg = <1 0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		a73_pm7325_gpios: pinctrl@8800 {
+			compatible = "qcom,pm7325-gpio";
+			reg = <0x8800>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+
+			key_vol_up {
+				a73_key_vol_up_default: key_vol_up_default {
+					pins = "gpio6";
+					function = "normal";
+					input-enable;
+					bias-pull-up;
+					power-source = <1>;
+				};
+			};
+		};
+	};
+};
+
+&soc {
+	a73_reboot_reason: reboot_reason {
+		compatible = "qcom,reboot-reason";
+		nvmem-cells = <&a73_restart_reason>;
+		nvmem-cell-names = "restart_reason";
+	};
+
+	/* A73 volume-up key: pm7325 gpio 6, active low, debounce 15 ms (same as A52s) */
+	a73_gpio_keys: gpio_keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&a73_key_vol_up_default>;
+
+		vol_up {
+			label = "volume_up";
+			gpios = <&a73_pm7325_gpios 6 1>;	/* GPIO_ACTIVE_LOW */
+			linux,input-type = <1>;
+			linux,code = <115>;			/* KEY_VOLUMEUP */
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	a73xq_overlay_marker: samsung-overlay-marker {
+		samsung,overlay-applied;
+		samsung,stage = "bsp612-a73-phase1";
+	};
+};
+
+/* ------------------------------------------------------------------ UFS */
+
+/* Identical rails and current limits in a73xq_eur_open_w00_r02.dts */
+&ufsphy_mem {
+	compatible = "qcom,ufs-phy-qmp-v4-yupik";
+
+	vdda-phy-supply = <&L10C>;
+	vdda-pll-supply = <&L6B>;
+	vdda-phy-max-microamp = <97500>;
+	vdda-pll-max-microamp = <18400>;
+
+	status = "ok";
+};
+
+&ufshc_mem {
+	vdd-hba-supply = <&gcc_ufs_phy_gdsc>;
+	vdd-hba-fixed-regulator;
+
+	vcc-supply = <&L7B>;
+	vcc-voltage-level = <2504000 2952000>;
+	vcc-low-voltage-sup;
+	vcc-max-microamp = <800000>;
+
+	vccq-supply = <&L9B>;
+	vccq-max-microamp = <900000>;
+	vccq-min-microamp = <10000>;
+
+	qcom,vddp-ref-clk-supply = <&L9B>;
+	qcom,vddp-ref-clk-max-microamp = <100>;
+
+	rpm-level = <3>;
+
+	status = "ok";
+};
+
+/* ------------------------------------------------------------------ USB */
+
+/* A73 is USB 2.0 only (maximum-speed = "high-speed"), using HS PHY + nop PHY */
+&dwc3_0 {
+	maximum-speed = "high-speed";
+	usb-phy = <&usb2_phy0>, <&usb_nop_phy>;
+};
+
+&usb_qmp_dp_phy {
+	status = "disabled";
+};
+
+/* ------------------------------------------------------------------ disabled in Phase 1 */
+
+/* Disable reference-board BT/I2C/PCIe/SDHC1 and unported remoteprocs for a clean initial boot */
+&bluetooth {
+	status = "disabled";
+};
+
+&qupv3_se1_i2c {
+	status = "disabled";
+};
+
+&pcie0 {
+	status = "disabled";
+};
+
+&pcie1 {
+	status = "disabled";
+};
+
+&sdhc_1 {
+	status = "disabled";
+};
+
+&modem_pas {
+	status = "disabled";
+};
