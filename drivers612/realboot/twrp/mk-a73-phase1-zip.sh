@@ -145,7 +145,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a73xq.k612phase1=1 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase1=1 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
