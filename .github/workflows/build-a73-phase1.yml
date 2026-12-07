@@ -310,10 +310,10 @@ jobs:
 
           ./tools/prepare-vendored.sh \
             drivers612/display/techpack/mm-drivers \
-            drivers612/display/techpack/display-drivers
+            drivers612/display/techpack/display-drivers \
+            drivers612/gpu-video/gpu/src
           mkdir -p bsp612/techpacks
           ln -sfn "$PWD/drivers612/display/techpack/mm-drivers" bsp612/techpacks/mm-drivers
-          ./drivers612/gpu-video/gpu/prepare.sh
 
           CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
 
