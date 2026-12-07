@@ -11,6 +11,11 @@ on:
         required: false
         default: "phase1"
         type: string
+      force_rebuild_bsp:
+        description: "Ignore cached bsp612/out/dist and rebuild GKI + soc-repo from scratch"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -36,52 +41,116 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            bc bison build-essential cpio curl device-tree-compiler dwarves flex \
-            git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 pkg-config python3 \
-            rsync unzip zip zlib1g-dev zstd
+            bc bison build-essential cmake cpio curl device-tree-compiler flex \
+            git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 ninja-build \
+            pkg-config python3 rsync unzip zip zlib1g-dev zstd
+
+      - name: Cache Rust 1.82.0 toolchain + musl target
+        id: cache-rust
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/bin
+          key: a73-rust-v1-1.82.0-musl
 
       - name: Install Rust 1.82.0 (kernel Rust + a52boot musl target)
         run: |
-          rustup toolchain install 1.82.0 --profile minimal --component rust-src
-          rustup target add aarch64-unknown-linux-musl
+          set -euo pipefail
+          if [ ! -x "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" ]; then
+            rustup toolchain install 1.82.0 --profile minimal --component rust-src
+          fi
+          rustup target list --installed | grep -qx aarch64-unknown-linux-musl || \
+            rustup target add aarch64-unknown-linux-musl
           "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" --version
 
-      - name: Fetch AOSP prebuilt Clang r547379 and bindgen
+      - name: Cache Clang r547379, bindgen, and pahole v1.28
+        id: cache-tools
+        uses: actions/cache@v4
+        with:
+          path: /tmp/android-tools
+          key: a73-tools-v2-r547379-pahole128
+
+      - name: Fetch AOSP Clang r547379, bindgen, and build pahole v1.28
         run: |
           set -euo pipefail
           CLANG_DIR="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379"
           TOOLS_BIN="$ANDROID_TREE/prebuilts/clang-tools/linux-x86/bin"
-          mkdir -p "$CLANG_DIR" "$TOOLS_BIN"
+          HOST_PREFIX="$ANDROID_TREE/host"
+          mkdir -p "$CLANG_DIR" "$TOOLS_BIN" "$HOST_PREFIX"
 
-          ok=0
-          for ref in refs/heads/main refs/tags/android-16.0.0_r1 refs/tags/android-15.0.0_r36; do
-            url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/${ref}/clang-r547379.tar.gz"
-            echo "Trying Clang tarball: $url"
-            if curl -fL --retry 3 --retry-delay 5 "$url" -o /tmp/clang.tar.gz; then
-              tar -xzf /tmp/clang.tar.gz -C "$CLANG_DIR"
-              rm -f /tmp/clang.tar.gz
-              ok=1
-              break
-            fi
-          done
-          [ "$ok" = 1 ] || { echo "Failed to fetch AOSP clang-r547379"; exit 1; }
+          if [ ! -x "$CLANG_DIR/bin/clang" ]; then
+            ok=0
+            for ref in refs/heads/main refs/tags/android-16.0.0_r1 refs/tags/android-15.0.0_r36; do
+              url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/${ref}/clang-r547379.tar.gz"
+              echo "Trying Clang tarball: $url"
+              if curl -fL --retry 3 --retry-delay 5 "$url" -o /tmp/clang.tar.gz; then
+                tar -xzf /tmp/clang.tar.gz -C "$CLANG_DIR"
+                rm -f /tmp/clang.tar.gz
+                ok=1
+                break
+              fi
+            done
+            [ "$ok" = 1 ] || { echo "Failed to fetch AOSP clang-r547379"; exit 1; }
+          fi
           "$CLANG_DIR/bin/clang" --version
 
-          # Prefer AOSP prebuilt bindgen; fall back to cargo bindgen-cli 0.69.4 if unavailable or missing libs
-          if curl -fL --retry 3 --retry-delay 5 \
-            "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86/bin.tar.gz" \
-            -o /tmp/clang-tools-bin.tar.gz; then
-            tar -xzf /tmp/clang-tools-bin.tar.gz -C "$TOOLS_BIN" || true
-            rm -f /tmp/clang-tools-bin.tar.gz
+          if ! LIBCLANG_PATH="$CLANG_DIR/lib" "$TOOLS_BIN/bindgen" --version >/dev/null 2>&1; then
+            if curl -fL --retry 3 --retry-delay 5 \
+              "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86/bin.tar.gz" \
+              -o /tmp/clang-tools-bin.tar.gz; then
+              tar -xzf /tmp/clang-tools-bin.tar.gz -C "$TOOLS_BIN" || true
+              rm -f /tmp/clang-tools-bin.tar.gz
+            fi
           fi
           if ! LIBCLANG_PATH="$CLANG_DIR/lib" "$TOOLS_BIN/bindgen" --version >/dev/null 2>&1; then
             echo "AOSP bindgen unavailable/unusable; installing bindgen-cli 0.69.4 via cargo"
             cargo install --locked bindgen-cli --version 0.69.4
-            ln -sf "$(command -v bindgen)" "$TOOLS_BIN/bindgen"
+            cp -f "$(command -v bindgen)" "$TOOLS_BIN/bindgen"
           fi
           LIBCLANG_PATH="$CLANG_DIR/lib" "$TOOLS_BIN/bindgen" --version
 
-      - name: Fetch minimal Phase 1 upstream sources (pinned to SOURCES.lock)
+          # Ubuntu 24.04 ships pahole 1.25 which hits "Reached the limit of per-CPU variables: 4096"
+          # on ACK 6.12 GKI BTF generation. Build pahole v1.28 (dynamic per-CPU array) and cache it.
+          if [ ! -x "$HOST_PREFIX/bin/pahole" ]; then
+            rm -rf /tmp/dwarves-src /tmp/dwarves-build
+            git clone --depth 1 --branch v1.28 --recurse-submodules --shallow-submodules \
+              https://github.com/acmel/dwarves.git /tmp/dwarves-src
+            cmake -S /tmp/dwarves-src -B /tmp/dwarves-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -D__LIB=lib \
+              -DCMAKE_INSTALL_PREFIX="$HOST_PREFIX" \
+              -DCMAKE_INSTALL_RPATH="$HOST_PREFIX/lib"
+            cmake --build /tmp/dwarves-build -j"$(nproc)"
+            cmake --install /tmp/dwarves-build
+            rm -rf /tmp/dwarves-src /tmp/dwarves-build
+          fi
+
+          echo "$HOST_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOST_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          LD_LIBRARY_PATH="$HOST_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            "$HOST_PREFIX/bin/pahole" --version
+
+      - name: Cache built bsp612/out/dist (skips full GKI rebuild on DTS/packaging edits)
+        id: cache-bsp-dist
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache@v4
+        with:
+          path: bsp612/out/dist
+          key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
+
+      - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
+        run: |
+          set -euo pipefail
+          mkdir -p donors/abl-edk2
+          git -C donors/abl-edk2 init -q
+          git -C donors/abl-edk2 remote add origin https://git.codelinaro.org/clo/la/abl/tianocore/edk2.git
+          git -C donors/abl-edk2 fetch --depth 1 origin eb19bec9e97527470e5f52cb27b2bc5523b1f675
+          git -C donors/abl-edk2 checkout -q FETCH_HEAD
+          echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
+
+      - name: Fetch minimal Phase 1 kernel/BSP upstream sources (pinned to SOURCES.lock)
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -94,11 +163,9 @@ jobs:
             echo "fetched $dir @ $(git -C "$dir" rev-parse --short HEAD)"
           }
 
-          # 1. ACK android16-6.12 (base kernel)
           git clone --depth 1 --branch android16-6.12-2026-06_r3 \
             https://android.googlesource.com/kernel/common bsp612/kernel
 
-          # 2. Qualcomm 6.12 soc-repo + devicetree
           fetch_commit donors/clo-kernel-6.12 \
             https://git.codelinaro.org/clo/la/kernel/qcom.git \
             46f13428ae2d6e32ddfe2f3e5cb5046428ae73b4
@@ -106,12 +173,8 @@ jobs:
             https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/devicetree.git \
             d6e4067ef0794f213ddbb39682048171111d8b89
 
-          # 3. ABL libufdt source for offline merge/slack verification (prevents ABL hangs)
-          fetch_commit donors/abl-edk2 \
-            https://git.codelinaro.org/clo/la/abl/tianocore/edk2.git \
-            eb19bec9e97527470e5f52cb27b2bc5523b1f675
-
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -120,8 +183,11 @@ jobs:
           git -C bsp612/kernel update-index --assume-unchanged arch/arm64/include/uapi/asm/setup.h
 
       - name: Build 6.12 GKI kernel, soc-repo modules, and yupik DTBs
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
+          which pahole
+          pahole --version
           J=$(nproc) ./bsp612/build.sh gki config soc dtbs collect
 
       - name: Package A73 Phase 1 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
