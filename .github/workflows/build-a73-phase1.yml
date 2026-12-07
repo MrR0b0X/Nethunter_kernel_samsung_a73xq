@@ -246,4 +246,3 @@ jobs:
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
           retention-days: 7
-
