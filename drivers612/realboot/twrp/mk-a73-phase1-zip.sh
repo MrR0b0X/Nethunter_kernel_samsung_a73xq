@@ -358,6 +358,7 @@ EXTRA_STAGES = [
     ("dist", "pdr_interface.ko"),
     ("dist", "qti_pmic_glink.ko"),
     ("dist", "altmode-glink.ko"),
+    ("dist", "fsa4480_i2c.ko"),
     ("dist", "drm_display_helper.ko"),
     ("dist", "panel_event_notifier.ko"),
     ("dist", "qcom_va_minidump.ko"),
@@ -368,6 +369,7 @@ EXTRA_STAGES = [
     ("oot",  "qfprom-sys.ko"),
     # --- kgsl (GPU) stage (governors MUST precede msm_kgsl.ko) ---
     ("dist", "gpucc-sc7280.ko"),
+    ("dist", "qcom-dcvs.ko"),
     ("dist", "msm_sysstats.ko"),
     ("dist", "msm_performance.ko"),
     ("dist", "governor_msm_adreno_tz.ko"),
@@ -396,8 +398,16 @@ for kind, fname in EXTRA_STAGES:
                 if d:
                     raw_deps.append(d)
         resolved_deps = []
+        dist_by_norm = {os.path.splitext(k)[0].replace("-", "_"): k for k in relpath}
         for d in raw_deps:
             norm = d.replace("-", "_")
+            if norm not in name_to_file and norm in dist_by_norm and dist_by_norm[norm] not in BLOCK:
+                cand = dist_by_norm[norm]
+                print(f"  auto-staging dist dep {cand} before {fname}")
+                before = len(order)
+                visit_dist(cand)
+                for added in order[before:]:
+                    register_name(added, srcpath[added])
             if norm not in name_to_file:
                 sys.exit(f"ERROR: {fname} depends on '{d}' which is not loaded before it in modules.load")
             resolved_deps.append(name_to_file[norm])
