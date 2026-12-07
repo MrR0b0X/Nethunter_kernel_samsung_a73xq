@@ -211,3 +211,4 @@ jobs:
           name: a73xq-k612-phase1-logs
           path: bsp612/out/*.log
           retention-days: 7
+
