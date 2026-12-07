@@ -146,7 +146,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: drivers612/secure/out-a73
-          key: a73-secure-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/securemsm/**', 'drivers612/secure/ioncompat/**') }}
+          key: a73-secure-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/securemsm/build.sh', 'drivers612/secure/securemsm/patches/**', 'drivers612/secure/ioncompat/**') }}
 
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
