@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * Samsung Galaxy A73 5G (SM-A736B, a73xq): Phase 1 bring-up overlay for Qualcomm's 6.12
+ * Samsung Galaxy A73 5G (SM-A736B, a73xq): Phase 1 / 1.5 bring-up overlay for Qualcomm's 6.12
  * yupik.dtb (bsp612/out/dist/dtb/yupik.dtb, downstream 6.12 bindings, built with -@).
  *
- * Goal of Phase 1: clean early boot of GKI 6.12.81 + core first-stage modules (UFS, USB 2.0,
- * PMIC/SPMI, clocks, pinctrl, PON/keys, zram) on the A73 while keeping pstore/ramoops
- * (last_kmsg) alive in the stock 5.4 layout (1 MiB @ 0xf0b00000, 0x40000 zones).
+ * Goal of Phase 1.5: clean boot of GKI 6.12.81 + core first-stage modules (UFS + raw ICE,
+ * USB 2.0 + phy-generic + EUD, PMIC/SPMI, clocks, pinctrl, PON/keys, zram) + TrustZone/ION
+ * secure stack (ioncompat, qseecom_dlkm, smcinvoke_dlkm, qce50/qcedev) to decrypt /data and
+ * reach userspace/ADB while keeping pstore/ramoops (last_kmsg) alive in the stock 5.4 layout
+ * (1 MiB @ 0xf0b00000, 0x40000 zones).
  *
- * Intentionally excluded in Phase 1 (zero I2C/SPI/GPIO conflicts with A52s peripherals):
+ * Intentionally excluded in Phase 1.5 (zero I2C/SPI/GPIO conflicts with A52s peripherals):
  *   - No display (msm_drm) — L8C/L13C left untouched so continuous splash stays as ABL left it
  *   - No touch (Synaptics S3908 / STM), IFPMIC (S2MU106 / SM5714), audio, fingerprint, NFC, camera
  *
@@ -59,7 +61,14 @@
 	reg = <0x0 0xc0000000 0x0 0x7d00000>;
 };
 
-/* A73 QSEECOM CMA pool sizes */
+/*
+ * A73 QSEECOM / ioncompat DMA-heap CMA pool sizes (from a73xq_eur_open_w00_r02.dts):
+ *   qseecom_mem    = 28 MiB (0x1c00000; 6.12 yupik base is 20 MiB)
+ *   qseecom_ta_mem = 32 MiB (0x2000000; A52s and 6.12 yupik base are 16 MiB — keep A73 32 MiB!)
+ * Other active ioncompat backing regions (user_contig_mem 16 MiB, audio_cma_mem 28 MiB,
+ * secure_display_memory 140 MiB, adsp_mem 12 MiB) and TZ nodes (qcom_qseecom, qtee_shmbridge,
+ * qcom_smcinvoke, qcom_cedev) match 6.12 yupik.dtb unchanged.
+ */
 &qseecom_mem {
 	size = <0x0 0x1c00000>;
 };
@@ -332,7 +341,7 @@
 
 	a73xq_overlay_marker: samsung-overlay-marker {
 		samsung,overlay-applied;
-		samsung,stage = "bsp612-a73-phase1";
+		samsung,stage = "bsp612-a73-phase1.5";
 	};
 };
 

@@ -1,4 +1,4 @@
-name: Build A73 (a73xq) 6.12 Phase 1
+name: Build A73 (a73xq) 6.12 Bring-up
 
 on:
   push:
@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase1, p1-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase15, p15-r1)"
         required: false
-        default: "phase1"
+        default: "phase15"
         type: string
       force_rebuild_bsp:
-        description: "Ignore cached bsp612/out/dist and rebuild GKI + soc-repo from scratch"
+        description: "Ignore cached bsp612/out/dist + secure modules and rebuild from scratch"
         required: false
         default: false
         type: boolean
@@ -62,6 +62,7 @@ jobs:
           fi
           rustup target list --installed | grep -qx aarch64-unknown-linux-musl || \
             rustup target add aarch64-unknown-linux-musl
+          echo "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
           "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" --version
 
       - name: Cache Clang r547379, bindgen, and pahole v1.28
@@ -139,6 +140,14 @@ jobs:
           path: bsp612/out/dist
           key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
 
+      - name: Cache built A73 secure modules (ioncompat + securemsm)
+        id: cache-secure-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache@v4
+        with:
+          path: drivers612/secure/out-a73
+          key: a73-secure-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/securemsm/**', 'drivers612/secure/ioncompat/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -149,8 +158,8 @@ jobs:
           git -C donors/abl-edk2 checkout -q FETCH_HEAD
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
-      - name: Fetch minimal Phase 1 kernel/BSP upstream sources (pinned to SOURCES.lock)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
+      - name: Fetch kernel/BSP + securemsm upstream sources (pinned to SOURCES.lock)
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -172,9 +181,12 @@ jobs:
           fetch_commit donors/clo-devicetree-6.12 \
             https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/devicetree.git \
             d6e4067ef0794f213ddbb39682048171111d8b89
+          fetch_commit donors/securemsm-kernel \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/securemsm-kernel.git \
+            b1c5edcf3345a99866405dd5e1358ae8657c2750
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -183,32 +195,55 @@ jobs:
           git -C bsp612/kernel update-index --assume-unchanged arch/arm64/include/uapi/asm/setup.h
 
       - name: Build 6.12 GKI kernel, soc-repo modules, and yupik DTBs
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           which pahole
           pahole --version
           J=$(nproc) ./bsp612/build.sh gki config soc dtbs collect
 
-      - name: Package A73 Phase 1 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build out-of-tree secure modules (ioncompat + securemsm, excluding tz_log_dlkm)
+        if: ${{ steps.cache-secure-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          ./drivers612/secure/ioncompat/build.sh
+          ./drivers612/secure/securemsm/build.sh
+
+          OUT="$PWD/drivers612/secure/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT/smcinvoke-compat"
+          "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/ioncompat.ko" drivers612/secure/ioncompat/ioncompat.ko
+          for m in qseecom_dlkm.ko smcinvoke_dlkm.ko qce50_dlkm.ko qcedev-mod_dlkm.ko; do
+            [ -s "drivers612/secure/securemsm/out/$m" ] || { echo "Missing built secure module: $m"; exit 1; }
+            cp "drivers612/secure/securemsm/out/$m" "$OUT/$m"
+          done
+          [ -s "drivers612/secure/securemsm/out/smcinvoke-compat/smcinvoke_dlkm.ko" ] || { echo "Missing compat smcinvoke_dlkm.ko"; exit 1; }
+          cp "drivers612/secure/securemsm/out/smcinvoke-compat/smcinvoke_dlkm.ko" "$OUT/smcinvoke-compat/smcinvoke_dlkm.ko"
+          [ ! -e "$OUT/tz_log_dlkm.ko" ] || { echo "FATAL: tz_log_dlkm.ko must not be staged"; exit 1; }
+          ls -lh "$OUT" "$OUT/smcinvoke-compat"
+
+      - name: Package A73 Phase 1.5 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase1}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase1"
+          BUILD_NAME="${BUILD_NAME:-phase15}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase15"
 
-      - name: Upload A73 Phase 1 artifacts
+      - name: Upload A73 Phase 1.5 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase1' }}
-          path: out-a73-phase1/
+          name: a73xq-k612-${{ inputs.build_name || 'phase15' }}
+          path: out-a73-phase15/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase1-logs
-          path: bsp612/out/*.log
+          name: a73xq-k612-phase15-logs
+          path: |
+            bsp612/out/*.log
+            drivers612/secure/securemsm/*.log
           retention-days: 7
 

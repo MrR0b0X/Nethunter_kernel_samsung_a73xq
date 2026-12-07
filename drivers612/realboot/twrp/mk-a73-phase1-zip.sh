@@ -1,17 +1,22 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # Builds the dedicated AnyKernel TWRP recovery zips for Galaxy A73 5G (SM-A736B, a73xq)
-# Phase 1 bring-up directly from bsp612/out/dist (no A52s ROM dump required):
+# Phase 1 / 1.5 bring-up directly from bsp612/out/dist + drivers612/secure (no A52s ROM dump):
 #   drivers612/realboot/twrp/mk-a73-phase1-zip.sh [name] [out dir]
 #
 # What it packages:
-#   - kernel/Image                      GKI 6.12.81 kernel (with COMMAND_LINE_SIZE=4096)
+#   - kernel/Image                      GKI 6.12.81 kernel (COMMAND_LINE_SIZE=4096 + PROCA magic
+#                                       0xecefecef at header offset 0x28)
 #   - kernel/vendor_boot.dtb            yupik.dtb + bsp612/dts/a73xq-bringup-overlay.dts
-#   - kernel/vendor-cmdline.txt         safe Phase 1 cmdline (clk/pd/regulator_ignore_unused,
-#                                       first_stage_console=2)
-#   - kernel/vendor-ramdisk-a73.cpio.lz4 core 6.12 first-stage modules (UFS, USB 2.0 + EUD,
-#                                       PMIC/SPMI, clocks, pinctrl, PON/keys, zram) replacing
-#                                       the 5.4 /lib/modules/modules.load
+#   - kernel/vendor-cmdline.txt         safe Phase 1.5 cmdline (clk/pd/regulator_ignore_unused,
+#                                       log_buf_len=1M, k612vb=1, first_stage_console=2)
+#   - kernel/vendor-ramdisk-a73.cpio.lz4 core 6.12 first-stage modules (UFS + raw ICE, USB 2.0 +
+#                                       phy-generic + EUD, PMIC/SPMI, clocks, pinctrl, PON/keys,
+#                                       zram) + TrustZone/ION secure stack (si_core_module,
+#                                       ioncompat, qseecom_dlkm, smcinvoke_dlkm, sps_drv,
+#                                       qce50_dlkm, qcedev-mod_dlkm; NO tz_log_dlkm) +
+#                                       modules.options (SHM_BRIDGE_OFF + ICE_RAW) +
+#                                       /force_debuggable + /adb_debug.prop
 #   - kernel/dtbo.raw                   padded 1-entry a73xq dtbo (dtc -@ -p 65536), verified
 #                                       with fdtoverlay and ABL libufdt emulation (ufdt-host)
 #   - bin/a52boot                       static arm64 repacker (preserves ROM ramdisk, fstab,
@@ -28,10 +33,14 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)
 BSP=$TOP/bsp612
 DIST=${DIST:-$BSP/out/dist}
+SECURE_OUT=${SECURE_OUT:-$TOP/drivers612/secure/out-a73}
+PROCA_MAGIC=${PROCA_MAGIC:-1}
+SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
+ICE_RAW=${ICE_RAW:-1}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase1}
+NAME=${1:-phase15}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -39,7 +48,7 @@ die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
 for req in "$DIST/Image" "$DIST/System.map" "$DIST/dtb/yupik.dtb" "$DIST/first-stage.a52sxq.list"; do
 	[ -f "$req" ] || die "missing $req (run bsp612/assemble.sh && bsp612/build.sh first)"
 done
-for tool in dtc fdtoverlay fdtget fdtput cpio lz4 depmod python3; do
+for tool in dtc fdtoverlay fdtget fdtput cpio lz4 depmod modinfo od python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required host tool: $tool"
 done
 
@@ -75,11 +84,21 @@ mkdir -p "$K"
 
 # ---------------------------------------------------------------- 1. Kernel Image
 cp "$DIST/Image" "$K/Image"
+if [ "$PROCA_MAGIC" = 1 ]; then
+	# Arm64 Image header res3 (offset 0x28, Samsung's _proca_conf_offset) = 0xecefecef, matching
+	# 5.4 head.S / UN1CA patches/proca so PROCA TA accepts that PROCA config is absent.
+	[ "$(od -An -tx1 -j40 -N4 "$K/Image" | tr -d ' \n')" = 00000000 ] || die "PROCA_MAGIC=1: Image header 0x28 is not zero"
+	printf '\xef\xec\xef\xec' | dd of="$K/Image" bs=1 seek=40 conv=notrunc status=none
+	[ "$(od -An -tx1 -j40 -N4 "$K/Image" | tr -d ' \n')" = efecefec ] || die "PROCA_MAGIC=1: header patch failed"
+	[ "$(cmp -l "$DIST/Image" "$K/Image" | wc -l)" = 4 ] || die "PROCA_MAGIC=1: unexpected byte diff count"
+	echo "== kernel Image: PROCA header magic 0xecefecef written at offset 0x28 (4 bytes)"
+fi
 KREL=$(ls "$DIST/lib/modules" | head -n 1)
 [ -n "$KREL" ] || die "cannot determine kernel release under $DIST/lib/modules"
-echo "== kernel release: $KREL"
+KVER=${KREL%%-*}
+echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 1 DTB
+# ---------------------------------------------------------------- 2. Merged A73 Phase 1.5 DTB
 echo "== building vendor_boot.dtb (yupik.dtb + a73xq-bringup-overlay.dts)"
 dtc -q -@ -I dts -O dtb -o "$ST/a73xq-bringup.dtbo" "$BSP/dts/a73xq-bringup-overlay.dts"
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-bringup.dtbo"
@@ -90,23 +109,31 @@ fdtput -t x "$K/vendor_boot.dtb" / qcom,board-id 0x0 0x0
 fdtput -t s "$K/vendor_boot.dtb" / model "Samsung A73XQ PROJECT (bsp612 $NAME)"
 
 # Replace Qualcomm's yupik default bootargs with the tested 6.12 set (ABL appends to /chosen/bootargs).
-DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_nocbs=0-7 kpti=0 arm64.nosme sysctl.kernel.sched_pelt_multiplier=4 no-steal-acc irqaffinity=0-1 kasan=off cgroup_disable=pressure restrict_cma_redirect=false"
+DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_nocbs=0-7 kpti=0 arm64.nosme sysctl.kernel.sched_pelt_multiplier=4 no-steal-acc irqaffinity=0-1 kasan=off cgroup_disable=pressure restrict_cma_redirect=false fw_devlink.sync_state=timeout deferred_probe_timeout=30"
 fdtput -c "$K/vendor_boot.dtb" /chosen 2>/dev/null || true
 fdtput -t s "$K/vendor_boot.dtb" /chosen bootargs "$DTB_BOOTARGS"
 
-# Offline DTB sanity checks (ramoops 1 MiB, A73 removed_mem 0x7d00000, ABL/hypervisor targets)
+# Offline DTB sanity checks (ramoops 1 MiB, A73 removed_mem 0x7d00000, A73 QSEECOM 28M/32M, DMA heaps, ABL/hypervisor targets)
 strings "$K/vendor_boot.dtb" | grep -qx '__symbols__' || die "vendor_boot.dtb lacks /__symbols__"
 fdtget -l "$K/vendor_boot.dtb" /reserved-memory | grep -qix 'ramoops@f0b00000' || die "missing ramoops@F0B00000"
 RAMOOPS_REG=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/ramoops@F0B00000 reg)
 [ "$RAMOOPS_REG" = "0 f0b00000 0 100000" ] || die "unexpected ramoops reg: $RAMOOPS_REG (expected 0 f0b00000 0 100000)"
 REMOVED_REG=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/removed_region@c0000000 reg)
 [ "$REMOVED_REG" = "0 c0000000 0 7d00000" ] || die "unexpected removed_region reg: $REMOVED_REG (expected 0 c0000000 0 7d00000)"
+QSEECOM_SZ=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/qseecom_region size)
+[ "$QSEECOM_SZ" = "0 1c00000" ] || die "unexpected qseecom_region size: $QSEECOM_SZ (expected 0 1c00000 = 28 MiB)"
+QSEECOM_TA_SZ=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/qseecom_ta_region size)
+[ "$QSEECOM_TA_SZ" = "0 2000000" ] || die "unexpected qseecom_ta_region size: $QSEECOM_TA_SZ (expected 0 2000000 = 32 MiB A73)"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,display status)" = "disabled" ] || die "qcom,display DMA heap must be disabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,secure_cdsp status)" = "disabled" ] || die "qcom,secure_cdsp DMA heap must be disabled"
+fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,qseecom qcom,dma-heap-name >/dev/null || die "missing /soc/qcom,dma-heaps/qcom,qseecom"
+fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,qseecom_ta qcom,dma-heap-name >/dev/null || die "missing /soc/qcom,dma-heaps/qcom,qseecom_ta"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=0xf0b00000+0x100000, removed_mem=0xc0000000+0x7d00000"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=0xf0b00000+0x100000, removed_mem=0xc0000000+0x7d00000, qseecom=28M/32M"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -145,7 +172,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase1=1 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=15 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -157,10 +184,15 @@ mkdir -p "$LM"
 # Include a52boot fragment marker so a52boot recognizes and replaces previous installs cleanly.
 printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 
-python3 -I - "$DIST" "$KREL" "$LM" <<'PY'
-import os, shutil, sys
+# AOSP debug-ramdisk hook (matching build-realboot.sh): on an unlocked bootloader, second-stage init
+# loads /adb_debug.prop after build.prop so ro.bpf.kver_override always matches the 6.12 kernel.
+: > "$RD/force_debuggable"
+printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-dist, krel, lm = sys.argv[1], sys.argv[2], sys.argv[3]
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" <<'PY'
+import os, shutil, subprocess, sys
+
+dist, krel, lm, secure_out, secure_root = sys.argv[1:6]
 modroot = os.path.join(dist, "lib", "modules", krel)
 
 # Read full depmap from dist
@@ -176,12 +208,15 @@ with open(os.path.join(modroot, "modules.dep")) as f:
         relpath[name] = k
         dep[name] = [os.path.basename(x) for x in v.split()]
 
-# Blocklisted / dangerous modules never loaded in Phase 1 (see bsp612/README.md)
+# Blocklisted / dangerous modules never loaded (see bsp612/README.md & drivers612/secure/README.md)
 BLOCK = {
     "qcom-dload-mode.ko",
     "gh_virt_wdt.ko",
     "qcom_wdt_core.ko",
     "tz_log_dlkm.ko",
+    "qrng_dlkm.ko",
+    "qcrypto-msm_dlkm.ko",
+    "smmu_proxy_dlkm.ko",
     "sdhci-msm.ko",
     "cqhci.ko",
     "phy-msm-ssusb-qmp.ko",
@@ -196,34 +231,125 @@ with open(os.path.join(dist, "first-stage.a52sxq.list")) as f:
         if s.endswith(".ko") and s not in BLOCK:
             seeds.append(s)
 
-# Ensure USB extcon (eud), reboot-reason, and GKI zram/zsmalloc are included
-for extra in ("eud.ko", "qcom-reboot-reason.ko", "zsmalloc.ko", "zram.ko"):
-    if extra in relpath and extra not in seeds and extra not in BLOCK:
+# Proven A52s realboot tail of base first-stage (drivers612/suspend/audit-s68.tsv:90-91 + zram):
+#   eud.ko + phy-generic.ko (usb-nop-xceiv, fixes a600000.ssusb -517), reboot-reason, zram
+for extra in ("eud.ko", "phy-generic.ko", "qcom-reboot-reason.ko", "zsmalloc.ko", "zram.ko"):
+    if extra not in relpath:
+        sys.exit(f"ERROR: required dist module missing: {extra}")
+    if extra not in seeds and extra not in BLOCK:
         seeds.append(extra)
 
 order = []
 seen = set()
-def visit(m):
+srcpath = {}
+
+def visit_dist(m):
     if m in seen or m in BLOCK:
         return
     if m not in relpath:
-        return
+        sys.exit(f"ERROR: dist module not found in modules.dep: {m}")
     seen.add(m)
     for d in dep.get(m, []):
-        visit(d)
+        visit_dist(d)
     order.append(m)
+    srcpath[m] = os.path.join(modroot, relpath[m])
 
 for s in seeds:
-    visit(s)
+    visit_dist(s)
+
+# Helper to resolve out-of-tree secure modules (CI cache dir out-a73, or direct build dirs)
+def find_secure_ko(fname):
+    candidates = [
+        os.path.join(secure_out, fname),
+        os.path.join(secure_root, "securemsm", "out", fname),
+        os.path.join(secure_root, "ioncompat", fname),
+    ]
+    for p in candidates:
+        if os.path.isfile(p) and os.path.getsize(p) > 0:
+            return p
+    sys.exit(f"ERROR: missing secure out-of-tree module {fname} (searched: {', '.join(candidates)})")
+
+def modinfo_field(path, field):
+    r = subprocess.run(["modinfo", "-F", field, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+    return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+
+# Map normalized module name (underscores) -> filename for dependency resolution
+name_to_file = {}
+def register_name(fname, path):
+    names = modinfo_field(path, "name")
+    mname = (names[0] if names else os.path.splitext(fname)[0]).replace("-", "_")
+    name_to_file[mname] = fname
+    name_to_file[os.path.splitext(fname)[0].replace("-", "_")] = fname
 
 for m in order:
-    shutil.copy2(os.path.join(modroot, relpath[m]), os.path.join(lm, m))
+    register_name(m, srcpath[m])
+
+# Exact proven A52s realboot secure stage order (drivers612/suspend/audit-s68.tsv:93-99):
+#   1. si_core_module.ko   (dist/soc-repo — needed by default smcinvoke_dlkm.ko)
+#   2. ioncompat.ko        (out-of-tree — /dev/ion over qcom_dma_heaps)
+#   3. qseecom_dlkm.ko     (out-of-tree — /dev/qseecom for qseecomd/keymaster/vold)
+#   4. smcinvoke_dlkm.ko   (out-of-tree — /dev/smcinvoke)
+#   5. sps_drv.ko          (dist/soc-repo — BAM driver needed by qce50_dlkm.ko)
+#   6. qce50_dlkm.ko       (out-of-tree — crypto engine for qcedev)
+#   7. qcedev-mod_dlkm.ko  (out-of-tree — /dev/qce)
+SECURE_STAGE = [
+    ("dist", "si_core_module.ko"),
+    ("oot",  "ioncompat.ko"),
+    ("oot",  "qseecom_dlkm.ko"),
+    ("oot",  "smcinvoke_dlkm.ko"),
+    ("dist", "sps_drv.ko"),
+    ("oot",  "qce50_dlkm.ko"),
+    ("oot",  "qcedev-mod_dlkm.ko"),
+]
+
+oot_aliases = []
+for kind, fname in SECURE_STAGE:
+    if fname in BLOCK:
+        sys.exit(f"ERROR: blocklisted module in SECURE_STAGE: {fname}")
+    if kind == "dist":
+        before = len(order)
+        visit_dist(fname)
+        for added in order[before:]:
+            register_name(added, srcpath[added])
+    else:
+        p = find_secure_ko(fname)
+        vm = modinfo_field(p, "vermagic")
+        if not vm or not vm[0].startswith(krel + " "):
+            sys.exit(f"ERROR: {fname} vermagic mismatch: got {vm!r}, expected prefix '{krel} '")
+        raw_deps = []
+        for dline in modinfo_field(p, "depends"):
+            for d in dline.split(","):
+                d = d.strip()
+                if d:
+                    raw_deps.append(d)
+        resolved_deps = []
+        for d in raw_deps:
+            norm = d.replace("-", "_")
+            if norm not in name_to_file:
+                sys.exit(f"ERROR: {fname} depends on '{d}' which is not loaded before it in modules.load")
+            resolved_deps.append(name_to_file[norm])
+        dep[fname] = resolved_deps
+        seen.add(fname)
+        order.append(fname)
+        srcpath[fname] = p
+        register_name(fname, p)
+        mnames = modinfo_field(p, "name")
+        mname = (mnames[0] if mnames else os.path.splitext(fname)[0]).replace("-", "_")
+        for al in modinfo_field(p, "alias"):
+            oot_aliases.append(f"alias {al} {mname}\n")
+
+assert "tz_log_dlkm.ko" not in seen, "FATAL: tz_log_dlkm.ko must NEVER be loaded on yupik"
+assert "phy-generic.ko" in seen, "FATAL: phy-generic.ko missing"
+assert "qseecom_dlkm.ko" in seen, "FATAL: qseecom_dlkm.ko missing"
+
+for m in order:
+    shutil.copy2(srcpath[m], os.path.join(lm, m))
 
 with open(os.path.join(lm, "modules.load"), "w") as f:
     for m in order:
         f.write(m + "\n")
 
-# Flat modules.dep with NO trailing blank spaces (libmodprobe rejects trailing blank lines)
+# Flat modules.dep covering BOTH dist and out-of-tree modules (libmodprobe requires every modules.load entry here)
 with open(os.path.join(lm, "modules.dep"), "w") as f:
     for m in order:
         deps = [d for d in dep.get(m, []) if d in seen]
@@ -232,8 +358,8 @@ with open(os.path.join(lm, "modules.dep"), "w") as f:
         else:
             f.write(f"{m}:\n")
 
-# Filter modules.alias to only modules we actually ship
-shipped_modnames = {os.path.splitext(m)[0].replace("-", "_") for m in order}
+# Filter modules.alias to only shipped modules + append out-of-tree aliases
+shipped_modnames = set(name_to_file.keys())
 aliases = []
 alias_src = os.path.join(modroot, "modules.alias")
 if os.path.isfile(alias_src):
@@ -242,18 +368,34 @@ if os.path.isfile(alias_src):
             parts = line.split()
             if len(parts) >= 3 and parts[0] == "alias" and parts[2].replace("-", "_") in shipped_modnames:
                 aliases.append(line)
+aliases.extend(oot_aliases)
 with open(os.path.join(lm, "modules.alias"), "w") as f:
     f.writelines(aliases)
 
 # Empty softdep preserves our explicit load order in modules.load
 open(os.path.join(lm, "modules.softdep"), "w").close()
-open(os.path.join(lm, "modules.options"), "w").close()
 with open(os.path.join(lm, "modules.blocklist"), "w") as f:
     for b in sorted(BLOCK):
         f.write(f"blocklist {os.path.splitext(b)[0].replace('-', '_')}\n")
 
 print(f"  staged {len(order)} first-stage modules ({sum(os.path.getsize(os.path.join(lm, m)) for m in order)/1e6:.2f} MB)")
+print(f"  secure tail: {' -> '.join(order[-9:])}")
 PY
+
+# Module options: SHM_BRIDGE_OFF=1 (fixes PROCA TA / vaultkeeperd loop on One UI 9) + ICE_RAW=1 (native UFS inline crypto)
+: > "$LM/modules.options"
+if [ "$SHM_BRIDGE_OFF" = 1 ]; then
+	strings "$LM/qcom-scm.ko" | grep -q '^parmtype=a52_no_shm_bridge:' || die "SHM_BRIDGE_OFF=1: qcom-scm.ko lacks a52_no_shm_bridge (soc-repo patch 0024)"
+	echo 'options qcom_scm a52_no_shm_bridge=1' >> "$LM/modules.options"
+fi
+if [ "$ICE_RAW" = 1 ]; then
+	strings "$LM/qcom_ice.ko" | grep -q '^parmtype=a52_no_hwkm:' || die "ICE_RAW=1: qcom_ice.ko lacks a52_no_hwkm (soc-repo patch 0021)"
+	strings "$LM/ufshcd-crypto-qti.ko" | grep -q '^parmtype=a52_raw_keys:' || die "ICE_RAW=1: ufshcd-crypto-qti.ko lacks a52_raw_keys (soc-repo patch 0021)"
+	echo 'options qcom_ice a52_no_hwkm=1' >> "$LM/modules.options"
+	echo 'options ufshcd_crypto_qti a52_raw_keys=1' >> "$LM/modules.options"
+fi
+echo "  modules.options: $(tr '\n' '; ' < "$LM/modules.options")"
+! grep -qx 'tz_log_dlkm.ko' "$LM/modules.load" || die "tz_log_dlkm.ko found in modules.load"
 
 (cd "$RD" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc --quiet --owner=0:0) | lz4 -l -12 -q > "$K/vendor-ramdisk-a73.cpio.lz4"
 # Append 4-byte LZ4-legacy end marker (chunk size 0) so Linux unlz4 stops cleanly before
@@ -270,18 +412,20 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 1 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 1.5 bring-up ($NAME / $KREL)
 
 What this zip contains:
-- GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096)
-- Minimal A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, ramoops=1 MiB @ 0xf0b00000,
-  L2C 1.8V always-on, L7C 3.3V, UFS, USB 2.0, PMIC PON/keys; NO display/touch/IFPMIC yet)
-- Core 6.12 first-stage modules (replacing the 5.4 modules.load)
+- GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
+- A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, DMA heaps, ramoops=1 MiB @ 0xf0b00000,
+  L2C 1.8V always-on, L7C 3.3V, UFS, USB 2.0 + phy-generic + EUD, PMIC PON/keys; NO display/touch/IFPMIC yet)
+- Core 6.12 first-stage modules + TrustZone/ION secure stack (si_core_module, ioncompat,
+  qseecom_dlkm, smcinvoke_dlkm, sps_drv, qce50_dlkm, qcedev-mod_dlkm; NO tz_log_dlkm)
+- modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF (PROCA/vaultkeeperd) + ICE_RAW=$ICE_RAW (UFS inline crypto)
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Even if Android UI does not come up yet (display driver is intentionally excluded in Phase 1),
+2. Reboot. Even without display yet (Phase 2), /data should decrypt and mount, reaching userspace/ADB.
    pstore/ramoops stays at 0xf0b00000 (1 MiB) so rebooting back to TWRP or 5.4 exposes console-ramoops-0
    and dmesg-ramoops-0.
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP (or restore boot/vendor_boot/dtbo from backup).
@@ -292,7 +436,7 @@ EOF
 		echo "KREL=$KREL"
 		echo "ADDON=none"
 		echo "NEED_TMP_KB=$4"
-		echo "ICE_RAW=0"
+		echo "ICE_RAW=$ICE_RAW"
 	} > "$d/a73-k612.conf"
 }
 
@@ -305,7 +449,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 1 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 1.5 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2
