@@ -37,8 +37,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             bc bison build-essential cpio curl device-tree-compiler dwarves flex \
-            git kmod libelf-dev libfdt-dev libssl-dev lz4 pkg-config python3 \
-            rsync unzip zip zstd
+            git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 pkg-config python3 \
+            rsync unzip zip zlib1g-dev zstd
 
       - name: Install Rust 1.82.0 (kernel Rust + a52boot musl target)
         run: |
