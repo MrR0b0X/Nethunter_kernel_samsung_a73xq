@@ -38,7 +38,7 @@ struct AOR_MANUAL {
 	char aor_63h_121;
 };
 
-struct AOR_MANUAL normal_aor_manual[] = {
+static struct AOR_MANUAL normal_aor_manual[] = {
 	{0x00, 0x00, 0x18},
 	{0x00, 0x00, 0x18},
 	{0x00, 0x00, 0x18},
@@ -298,7 +298,7 @@ struct AOR_MANUAL normal_aor_manual[] = {
 };
 
 
-struct AOR_MANUAL hbm_aor_manual[] = {
+static struct AOR_MANUAL hbm_aor_manual[] = {
 	{0x01, 0x01, 0x90},
 	{0x01, 0x01, 0x8B},
 	{0x01, 0x01, 0x86},
