@@ -34,13 +34,15 @@ TOP=$(cd "$HERE/../../.." && pwd)
 BSP=$TOP/bsp612
 DIST=${DIST:-$BSP/out/dist}
 SECURE_OUT=${SECURE_OUT:-$TOP/drivers612/secure/out-a73}
+PHASE2_OUT=${PHASE2_OUT:-$TOP/drivers612/display/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
+GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase15}
+NAME=${1:-phase2}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -48,7 +50,7 @@ die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
 for req in "$DIST/Image" "$DIST/System.map" "$DIST/dtb/yupik.dtb" "$DIST/first-stage.a52sxq.list"; do
 	[ -f "$req" ] || die "missing $req (run bsp612/assemble.sh && bsp612/build.sh first)"
 done
-for tool in dtc fdtoverlay fdtget fdtput cpio lz4 depmod modinfo od python3; do
+for tool in cpp dtc fdtoverlay fdtget fdtput cpio lz4 depmod modinfo od python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required host tool: $tool"
 done
 
@@ -98,10 +100,47 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 1.5 DTB
-echo "== building vendor_boot.dtb (yupik.dtb + a73xq-bringup-overlay.dts)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 2 DTB (base + GPU + Display 4 panels)
+echo "== building vendor_boot.dtb (yupik.dtb + bringup + GPU + A73 display)"
+DISP_DIR=$TOP/drivers612/display
+GPU_DIR=$TOP/drivers612/gpu-video/gpu
+
+# Resolve dt-bindings include roots (prefer cached SDK/dist headers so cached builds need no kernel tree)
+DT_INC_FLAGS=()
+for inc in \
+	"$BSP/out/sdk-a73/soc-include" \
+	"$BSP/out/sdk-a73/kernel-include" \
+	"$BSP/soc-repo/include" \
+	"$BSP/kernel/include"; do
+	[ -d "$inc/dt-bindings" ] && DT_INC_FLAGS+=("-I$inc")
+done
+[ "${#DT_INC_FLAGS[@]}" -gt 0 ] || die "no dt-bindings include directory found"
+
+compile_dtbo() { # <name> <incdir> <body_dtsi> [extra header lines...]
+	local nm=$1 incdir=$2 body=$3; shift 3
+	{
+		echo '/dts-v1/; /plugin/;'
+		for h in "$@"; do echo "#include <dt-bindings/$h>"; done
+		echo "#include \"$body\""
+	} > "$ST/$nm.wrap.dts"
+	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -P \
+		"${DT_INC_FLAGS[@]}" -I"$incdir" "$ST/$nm.wrap.dts" > "$ST/$nm.pp.dts"
+	dtc -q -@ -I dts -O dtb -o "$ST/$nm.dtbo" "$ST/$nm.pp.dts"
+}
+
 dtc -q -@ -I dts -O dtb -o "$ST/a73xq-bringup.dtbo" "$BSP/dts/a73xq-bringup-overlay.dts"
-fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-bringup.dtbo"
+compile_dtbo a73xq-gpu "$GPU_DIR" "$GPU_DIR/a52sxq-gpu.dtsi" \
+	clock/qcom,gcc-sc7280.h clock/qcom,gpucc-sc7280.h interconnect/qcom,yupik.h \
+	interrupt-controller/arm-gic.h regulator/qcom,rpmh-regulator-levels.h
+compile_dtbo a73xq-display-sde "$DISP_DIR" "$DISP_DIR/a73xq-display-sde.dtsi"
+compile_dtbo a73xq-display-panels "$DISP_DIR" "$DISP_DIR/a73xq-display-panels.dtsi"
+compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel-clks.dtsi"
+
+# Apply in 3 passes so each pass resolves against /__symbols__ produced by the previous pass
+fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
+	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo"
+fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" "$ST/a73xq-display-panels.dtbo"
+fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
 
 # Keep base yupik IDs on vendor_boot.dtb so ABL matches base (<0 0>) then applies dtbo (<0x22 2>).
 fdtput -t x "$K/vendor_boot.dtb" / qcom,msm-id 0x1db 0x10000 0x203 0x10000
@@ -113,7 +152,7 @@ DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_noc
 fdtput -c "$K/vendor_boot.dtb" /chosen 2>/dev/null || true
 fdtput -t s "$K/vendor_boot.dtb" /chosen bootargs "$DTB_BOOTARGS"
 
-# Offline DTB sanity checks (ramoops 1 MiB, A73 removed_mem 0x7d00000, A73 QSEECOM 28M/32M, DMA heaps, ABL/hypervisor targets)
+# Offline DTB sanity checks (ramoops 1 MiB, A73 removed_mem 0x7d00000, A73 QSEECOM 28M/32M, DMA heaps, Display 4 panels, GPU, ABL targets)
 strings "$K/vendor_boot.dtb" | grep -qx '__symbols__' || die "vendor_boot.dtb lacks /__symbols__"
 fdtget -l "$K/vendor_boot.dtb" /reserved-memory | grep -qix 'ramoops@f0b00000' || die "missing ramoops@F0B00000"
 RAMOOPS_REG=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/ramoops@F0B00000 reg)
@@ -128,12 +167,18 @@ QSEECOM_TA_SZ=$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/qseecom_ta_reg
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,secure_cdsp status)" = "disabled" ] || die "qcom,secure_cdsp DMA heap must be disabled"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,qseecom qcom,dma-heap-name >/dev/null || die "missing /soc/qcom,dma-heaps/qcom,qseecom"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,dma-heaps/qcom,qseecom_ta qcom,dma-heap-name >/dev/null || die "missing /soc/qcom,dma-heaps/qcom,qseecom_ta"
+fdtget "$K/vendor_boot.dtb" /soc/qcom,mdss_mdp@ae00000 compatible >/dev/null || die "missing mdss_mdp"
+fdtget "$K/vendor_boot.dtb" /soc/qcom,dsi-display-primary compatible >/dev/null || die "missing sde_dsi"
+for pnl in ss_dsi_panel_SW83109_WM6676Z21_FHD ss_dsi_panel_SW83109_BF067XMM_A73_FHD ss_dsi_panel_S6E3HAB_AMB667AN01_A73_FHD A73_S6E3FC3_AMB667BV01 ss_dsi_panel_PBA_BOOTING_FHD; do
+	[ "$(fdtget "$K/vendor_boot.dtb" "/soc/qcom,mdss_mdp@ae00000/$pnl" qcom,dsi-select-clocks)" = "pll_byte_clk0 pll_dsi_clk0" ] || die "panel $pnl missing 6.12 pll clocks"
+done
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,kgsl-3d0@3d00000 status)" = "ok" ] || die "GPU node not enabled"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=0xf0b00000+0x100000, removed_mem=0xc0000000+0x7d00000, qseecom=28M/32M"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -172,7 +217,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=15 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=2 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -189,10 +234,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$TOP/drivers612" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root = sys.argv[1:6]
+dist, krel, lm, secure_out, secure_root, phase2_out, d612 = sys.argv[1:8]
 modroot = os.path.join(dist, "lib", "modules", krel)
 
 # Read full depmap from dist
@@ -257,17 +302,24 @@ def visit_dist(m):
 for s in seeds:
     visit_dist(s)
 
-# Helper to resolve out-of-tree secure modules (CI cache dir out-a73, or direct build dirs)
-def find_secure_ko(fname):
+# Helper to resolve out-of-tree modules (CI cache dirs out-a73, or direct build dirs)
+def find_oot_ko(fname):
     candidates = [
         os.path.join(secure_out, fname),
+        os.path.join(phase2_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
+        os.path.join(d612, "display", "lcd_class", fname),
+        os.path.join(d612, "display", "sec_panel_notifier_v2", fname),
+        os.path.join(d612, "display", "techpack", "mm-drivers", "msm_ext_display", fname),
+        os.path.join(d612, "display", "techpack", "display-drivers", "msm", fname),
+        os.path.join(d612, "qfprom-sys", fname),
+        os.path.join(d612, "gpu-video", "gpu", "src", fname),
     ]
     for p in candidates:
         if os.path.isfile(p) and os.path.getsize(p) > 0:
             return p
-    sys.exit(f"ERROR: missing secure out-of-tree module {fname} (searched: {', '.join(candidates)})")
+    sys.exit(f"ERROR: missing out-of-tree module {fname} (searched: {', '.join(candidates)})")
 
 def modinfo_field(path, field):
     r = subprocess.run(["modinfo", "-F", field, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
@@ -284,15 +336,9 @@ def register_name(fname, path):
 for m in order:
     register_name(m, srcpath[m])
 
-# Exact proven A52s realboot secure stage order (drivers612/suspend/audit-s68.tsv:93-99):
-#   1. si_core_module.ko   (dist/soc-repo — needed by default smcinvoke_dlkm.ko)
-#   2. ioncompat.ko        (out-of-tree — /dev/ion over qcom_dma_heaps)
-#   3. qseecom_dlkm.ko     (out-of-tree — /dev/qseecom for qseecomd/keymaster/vold)
-#   4. smcinvoke_dlkm.ko   (out-of-tree — /dev/smcinvoke)
-#   5. sps_drv.ko          (dist/soc-repo — BAM driver needed by qce50_dlkm.ko)
-#   6. qce50_dlkm.ko       (out-of-tree — crypto engine for qcedev)
-#   7. qcedev-mod_dlkm.ko  (out-of-tree — /dev/qce)
-SECURE_STAGE = [
+# Exact proven A52s realboot stages in order (drivers612/suspend/audit-s68.tsv:93-122 + build-realboot.sh:665):
+EXTRA_STAGES = [
+    # --- secure stage ---
     ("dist", "si_core_module.ko"),
     ("oot",  "ioncompat.ko"),
     ("oot",  "qseecom_dlkm.ko"),
@@ -300,19 +346,46 @@ SECURE_STAGE = [
     ("dist", "sps_drv.ko"),
     ("oot",  "qce50_dlkm.ko"),
     ("oot",  "qcedev-mod_dlkm.ko"),
+    # --- display stage ---
+    ("dist", "dispcc-sc7280.ko"),
+    ("dist", "refgen.ko"),
+    ("dist", "qmi_helpers.ko"),
+    ("dist", "qcom_pdr_msg.ko"),
+    ("dist", "qcom_smd.ko"),
+    ("dist", "qcom_glink.ko"),
+    ("dist", "qcom_glink_smem.ko"),
+    ("dist", "rproc_qcom_common.ko"),
+    ("dist", "pdr_interface.ko"),
+    ("dist", "qti_pmic_glink.ko"),
+    ("dist", "altmode-glink.ko"),
+    ("dist", "drm_display_helper.ko"),
+    ("dist", "panel_event_notifier.ko"),
+    ("dist", "qcom_va_minidump.ko"),
+    ("oot",  "lcd.ko"),
+    ("oot",  "sec_panel_notifier_v2.ko"),
+    ("oot",  "msm_ext_display.ko"),
+    ("oot",  "msm_drm.ko"),
+    ("oot",  "qfprom-sys.ko"),
+    # --- kgsl (GPU) stage (governors MUST precede msm_kgsl.ko) ---
+    ("dist", "gpucc-sc7280.ko"),
+    ("dist", "msm_sysstats.ko"),
+    ("dist", "msm_performance.ko"),
+    ("dist", "governor_msm_adreno_tz.ko"),
+    ("dist", "governor_gpubw_mon.ko"),
+    ("oot",  "msm_kgsl.ko"),
 ]
 
 oot_aliases = []
-for kind, fname in SECURE_STAGE:
+for kind, fname in EXTRA_STAGES:
     if fname in BLOCK:
-        sys.exit(f"ERROR: blocklisted module in SECURE_STAGE: {fname}")
+        sys.exit(f"ERROR: blocklisted module in EXTRA_STAGES: {fname}")
     if kind == "dist":
         before = len(order)
         visit_dist(fname)
         for added in order[before:]:
             register_name(added, srcpath[added])
     else:
-        p = find_secure_ko(fname)
+        p = find_oot_ko(fname)
         vm = modinfo_field(p, "vermagic")
         if not vm or not vm[0].startswith(krel + " "):
             sys.exit(f"ERROR: {fname} vermagic mismatch: got {vm!r}, expected prefix '{krel} '")
@@ -341,6 +414,11 @@ for kind, fname in SECURE_STAGE:
 assert "tz_log_dlkm.ko" not in seen, "FATAL: tz_log_dlkm.ko must NEVER be loaded on yupik"
 assert "phy-generic.ko" in seen, "FATAL: phy-generic.ko missing"
 assert "qseecom_dlkm.ko" in seen, "FATAL: qseecom_dlkm.ko missing"
+assert "msm_drm.ko" in seen, "FATAL: msm_drm.ko missing"
+assert "qfprom-sys.ko" in seen, "FATAL: qfprom-sys.ko missing"
+assert "msm_kgsl.ko" in seen, "FATAL: msm_kgsl.ko missing"
+assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
+assert order.index("governor_gpubw_mon.ko") < order.index("msm_kgsl.ko"), "governor_gpubw_mon must precede msm_kgsl"
 
 for m in order:
     shutil.copy2(srcpath[m], os.path.join(lm, m))
@@ -394,6 +472,10 @@ if [ "$ICE_RAW" = 1 ]; then
 	echo 'options qcom_ice a52_no_hwkm=1' >> "$LM/modules.options"
 	echo 'options ufshcd_crypto_qti a52_raw_keys=1' >> "$LM/modules.options"
 fi
+if [ -n "${GPU_BUSY_UP:-}" ]; then
+	strings "$LM/governor_msm_adreno_tz.ko" | grep -q '^parmtype=a52_busy_up_pct:' || die "GPU_BUSY_UP: governor_msm_adreno_tz.ko lacks a52_busy_up_pct (soc-repo patch 0018)"
+	echo "options governor_msm_adreno_tz a52_busy_up_pct=$GPU_BUSY_UP" >> "$LM/modules.options"
+fi
 echo "  modules.options: $(tr '\n' '; ' < "$LM/modules.options")"
 ! grep -qx 'tz_log_dlkm.ko' "$LM/modules.load" || die "tz_log_dlkm.ko found in modules.load"
 
@@ -412,23 +494,22 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 1.5 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 2 bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
 - A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, DMA heaps, ramoops=1 MiB @ 0xf0b00000,
-  L2C 1.8V always-on, L7C 3.3V, UFS, USB 2.0 + phy-generic + EUD, PMIC PON/keys; NO display/touch/IFPMIC yet)
-- Core 6.12 first-stage modules + TrustZone/ION secure stack (si_core_module, ioncompat,
-  qseecom_dlkm, smcinvoke_dlkm, sps_drv, qce50_dlkm, qcedev-mod_dlkm; NO tz_log_dlkm)
-- modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF (PROCA/vaultkeeperd) + ICE_RAW=$ICE_RAW (UFS inline crypto)
+  all 4 A73 display panels CSOT/BOE/SDC/SDC-4th + L8C/L13C + ESD2 gpio43, Adreno 642L GPU)
+- First-stage modules: core + TrustZone/ION secure + Display (lcd, sec_panel_notifier_v2,
+  msm_ext_display, msm_drm, qfprom-sys) + GPU (governor_msm_adreno_tz, governor_gpubw_mon, msm_kgsl)
+- modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Even without display yet (Phase 2), /data should decrypt and mount, reaching userspace/ADB.
-   pstore/ramoops stays at 0xf0b00000 (1 MiB) so rebooting back to TWRP or 5.4 exposes console-ramoops-0
-   and dmesg-ramoops-0.
-3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP (or restore boot/vendor_boot/dtbo from backup).
+2. Reboot. Display + GPU should bring up One UI 9 visually (touch comes in Phase 3).
+   pstore/ramoops stays at 0xf0b00000 (1 MiB) for console-ramoops-0 / dmesg-ramoops-0.
+3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
 	{
 		echo "MODE=$2"
@@ -449,7 +530,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 1.5 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 2 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2

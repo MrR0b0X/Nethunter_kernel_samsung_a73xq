@@ -341,7 +341,7 @@
 
 	a73xq_overlay_marker: samsung-overlay-marker {
 		samsung,overlay-applied;
-		samsung,stage = "bsp612-a73-phase1.5";
+		samsung,stage = "bsp612-a73-phase2";
 	};
 };
 

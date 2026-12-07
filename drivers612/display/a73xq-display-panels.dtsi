@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Galaxy A73 5G (a73xq) display overlay pass 2: all 4 A73 panels + PBA dummy + sde_dsi default
+ * panel + 6.12 r7 QoS / dgm overrides on &mdss_mdp (applied after a73xq-display-sde.dtsi).
+ */
+
+#include "dts/a73xq-panel-SW83109_WM6676Z21_FHD.dtsi"
+#include "dts/a73xq-panel-SW83109_BF067XMM_A73_FHD.dtsi"
+#include "dts/a73xq-panel-S6E3HAB_AMB667AN01_A73_FHD.dtsi"
+#include "dts/a73xq-panel-A73_S6E3FC3_AMB667BV01.dtsi"
+#include "dts/a52sxq-panel-PBA_BOOTING_FHD.dtsi"
+
+&sde_dsi {
+	qcom,dsi-default-panel = <&ss_dsi_panel_SW83109_BF067XMM_A73_FHD>;
+};
+
+&mdss_mdp {
+	qcom,sde-vbif-qos-rt-remap = <3 3 4 4 5 5 6 6  3 3 4 4 5 5 6 6>;
+	qcom,sde-vbif-qos-nrt-remap = <3 3 3 3 3 3 3 3  3 3 3 3 3 3 3 3>;
+	qcom,sde-vbif-qos-cwb-remap = <3 3 4 4 5 5 6 3  3 3 4 4 5 5 6 3>;
+	qcom,sde-vbif-qos-lutdma-remap = <3 3 3 3 4 4 4 4  3 3 3 3 4 4 4 4>;
+
+	qcom,sde-danger-lut = <0xffff 0xffff  0xffff 0xffff  0x0 0x0  0x0 0x0  0x0 0x0
+			       0xffff 0xffff  0xffff 0xffff  0x0 0x0  0x0 0x0>;
+	qcom,sde-safe-lut = <0xff00 0xff00  0xff00 0xff00  0xffff 0xffff  0x1 0x1  0x1 0x1
+			     0xff00 0xff00  0xff00 0xff00  0xffff 0xffff  0xffff 0xffff>;
+	qcom,sde-creq-lut = <0x00112233 0x44556677 0x00112233 0x66777777
+			     0x00112233 0x44556677 0x00112233 0x66777777
+			     0x0 0x0 0x0 0x0
+			     0x66666666 0x66666540 0x66666666 0x66666540
+			     0x66666666 0x66666540 0x66666666 0x66666540
+			     0x00112233 0x44556677 0x00112233 0x66777777
+			     0x00112233 0x44556677 0x00112233 0x66777777
+			     0x0 0x0 0x0 0x0
+			     0x0 0x0 0x0 0x0>;
+
+	qcom,sde-num-ddr-channels = <2>;
+	qcom,sde-ib-bw-vote = <2500000 0 1600000>;
+
+	qcom,sde-sspp-dma-blocks {
+		dgm@0 {
+			cell-index = <0>;
+		};
+
+		dgm@1 {
+			cell-index = <1>;
+		};
+	};
+};

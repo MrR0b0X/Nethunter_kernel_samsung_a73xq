@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Galaxy A73 5G (SM-A736B, a73xq) full display fragment for full-tree DTS builds.
+ * For fdtoverlay builds on yupik.dtb, apply the 3 passes in order:
+ *   1. a73xq-display-sde.dtsi
+ *   2. a73xq-display-panels.dtsi
+ *   3. a73xq-display-panel-clks.dtsi
+ */
+
+#include "a73xq-display-sde.dtsi"
+#include "a73xq-display-panels.dtsi"
+#include "a73xq-display-panel-clks.dtsi"

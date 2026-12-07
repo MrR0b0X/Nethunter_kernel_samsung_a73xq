@@ -40,12 +40,12 @@
  ifeq ($(CONFIG_ARCH_WAIPIO), y)
  ifeq ($(CONFIG_ARCH_QTI_VM), y)
  	include $(DISPLAY_ROOT)/config/gki_waipiodisptui.conf
-@@ -286,3 +295,37 @@
+@@ -286,3 +295,45 @@
  
  CDEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
  
 +
-+# ---- Samsung ss_dsi_panel framework (S23/sm8550 copy) + A52s panel (5.4 directory) ----
++# ---- Samsung ss_dsi_panel framework (S23/sm8550 copy) + A52s/A73 panels (5.4 directories) ----
 +# Enabled with CONFIG_DISPLAY_SAMSUNG=y on the make command line (see ../../build.sh).
 +ifeq ($(CONFIG_DISPLAY_SAMSUNG), y)
 +ccflags-y += -I$(DISPLAY_ROOT)/msm/samsung
@@ -64,6 +64,10 @@
 +
 +msm_drm-y += samsung/PBA_BOOTING/ss_dsi_panel_PBA_BOOTING_fhd.o \
 +	samsung/S6E3FC3_AMS646YD01_LO/ss_dsi_panel_S6E3FC3_AMS646YD01_LO.o \
++	samsung/SW83109_WM6676Z21/ss_dsi_panel_SW83109_WM6676Z21.o \
++	samsung/SW83109_BF067XMM_A73/ss_dsi_panel_SW83109_BF067XMM_A73.o \
++	samsung/S6E3HAB_AMB667AN01_A73/ss_dsi_panel_S6E3HAB_AMB667AN01_A73.o \
++	samsung/A73_S6E3FC3_AMB667BV01/A73_S6E3FC3_AMB667BV01_panel.o \
 +	samsung/ss_dsi_panel_sysfs.o \
 +	samsung/ss_dsi_panel_debug.o \
 +	samsung/ss_dsi_panel_common.o \
@@ -76,7 +80,11 @@
 +	samsung/ss_ddi_spi_common.o \
 +	samsung/ss_copr_common.o \
 +	samsung/ss_wrapper_common.o \
-+	samsung/SELF_DISPLAY/self_display_FC3.o
++	samsung/SELF_DISPLAY/self_display_FC3.o \
++	samsung/SELF_DISPLAY/self_display_SW83109_WM6676Z21.o \
++	samsung/SELF_DISPLAY/self_display_SW83109_A73.o \
++	samsung/SELF_DISPLAY/self_display_HAB_AMB667AN01_A73.o \
++	samsung/SELF_DISPLAY/self_display_A73_S6E3FC3_AMB667BV01.o
 +endif
 --- a/msm/msm_atomic.c
 +++ b/msm/msm_atomic.c

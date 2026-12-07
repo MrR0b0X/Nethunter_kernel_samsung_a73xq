@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase15, p15-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase2, p2-r1)"
         required: false
-        default: "phase15"
+        default: "phase2"
         type: string
       force_rebuild_bsp:
-        description: "Ignore cached bsp612/out/dist + secure modules and rebuild from scratch"
+        description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
         required: false
         default: false
         type: boolean
@@ -110,8 +110,6 @@ jobs:
           fi
           LIBCLANG_PATH="$CLANG_DIR/lib" "$TOOLS_BIN/bindgen" --version
 
-          # Ubuntu 24.04 ships pahole 1.25 which hits "Reached the limit of per-CPU variables: 4096"
-          # on ACK 6.12 GKI BTF generation. Build pahole v1.28 (dynamic per-CPU array) and cache it.
           if [ ! -x "$HOST_PREFIX/bin/pahole" ]; then
             rm -rf /tmp/dwarves-src /tmp/dwarves-build
             git clone --depth 1 --branch v1.28 --recurse-submodules --shallow-submodules \
@@ -131,13 +129,21 @@ jobs:
           LD_LIBRARY_PATH="$HOST_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             "$HOST_PREFIX/bin/pahole" --version
 
-      - name: Cache built bsp612/out/dist (skips full GKI rebuild on DTS/packaging edits)
+      - name: Restore cached bsp612/out/dist
         id: cache-bsp-dist
         if: ${{ !inputs.force_rebuild_bsp }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: bsp612/out/dist
           key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
+
+      - name: Restore cached bsp612 OOT SDK (lahaina + vmlinux BTF + symvers + dt-bindings)
+        id: cache-bsp-sdk
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: bsp612/out/sdk-a73
+          key: a73-bsp612-sdk-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
 
       - name: Restore cached A73 secure modules (ioncompat + securemsm)
         id: cache-secure-mods
@@ -146,6 +152,14 @@ jobs:
         with:
           path: drivers612/secure/out-a73
           key: a73-secure-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/securemsm/build.sh', 'drivers612/secure/securemsm/patches/**', 'drivers612/secure/ioncompat/**') }}
+
+      - name: Restore cached A73 Phase 2 modules (display + qfprom-sys + kgsl)
+        id: cache-phase2-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/display/out-a73
+          key: a73-phase2-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/display/build.sh', 'drivers612/display/lcd_class/**', 'drivers612/display/sec_panel_notifier_v2/**', 'drivers612/display/techpack/display-drivers/**', 'drivers612/display/techpack/display-drivers.upstream/**', 'drivers612/display/techpack/mm-drivers.upstream/**', 'drivers612/qfprom-sys/**', 'drivers612/gpu-video/gpu/build.sh', 'drivers612/gpu-video/gpu/prepare.sh', 'drivers612/gpu-video/gpu/patches/**') }}
 
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
@@ -157,8 +171,8 @@ jobs:
           git -C donors/abl-edk2 checkout -q FETCH_HEAD
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
-      - name: Fetch kernel/BSP + securemsm upstream sources (pinned to SOURCES.lock)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
+      - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -180,12 +194,9 @@ jobs:
           fetch_commit donors/clo-devicetree-6.12 \
             https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/devicetree.git \
             d6e4067ef0794f213ddbb39682048171111d8b89
-          fetch_commit donors/securemsm-kernel \
-            https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/securemsm-kernel.git \
-            b1c5edcf3345a99866405dd5e1358ae8657c2750
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -193,18 +204,62 @@ jobs:
           # Keep kernel release string clean (no -dirty suffix) so vermagic stays 6.12.81-4k-g8a69376da734
           git -C bsp612/kernel update-index --assume-unchanged arch/arm64/include/uapi/asm/setup.h
 
-      - name: Build 6.12 GKI kernel, soc-repo modules, and yupik DTBs
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' }}
+      - name: Build 6.12 GKI kernel, soc-repo modules, and yupik DTBs (skipped when dist + SDK caches hit)
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           which pahole
           pahole --version
           J=$(nproc) ./bsp612/build.sh gki config soc dtbs collect
 
+          # Populate compact OOT SDK cache (makes future display/touch/driver builds ~3-4 min!)
+          SDK="$PWD/bsp612/out/sdk-a73"
+          rm -rf "$SDK"
+          mkdir -p "$SDK/lahaina" "$SDK/soc-include" "$SDK/kernel-include"
+          rsync -a --exclude=vmlinux --exclude=source bsp612/out/lahaina/ "$SDK/lahaina/"
+          cp bsp612/out/gki/vmlinux "$SDK/vmlinux"
+          cp bsp612/soc-repo-staging/build/Module.symvers "$SDK/soc-Module.symvers"
+          cp -a bsp612/soc-repo/include/dt-bindings "$SDK/soc-include/"
+          cp -a bsp612/kernel/include/dt-bindings "$SDK/kernel-include/"
+          du -sh "$SDK" "$SDK/lahaina" "$SDK/vmlinux"
+
+      - name: Save bsp612/out/dist cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-bsp-dist.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: bsp612/out/dist
+          key: ${{ steps.cache-bsp-dist.outputs.cache-primary-key }}
+
+      - name: Save bsp612 OOT SDK cache immediately (survives downstream retries)
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-bsp-sdk.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: bsp612/out/sdk-a73
+          key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
+
+      - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true') }}
+        run: |
+          set -euo pipefail
+          SDK="$PWD/bsp612/out/sdk-a73"
+          rm -rf bsp612/out/lahaina
+          mkdir -p bsp612/out/lahaina bsp612/soc-repo-staging/build
+          rsync -a "$SDK/lahaina/" bsp612/out/lahaina/
+          ln -sfn "$SDK/vmlinux" "$PWD/bsp612/out/lahaina/vmlinux"
+          ln -sfn "$PWD/bsp612/kernel" "$PWD/bsp612/out/lahaina/source"
+          cp "$SDK/soc-Module.symvers" bsp612/soc-repo-staging/build/Module.symvers
+          echo "Hydrated OOT SDK from cache (skipped 20m GKI/soc-repo build)"
+
       - name: Build out-of-tree secure modules (ioncompat + securemsm, excluding tz_log_dlkm)
         if: ${{ steps.cache-secure-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
+          mkdir -p donors/securemsm-kernel
+          git -C donors/securemsm-kernel init -q
+          git -C donors/securemsm-kernel remote add origin https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/securemsm-kernel.git
+          git -C donors/securemsm-kernel fetch --depth 1 origin b1c5edcf3345a99866405dd5e1358ae8657c2750
+          git -C donors/securemsm-kernel checkout -q FETCH_HEAD
+
           CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
           ./drivers612/secure/ioncompat/build.sh
           ./drivers612/secure/securemsm/build.sh
@@ -222,33 +277,108 @@ jobs:
           [ ! -e "$OUT/tz_log_dlkm.ko" ] || { echo "FATAL: tz_log_dlkm.ko must not be staged"; exit 1; }
           ls -lh "$OUT" "$OUT/smcinvoke-compat"
 
-      - name: Save A73 secure modules cache immediately (survives packaging retries)
+      - name: Save A73 secure modules cache immediately
         if: ${{ !inputs.force_rebuild_bsp && steps.cache-secure-mods.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: drivers612/secure/out-a73
           key: ${{ steps.cache-secure-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 1.5 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 2 out-of-tree modules (Display 4 A73 panels + qfprom-sys + KGSL GPU)
+        if: ${{ steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          fetch_commit() {
+            local dir=$1 url=$2 sha=$3
+            mkdir -p "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" remote add origin "$url"
+            git -C "$dir" fetch --depth 1 origin "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+            echo "fetched $dir @ $(git -C "$dir" rev-parse --short HEAD)"
+          }
+
+          fetch_commit donors/display-drivers \
+            https://git.codelinaro.org/clo/la/platform/vendor/opensource/display-drivers.git \
+            fe85946f41f972a6df13ed5a9624946d4d22f445
+          fetch_commit donors/mm-drivers \
+            https://git.codelinaro.org/clo/la/platform/vendor/opensource/mm-drivers.git \
+            c025ff4edcdfe2cc96adc9ae2e03bcddb31d4026
+          fetch_commit donors/graphics-kernel \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/graphics-kernel.git \
+            1418e583ed185d59ede8144913adea0031584c81
+
+          ./tools/prepare-vendored.sh \
+            drivers612/display/techpack/mm-drivers \
+            drivers612/display/techpack/display-drivers
+          mkdir -p bsp612/techpacks
+          ln -sfn "$PWD/drivers612/display/techpack/mm-drivers" bsp612/techpacks/mm-drivers
+          ./drivers612/gpu-video/gpu/prepare.sh
+
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+
+          echo "== building display techpack (4 A73 panels + S23 framework + Qualcomm r7)"
+          if ! JOBS=$(nproc) ./drivers612/display/build.sh mm-drivers sec_panel_notifier_v2 lcd_class display-drivers; then
+            for lf in drivers612/display/logs/*.log; do
+              echo "=== tail $lf ==="
+              tail -n 60 "$lf" || true
+            done
+            exit 1
+          fi
+
+          echo "== building qfprom-sys.ko"
+          make -C "$PWD/bsp612/kernel" O="$PWD/bsp612/out/lahaina" ARCH=arm64 LLVM="$CLANG_BIN/" \
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/" M="$PWD/drivers612/qfprom-sys" \
+            KBUILD_BUILD_USER=android-build KBUILD_BUILD_HOST=localhost -j"$(nproc)" modules
+
+          echo "== building msm_kgsl.ko (Adreno 642L GPU)"
+          JOBS=$(nproc) ./drivers612/gpu-video/gpu/build.sh
+
+          OUT="$PWD/drivers612/display/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing built module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage drivers612/display/lcd_class/lcd.ko lcd.ko
+          strip_stage drivers612/display/sec_panel_notifier_v2/sec_panel_notifier_v2.ko sec_panel_notifier_v2.ko
+          strip_stage drivers612/display/techpack/mm-drivers/msm_ext_display/msm_ext_display.ko msm_ext_display.ko
+          strip_stage drivers612/display/techpack/display-drivers/msm/msm_drm.ko msm_drm.ko
+          strip_stage drivers612/qfprom-sys/qfprom-sys.ko qfprom-sys.ko
+          strip_stage drivers612/gpu-video/gpu/src/msm_kgsl.ko msm_kgsl.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 2 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/display/out-a73
+          key: ${{ steps.cache-phase2-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 2 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase15}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase15"
+          BUILD_NAME="${BUILD_NAME:-phase2}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase2"
 
-      - name: Upload A73 Phase 1.5 artifacts
+      - name: Upload A73 Phase 2 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase15' }}
-          path: out-a73-phase15/
+          name: a73xq-k612-${{ inputs.build_name || 'phase2' }}
+          path: out-a73-phase2/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase15-logs
+          name: a73xq-k612-phase2-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
+            drivers612/display/logs/*.log
+            drivers612/gpu-video/gpu/build.log
           retention-days: 7
