@@ -62,7 +62,6 @@ jobs:
           fi
           rustup target list --installed | grep -qx aarch64-unknown-linux-musl || \
             rustup target add aarch64-unknown-linux-musl
-          echo "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
           "$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" --version
 
       - name: Cache Clang r547379, bindgen, and pahole v1.28
@@ -140,10 +139,10 @@ jobs:
           path: bsp612/out/dist
           key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
 
-      - name: Cache built A73 secure modules (ioncompat + securemsm)
+      - name: Restore cached A73 secure modules (ioncompat + securemsm)
         id: cache-secure-mods
         if: ${{ !inputs.force_rebuild_bsp }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: drivers612/secure/out-a73
           key: a73-secure-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/securemsm/build.sh', 'drivers612/secure/securemsm/patches/**', 'drivers612/secure/ioncompat/**') }}
@@ -222,6 +221,13 @@ jobs:
           cp "drivers612/secure/securemsm/out/smcinvoke-compat/smcinvoke_dlkm.ko" "$OUT/smcinvoke-compat/smcinvoke_dlkm.ko"
           [ ! -e "$OUT/tz_log_dlkm.ko" ] || { echo "FATAL: tz_log_dlkm.ko must not be staged"; exit 1; }
           ls -lh "$OUT" "$OUT/smcinvoke-compat"
+
+      - name: Save A73 secure modules cache immediately (survives packaging retries)
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-secure-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/secure/out-a73
+          key: ${{ steps.cache-secure-mods.outputs.cache-primary-key }}
 
       - name: Package A73 Phase 1.5 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
