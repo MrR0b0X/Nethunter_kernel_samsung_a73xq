@@ -441,11 +441,13 @@ fn parse_avb(img: &[u8]) -> R<Option<Avb>> {
     let off = be64(f, 20) as usize;
     let size = be64(f, 28) as usize;
     if off.checked_add(size).is_none_or(|e| e > img.len() - AVB_FOOTER) || size < 256 || orig > off {
-        return Err("AVB footer: bad offsets".into());
+        // Stale/orphaned AVBf footer left at the end of a partition after flashing a smaller
+        // unpadded image (e.g. TWRP Install Image / AnyKernel3): treat as no AVB footer.
+        return Ok(None);
     }
     let mut vb = img[off..off + size].to_vec();
     if &vb[0..4] != b"AVB0" {
-        return Err("AVB footer: no vbmeta".into());
+        return Ok(None);
     }
     let mut auth = be64(&vb, 12) as usize;
     let aux = be64(&vb, 20) as usize;

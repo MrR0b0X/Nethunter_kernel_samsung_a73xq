@@ -256,6 +256,9 @@ print(f"  staged {len(order)} first-stage modules ({sum(os.path.getsize(os.path.
 PY
 
 (cd "$RD" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc --quiet --owner=0:0) | lz4 -l -12 -q > "$K/vendor-ramdisk-a73.cpio.lz4"
+# Append 4-byte LZ4-legacy end marker (chunk size 0) so Linux unlz4 stops cleanly before
+# One UI's gzip boot ramdisk (otherwise unlz4 reads the gzip header as a chunk length and panics).
+printf '\0\0\0\0' >> "$K/vendor-ramdisk-a73.cpio.lz4"
 echo "  vendor-ramdisk-a73.cpio.lz4: $(stat -c %s "$K/vendor-ramdisk-a73.cpio.lz4") bytes"
 
 # ---------------------------------------------------------------- 6. Stage install + restore zips
