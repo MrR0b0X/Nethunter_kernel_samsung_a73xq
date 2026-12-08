@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase3, p3-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase4, p4-r1)"
         required: false
-        default: "phase3"
+        default: "phase4"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -169,6 +169,14 @@ jobs:
           path: drivers612/touch/out-a73
           key: a73-phase3-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/touch/src/**', 'drivers612/vibrator/src-a73/**') }}
 
+      - name: Restore cached A73 Phase 4 modules (subsys_compat + WCN6750 Wi-Fi + BT)
+        id: cache-phase4-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/wifibt/out-a73
+          key: a73-phase4-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/conn/subsys_compat/**', 'drivers612/conn/bt/btpower/**', 'drivers612/conn/bt/btfmslim/**', 'drivers612/conn/bt/build.sh', 'drivers612/conn/wlan/build.sh', 'drivers612/conn/wlan/patches/**', 'drivers612/conn/wlan/work/fw-api.upstream/**', 'drivers612/conn/wlan/work/platform.upstream/**', 'drivers612/conn/wlan/work/qca-wifi-host-cmn.upstream/**', 'drivers612/conn/wlan/work/qcacld-3.0.upstream/**', 'drivers612/conn/wlan/work/platform/**', 'drivers612/conn/wlan/work/qcacld-3.0/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -180,7 +188,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -204,7 +212,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -246,7 +254,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -415,28 +423,112 @@ jobs:
           path: drivers612/touch/out-a73
           key: ${{ steps.cache-phase3-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 3 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 4 out-of-tree modules (subsys_compat + WCN6750 Wi-Fi + Bluetooth)
+        if: ${{ steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          fetch_commit() {
+            local dir=$1 url=$2 sha=$3
+            mkdir -p "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" remote add origin "$url"
+            git -C "$dir" fetch --depth 1 origin "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+            echo "fetched $dir @ $(git -C "$dir" rev-parse --short HEAD)"
+          }
+
+          fetch_commit drivers612/conn/wlan/donors/fw-api \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/fw-api.git \
+            01a175100b2c640abd27cd4c79b08913bc8d1863
+          fetch_commit drivers612/conn/wlan/donors/platform \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/platform.git \
+            f99ee306a72535292776f94c56bd4a580058509f
+          fetch_commit drivers612/conn/wlan/donors/qcacld-3.0 \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/qcacld-3.0.git \
+            0798a38ce6c4d87f6b520a86472310ff098b2634
+          fetch_commit drivers612/conn/wlan/donors/qca-wifi-host-cmn \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/qca-wifi-host-cmn.git \
+            d345f3d88f788fbcdb8767a680712f3194d0ec9d
+
+          ./tools/prepare-vendored.sh \
+            drivers612/conn/wlan/work/fw-api \
+            drivers612/conn/wlan/work/platform \
+            drivers612/conn/wlan/work/qca-wifi-host-cmn \
+            drivers612/conn/wlan/work/qcacld-3.0
+
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+
+          echo "== building subsys_compat.ko"
+          ./drivers612/conn/subsys_compat/build.sh
+
+          echo "== building btpower.ko + bt_fm_slim.ko"
+          ./drivers612/conn/bt/build.sh all
+
+          echo "== building WCN6750 wlan-platform (cnss_* + wlan_firmware_service + icnss2)"
+          J=$(nproc) ./drivers612/conn/wlan/build.sh platform
+          if [ ! -s drivers612/conn/wlan/work/platform/icnss2/icnss2.ko ]; then
+            echo "=== tail out-platform.log ==="
+            tail -n 80 drivers612/conn/wlan/out-platform.log || true
+            exit 1
+          fi
+
+          echo "== building WCN6750 qcacld-3.0 (wlan.ko)"
+          J=$(nproc) ./drivers612/conn/wlan/build.sh qcacld
+          if [ ! -s drivers612/conn/wlan/work/qcacld-3.0/wlan.ko ]; then
+            echo "=== tail out-qcacld.log ==="
+            tail -n 80 drivers612/conn/wlan/out-qcacld.log || true
+            exit 1
+          fi
+
+          OUT="$PWD/drivers612/wifibt/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing built module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage drivers612/conn/subsys_compat/subsys_compat.ko subsys_compat.ko
+          strip_stage drivers612/conn/bt/btpower/btpower.ko btpower.ko
+          strip_stage drivers612/conn/bt/btfmslim/bt_fm_slim.ko bt_fm_slim.ko
+          strip_stage drivers612/conn/wlan/work/platform/cnss_genl/cnss_nl.ko cnss_nl.ko
+          strip_stage drivers612/conn/wlan/work/platform/cnss_prealloc/cnss_prealloc.ko cnss_prealloc.ko
+          strip_stage drivers612/conn/wlan/work/platform/cnss_utils/cnss_utils.ko cnss_utils.ko
+          strip_stage drivers612/conn/wlan/work/platform/cnss_utils/wlan_firmware_service.ko wlan_firmware_service.ko
+          strip_stage drivers612/conn/wlan/work/platform/icnss2/icnss2.ko icnss2.ko
+          strip_stage drivers612/conn/wlan/work/qcacld-3.0/wlan.ko wlan.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 4 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/wifibt/out-a73
+          key: ${{ steps.cache-phase4-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 4 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase3}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase3"
+          BUILD_NAME="${BUILD_NAME:-phase4}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase4"
 
-      - name: Upload A73 Phase 3 artifacts
+      - name: Upload A73 Phase 4 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase3' }}
-          path: out-a73-phase3/
+          name: a73xq-k612-${{ inputs.build_name || 'phase4' }}
+          path: out-a73-phase4/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase3-logs
+          name: a73xq-k612-phase4-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
             drivers612/display/logs/*.log
             drivers612/gpu-video/gpu/build.log
+            drivers612/conn/wlan/out-*.log
           retention-days: 7

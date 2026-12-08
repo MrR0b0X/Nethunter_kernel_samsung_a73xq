@@ -341,7 +341,7 @@
 
 	a73xq_overlay_marker: samsung-overlay-marker {
 		samsung,overlay-applied;
-		samsung,stage = "bsp612-a73-phase3";
+		samsung,stage = "bsp612-a73-phase4";
 	};
 };
 
@@ -415,11 +415,7 @@
 
 /* ------------------------------------------------------------------ disabled in Phase 1 */
 
-/* Disable reference-board BT/I2C/PCIe/SDHC1 and unported remoteprocs for a clean initial boot */
-&bluetooth {
-	status = "disabled";
-};
-
+/* Disable reference-board I2C/PCIe/SDHC1 and unported modem remoteproc */
 &qupv3_se1_i2c {
 	status = "disabled";
 };

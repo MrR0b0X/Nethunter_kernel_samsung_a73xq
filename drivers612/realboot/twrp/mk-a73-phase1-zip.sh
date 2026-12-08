@@ -36,6 +36,7 @@ DIST=${DIST:-$BSP/out/dist}
 SECURE_OUT=${SECURE_OUT:-$TOP/drivers612/secure/out-a73}
 PHASE2_OUT=${PHASE2_OUT:-$TOP/drivers612/display/out-a73}
 PHASE3_OUT=${PHASE3_OUT:-$TOP/drivers612/touch/out-a73}
+PHASE4_OUT=${PHASE4_OUT:-$TOP/drivers612/wifibt/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -43,7 +44,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase3}
+NAME=${1:-phase4}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -101,12 +102,14 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 3 DTB (base + GPU + Display 4 panels + Touch + Vibrator + SDHC2)
-echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + vibrator)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 4 DTB (base + GPU + Display 4 panels + Touch + Vibrator + SDHC2 + Wi-Fi/BT)
+echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + vibrator + WCN6750 Wi-Fi/BT)"
 DISP_DIR=$TOP/drivers612/display
 GPU_DIR=$TOP/drivers612/gpu-video/gpu
 TOUCH_DIR=$TOP/drivers612/touch
 VIB_DIR=$TOP/drivers612/vibrator
+WIFIBT_DIR=$TOP/drivers612/wifibt
+CONN_DIR=$TOP/drivers612/conn
 
 # Resolve dt-bindings include roots (prefer cached SDK/dist headers so cached builds need no kernel tree)
 DT_INC_FLAGS=()
@@ -140,13 +143,25 @@ compile_dtbo a73xq-display-panels "$DISP_DIR" "$DISP_DIR/a73xq-display-panels.dt
 compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel-clks.dtsi"
 compile_dtbo a73xq-touch "$TOUCH_DIR" "$TOUCH_DIR/a73xq-touch.dtsi"
 compile_dtbo a73xq-vibrator "$VIB_DIR" "$VIB_DIR/a52sxq-vibrator.dtsi"
+{
+	echo '/dts-v1/; /plugin/;'
+	echo "#include \"$WIFIBT_DIR/a73xq-wifibt.dtsi\""
+} > "$ST/a73xq-wifibt.wrap.dts"
+cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -P \
+	"${DT_INC_FLAGS[@]}" -I"$WIFIBT_DIR" -I"$CONN_DIR" "$ST/a73xq-wifibt.wrap.dts" > "$ST/a73xq-wifibt.pp.dts"
+dtc -q -@ -I dts -O dtb -o "$ST/a73xq-wifibt.dtbo" "$ST/a73xq-wifibt.pp.dts"
 
 # Apply in 3 passes so each pass resolves against /__symbols__ produced by the previous pass
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
 	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo" \
-	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo"
+	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo"
 fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" "$ST/a73xq-display-panels.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
+
+# BT UART SE7 RX default pin state: 6.12 base has bias-pull-up, phone 5.4 has bias-pull-down
+BT_RX_PIN=/soc/pinctrl@f000000/qupv3_se7_4uart_pins/qupv3_se7_default_rx/config
+fdtput -d "$K/vendor_boot.dtb" "$BT_RX_PIN" bias-pull-up 2>/dev/null || true
+fdtput "$K/vendor_boot.dtb" "$BT_RX_PIN" bias-pull-down
 
 # Keep base yupik IDs on vendor_boot.dtb so ABL matches base (<0 0>) then applies dtbo (<0x22 2>).
 fdtput -t x "$K/vendor_boot.dtb" / qcom,msm-id 0x1db 0x10000 0x203 0x10000
@@ -184,12 +199,17 @@ done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/ss_touch compatible)" = "samsung,ss_touch" ] || die "missing /soc/ss_touch"
 [ "$(fdtget "$K/vendor_boot.dtb" /dc_vibrator compatible)" = "samsung,dc_vibrator" ] || die "missing /dc_vibrator"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/sdhci@8804000 status)" = "ok" ] || die "microSD sdhc_2 node not enabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,wcn6750 compatible)" = "qcom,wcn6750" ] || die "missing /soc/qcom,wcn6750 icnss2 node"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/remoteproc-wpss@8a00000 firmware-name)" = "wpss.mdt" ] || die "wpss_pas firmware-name must be wpss.mdt"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/bt_wcn6750 compatible)" = "qcom,wcn6750-bt" ] || die "missing /soc/bt_wcn6750"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/bt_wcn6750 status)" = "ok" ] || die "/soc/bt_wcn6750 not enabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/slim@3ac0000 status)" = "ok" ] || die "/soc/slim@3ac0000 not enabled"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok, wifibt=wcn6750"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -228,7 +248,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=3 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=4 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -245,10 +265,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, top = sys.argv[1:9]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, top = sys.argv[1:10]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -318,6 +338,7 @@ def find_oot_ko(fname):
         os.path.join(secure_out, fname),
         os.path.join(phase2_out, fname),
         os.path.join(phase3_out, fname),
+        os.path.join(phase4_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -408,6 +429,36 @@ EXTRA_STAGES = [
     # --- sdcard (SDHC2 microSD) stage ---
     ("dist", "cqhci.ko"),
     ("dist", "sdhci-msm.ko"),
+    # --- dsp / remoteproc stage (WPSS + PDR + subsys_compat) ---
+    ("dist", "smp2p.ko"),
+    ("dist", "qcom_pil_info.ko"),
+    ("dist", "qcom_sysmon.ko"),
+    ("dist", "qcom_q6v5.ko"),
+    ("dist", "qcom_ramdump.ko"),
+    ("dist", "qcom_q6v5_pas.ko"),
+    ("dist", "qrtr-smd.ko"),
+    ("dist", "qcom_glink_spss.ko"),
+    ("dist", "glink_probe.ko"),
+    ("oot",  "subsys_compat.ko"),
+    ("dist", "qcom_pd_mapper.ko"),
+    ("dist", "frpc-adsprpc.ko"),
+    # --- wlanb + BT stage (WCN6750 icnss2 + btpower + SE7 UART) ---
+    ("dist", "rfkill.ko"),
+    ("dist", "cfg80211.ko"),
+    ("oot",  "cnss_nl.ko"),
+    ("oot",  "cnss_prealloc.ko"),
+    ("oot",  "cnss_utils.ko"),
+    ("oot",  "wlan_firmware_service.ko"),
+    ("oot",  "icnss2.ko"),
+    ("dist", "msm_geni_serial.ko"),
+    ("oot",  "btpower.ko"),
+    # --- btslim stage (SLIMbus BT audio) ---
+    ("dist", "bam_dma.ko"),
+    ("dist", "slimbus.ko"),
+    ("dist", "slim-qcom-ngd-ctrl.ko"),
+    ("oot",  "bt_fm_slim.ko"),
+    # --- wlan driver (LAST in first stage; icnss2 probes it on WPSS FW ready after macloader) ---
+    ("oot",  "wlan.ko"),
 ]
 
 oot_aliases = []
@@ -463,10 +514,16 @@ assert "msm_kgsl.ko" in seen, "FATAL: msm_kgsl.ko missing"
 assert "synaptics_ts.ko" in seen, "FATAL: synaptics_ts.ko missing"
 assert "dc_vibrator.ko" in seen, "FATAL: dc_vibrator.ko missing"
 assert "sdhci-msm.ko" in seen, "FATAL: sdhci-msm.ko missing"
+assert "icnss2.ko" in seen, "FATAL: icnss2.ko missing"
+assert "btpower.ko" in seen, "FATAL: btpower.ko missing"
+assert "bt_fm_slim.ko" in seen, "FATAL: bt_fm_slim.ko missing"
+assert "wlan.ko" in seen, "FATAL: wlan.ko missing"
+assert order[-1] == "wlan.ko", f"wlan.ko must be last in modules.load, got {order[-1]}"
 assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
 assert order.index("governor_gpubw_mon.ko") < order.index("msm_kgsl.ko"), "governor_gpubw_mon must precede msm_kgsl"
 assert order.index("sec_core.ko") < order.index("sec_cmd.ko") < order.index("synaptics_ts.ko"), "touch load order invalid"
 assert order.index("sec_vibrator.ko") < order.index("dc_vibrator.ko"), "sec_vibrator must precede dc_vibrator"
+assert order.index("qcom_q6v5_pas.ko") < order.index("icnss2.ko") < order.index("wlan.ko"), "wlan load order invalid"
 
 for m in order:
     shutil.copy2(srcpath[m], os.path.join(lm, m))
@@ -542,22 +599,23 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 3 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 4 bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
 - A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, DMA heaps, ramoops=1 MiB @ 0xf0b00000,
-  all 4 A73 display panels CSOT/BOE/SDC/SDC-4th + L8C/L13C + ESD2 gpio43, Adreno 642L GPU,
-  Synaptics S3908 touch with all 4 panel FWs, DC vibrator gpio62, microSD sdhc_2 gpio91)
-- First-stage modules: core + TrustZone/ION secure + Display + GPU + I2C + Touch (sec_core,
-  sec_input, synaptics_ts) + Vibrator (sec_vibrator, dc_vibrator) + microSD (cqhci, sdhci-msm)
+  all 4 A73 display panels + L8C/L13C + ESD2 gpio43, Adreno 642L GPU, Synaptics S3908 touch
+  with all 4 panel FWs, DC vibrator gpio62, microSD sdhc_2 gpio91, WCN6750 Wi-Fi/BT)
+- First-stage modules: core + secure + Display + GPU + I2C + Touch + Vibrator + microSD +
+  Remoteproc/WPSS (qcom_q6v5_pas, subsys_compat, qcom_pd_mapper) + WCN6750 Wi-Fi
+  (cnss_*, wlan_firmware_service, icnss2, wlan.ko) + Bluetooth (btpower, msm_geni_serial, bt_fm_slim)
 - modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Display + GPU + Touch + Vibrator + microSD should all work in One UI 9.
-   (Battery/charging IFPMIC S2MU106 comes next in Phase 4.)
+2. Reboot. Display + GPU + Touch + Vibrator + microSD + Wi-Fi + Bluetooth should work in One UI 9.
+   (Battery/charging IFPMIC S2MU106 comes next in Phase 5.)
    pstore/ramoops stays at 0xf0b00000 (1 MiB) for console-ramoops-0 / dmesg-ramoops-0.
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
@@ -580,7 +638,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 3 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 4 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2
