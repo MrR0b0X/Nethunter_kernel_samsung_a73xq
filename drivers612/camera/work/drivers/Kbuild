@@ -10,7 +10,7 @@ ccflags-y += -I$(srctree)/drivers/media/platform/msm/synx
 endif
 
 CAM_CONF ?= a52sxq_camera_conf.h
-ccflags-y += -I$(src)/../compat -I$(src)/../compat/ioncompat-include -I$(src)/../compat/ioncompat-include/uapi -I$(src)/../include/uapi/camera -I$(src)/../include/uapi -I$(src)/../include -include $(src)/../compat/$(CAM_CONF) -include $(src)/../compat/cam_compat_612.h
+ccflags-y += -I$(src)/../compat -I$(src)/../compat/ioncompat-include -I$(src)/../compat/ioncompat-include/uapi -I$(src)/../../../power/include-a73 -I$(src)/../include/uapi/camera -I$(src)/../include/uapi -I$(src)/../include -include $(src)/../compat/$(CAM_CONF) -include $(src)/../compat/cam_compat_612.h
 
 camera-y := \
 	cam_req_mgr/cam_req_mgr_core.o \
