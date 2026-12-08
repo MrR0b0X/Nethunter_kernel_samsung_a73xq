@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase6, p6-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase7, p7-r1)"
         required: false
-        default: "phase6"
+        default: "phase7"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -193,6 +193,14 @@ jobs:
           path: drivers612/power/out-a73
           key: a73-phase6-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/power/Kbuild', 'drivers612/power/Kbuild.a73', 'drivers612/power/include/**', 'drivers612/power/include-a73/**', 'drivers612/power/src/**', 'drivers612/power/src-a73/**', 'drivers612/samsung-oneui/a52sxq_core/include/**') }}
 
+      - name: Restore cached A73 Phase 7 modules (Audio: Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
+        id: cache-phase7-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/audio/out-a73
+          key: a73-phase7-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/audio/build.sh', 'drivers612/audio/audio-kernel/**', 'drivers612/audio/audio-kernel.upstream/**', 'drivers612/audio/samsung/cirrus-a73/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -204,7 +212,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -228,7 +236,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -270,7 +278,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -658,25 +666,131 @@ jobs:
           path: drivers612/power/out-a73
           key: ${{ steps.cache-phase6-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 6 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 7 out-of-tree modules (A73 Audio: Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
+        if: ${{ steps.cache-phase7-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          fetch_commit() {
+            local dir=$1 url=$2 sha=$3
+            mkdir -p "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" remote add origin "$url"
+            git -C "$dir" fetch --depth 1 origin "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+            echo "fetched $dir @ $(git -C "$dir" rev-parse --short HEAD)"
+          }
+
+          if [ ! -s drivers612/display/techpack/mm-drivers/Module.symvers ]; then
+            echo "== building mm-drivers for Module.symvers (Phase 2 was cached)"
+            fetch_commit donors/mm-drivers \
+              https://git.codelinaro.org/clo/la/platform/vendor/opensource/mm-drivers.git \
+              c025ff4edcdfe2cc96adc9ae2e03bcddb31d4026
+            ./tools/prepare-vendored.sh drivers612/display/techpack/mm-drivers
+            mkdir -p bsp612/techpacks
+            ln -sfn "$PWD/drivers612/display/techpack/mm-drivers" bsp612/techpacks/mm-drivers
+            JOBS=$(nproc) ./drivers612/display/build.sh mm-drivers
+          else
+            mkdir -p bsp612/techpacks
+            ln -sfn "$PWD/drivers612/display/techpack/mm-drivers" bsp612/techpacks/mm-drivers
+          fi
+
+          fetch_commit donors/audio-kernel \
+            https://git.codelinaro.org/clo/la/platform/vendor/opensource/audio-kernel.git \
+            5a1060e1fb07851741a1c522f62fce089db62baf
+
+          ./tools/prepare-vendored.sh drivers612/audio/audio-kernel
+          python3 drivers612/audio/samsung/cirrus-a73/patch-audio-kernel-a73.py drivers612/audio
+
+          echo "== building A73 audio-kernel (Bolero + Q6/ADSP + Cirrus Logic CS35L41 stereo amps + sec_audio_sysfs)"
+          ./drivers612/audio/build.sh -j"$(nproc)" || true
+          ERRS=$(grep -cE '(^| )error:|ERROR: modpost' drivers612/audio/build.log || true)
+          if [ "$ERRS" -gt 0 ]; then
+            echo "=== Audio build errors ($ERRS) ==="
+            grep -nE '(^| )error:|ERROR: modpost|undefined!' drivers612/audio/build.log | head -n 100
+            echo "=== tail drivers612/audio/build.log ==="
+            tail -n 80 drivers612/audio/build.log
+            exit 1
+          fi
+
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          AK="$PWD/drivers612/audio/audio-kernel"
+          OUT="$PWD/drivers612/audio/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src="$AK/$1" dst="$OUT/$(basename "$1")"
+            if [ ! -s "$src" ]; then
+              echo "Missing built audio module: $src"
+              tail -n 80 drivers612/audio/build.log || true
+              exit 1
+            fi
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          for m in \
+            soc/snd_event_dlkm.ko \
+            dsp/q6_pdr_dlkm.ko \
+            dsp/q6_notifier_dlkm.ko \
+            ipc/apr_dlkm.ko \
+            dsp/adsp_loader_dlkm.ko \
+            dsp/q6_dlkm.ko \
+            dsp/codecs/native_dlkm.ko \
+            soc/pinctrl_lpi_dlkm.ko \
+            soc/swr_dlkm.ko \
+            soc/swr_ctrl_dlkm.ko \
+            asoc/platform_dlkm.ko \
+            asoc/codecs/stub_dlkm.ko \
+            asoc/codecs/hdmi_dlkm.ko \
+            asoc/codecs/wcd_core_dlkm.ko \
+            asoc/codecs/wcd9xxx_dlkm.ko \
+            asoc/codecs/mbhc_dlkm.ko \
+            asoc/codecs/bolero/bolero_cdc_dlkm.ko \
+            asoc/codecs/bolero/va_macro_dlkm.ko \
+            asoc/codecs/bolero/rx_macro_dlkm.ko \
+            asoc/codecs/bolero/tx_macro_dlkm.ko \
+            asoc/codecs/bolero/wsa_macro_dlkm.ko \
+            asoc/codecs/wcd938x/wcd938x_slave_dlkm.ko \
+            asoc/codecs/wcd938x/wcd938x_dlkm.ko \
+            asoc/codecs/wcd937x/wcd937x_slave_dlkm.ko \
+            asoc/codecs/wcd937x/wcd937x_dlkm.ko \
+            asoc/codecs/wsa883x/wsa883x_dlkm.ko \
+            soc/pinctrl_wcd_dlkm.ko \
+            asoc/codecs/swr_dmic_dlkm.ko \
+            asoc/codecs/swr_haptics_dlkm.ko \
+            asoc/codecs/sec_audio/sec_audio_sysfs.ko \
+            asoc/codecs/cirrus_a73/snd-soc-wm-adsp.ko \
+            asoc/codecs/cirrus_a73/snd-soc-cirrus-amp.ko \
+            asoc/codecs/cirrus_a73/snd-soc-cs35l41-i2c.ko \
+            asoc/machine_dlkm.ko; do
+            strip_stage "$m"
+          done
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 7 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase7-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/audio/out-a73
+          key: ${{ steps.cache-phase7-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 7 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase6}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase6"
+          BUILD_NAME="${BUILD_NAME:-phase7}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase7"
 
-      - name: Upload A73 Phase 6 artifacts
+      - name: Upload A73 Phase 7 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase6' }}
-          path: out-a73-phase6/
+          name: a73xq-k612-${{ inputs.build_name || 'phase7' }}
+          path: out-a73-phase7/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase6-logs
+          name: a73xq-k612-phase7-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
@@ -684,4 +798,5 @@ jobs:
             drivers612/display/logs/*.log
             drivers612/gpu-video/gpu/build.log
             drivers612/conn/wlan/out-*.log
+            drivers612/audio/build.log
           retention-days: 7

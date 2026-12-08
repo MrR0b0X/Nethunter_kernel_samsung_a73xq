@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0
+# Galaxy A73 5G (SM-A736B, a73xq): Samsung Cirrus Logic CS35L41 stereo smart amps + wm_adsp + cirrus-amp
+
+ccflags-y += \
+	-I$(src)/include \
+	-I$(src)/src \
+	-I$(AUDIO_ROOT)/asoc/codecs/sec_audio/include \
+	-DCONFIG_SND_SOC_SAMSUNG_AUDIO=1 \
+	-DCONFIG_SND_SOC_WM_ADSP_MODULE=1 \
+	-DCONFIG_SND_SOC_CIRRUS_AMP_MODULE=1 \
+	-DCONFIG_SND_SOC_CS35L41_MODULE=1 \
+	-DCONFIG_SND_SOC_CS35L41_I2C_MODULE=1 \
+	-Wno-implicit-fallthrough
+
+obj-m += snd-soc-wm-adsp.o
+snd-soc-wm-adsp-y := src/wm_adsp.o
+
+obj-m += snd-soc-cirrus-amp.o
+snd-soc-cirrus-amp-y := \
+	src/cirrus-amp.o \
+	src/cirrus-bd.o \
+	src/cirrus-cal.o \
+	src/cirrus-pwr.o \
+	src/bigdata_cirrus_sysfs_cb.o
+
+obj-m += snd-soc-cs35l41-i2c.o
+snd-soc-cs35l41-i2c-y := \
+	src/cs35l41-i2c.o \
+	src/cs35l41.o \
+	src/cs35l41-tables.o
