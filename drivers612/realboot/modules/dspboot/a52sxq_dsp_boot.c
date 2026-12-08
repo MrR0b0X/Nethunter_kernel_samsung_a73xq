@@ -598,7 +598,7 @@ static void tunables_write(void)
 			ok++;
 		}
 	}
-	pr_info("a52sxq_dsp_boot: Aurora/bus DCVS tunables %u/%zu applied (kernfs + sysctl, no VFS)\n", ok, ARRAY_SIZE(a52_tunables));
+	pr_info("a52sxq_dsp_boot: bus DCVS tunables %u/%zu applied (kernfs store, no VFS)\n", ok, ARRAY_SIZE(a52_tunables));
 }
 #endif
 
