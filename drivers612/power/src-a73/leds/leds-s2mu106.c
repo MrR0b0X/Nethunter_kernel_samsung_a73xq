@@ -1188,7 +1188,6 @@ static int s2mu106_led_probe(struct platform_device *pdev)
 	int cnt = 0;
 	struct s2mu106_dev *s2mu106 = dev_get_drvdata(pdev->dev.parent);
 	struct s2mu106_fled_data *fled_data;
-	char name[20];
 
 	pr_info("%s: s2mu106_fled start\n", __func__);
 
