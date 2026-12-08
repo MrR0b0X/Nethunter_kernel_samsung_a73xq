@@ -532,8 +532,8 @@ static ssize_t a52_attr_io(struct kernfs_node *root, const char *path, const cha
 /*
  * Pre-SELinux sysctl entry cache: a52sxq_dsp_boot.ko loads in first-stage init BEFORE the
  * SELinux policy is loaded. Caching PROC_I(ino)->sysctl_entry once at module_init() lets
- * tunables_write() and the WALT guard read/write /proc/sys/walt/*, /proc/sys/vm/* and
- * /proc/sys/net/* later directly via entry->proc_handler() without EVER calling kern_path()
+ * tunables_write() and the WALT guard read/write /proc/sys/walt, /proc/sys/vm and
+ * /proc/sys/net later directly via entry->proc_handler() without EVER calling kern_path()
  * after boot -> ZERO VFS lookup and ZERO SELinux avc denials on proc_sched!
  */
 static struct path a52_sc_path[ARRAY_SIZE(a52_tunables)];
@@ -951,7 +951,7 @@ static int __init dspboot_init(void)
 	struct device *root;
 
 #ifdef A52_TUNABLES
-	/* Cache /proc/sys/* ctl_table pointers now in first-stage init, BEFORE SELinux loads */
+	/* Cache /proc/sys ctl_table pointers now in first-stage init, BEFORE SELinux loads */
 	a52_sysctl_cache_init();
 #endif
 	ret = platform_driver_register(&dspboot_driver);
