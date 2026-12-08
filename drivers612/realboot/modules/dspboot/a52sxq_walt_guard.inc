@@ -107,5 +107,12 @@ static void walt_guard_fn(struct work_struct *w)
 		pr_info("a52sxq_dsp_boot: walt guard: %u policy(ies) not on walt, cpufreq rows applied again (%u ok, time %u)\n",
 			bad, ok, walt_guard_reapplied);
 	}
+	/* Aurora v1.1: post_boot/PerfHAL overwrites input_boost_ms back to 150 at boot_completed; keep it off */
+	if (a52_sysctl_read("/proc/sys/walt/input_boost/input_boost_ms", cur, sizeof(cur)) > 0 &&
+	    strcmp(strim(cur), "0")) {
+		a52_sysctl_write("/proc/sys/walt/input_boost/input_boost_freq", "0 0 0 0 0 0 0 0");
+		a52_sysctl_write("/proc/sys/walt/input_boost/input_boost_ms", "0");
+		pr_info("a52sxq_dsp_boot: walt guard: input_boost_ms was '%s', reset to 0\n", strim(cur));
+	}
 	schedule_delayed_work(&walt_guard_work, 10 * HZ);
 }

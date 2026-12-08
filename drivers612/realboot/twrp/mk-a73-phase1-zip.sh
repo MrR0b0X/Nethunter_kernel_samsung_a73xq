@@ -55,7 +55,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-aurora-v1.0}
+NAME=${1:-aurora-v1.1}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -239,7 +239,8 @@ fdtput -t x "$K/vendor_boot.dtb" / qcom,board-id 0x0 0x0
 fdtput -t s "$K/vendor_boot.dtb" / model "Samsung A73XQ PROJECT (Aurora Kernel $NAME - Linux 6.12)"
 
 # Replace Qualcomm's yupik default bootargs with the tested 6.12 set (ABL appends to /chosen/bootargs).
-DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_nocbs=0-7 kpti=0 arm64.nosme sysctl.kernel.sched_pelt_multiplier=4 no-steal-acc irqaffinity=0-1 kasan=off cgroup_disable=pressure restrict_cma_redirect=false fw_devlink.sync_state=timeout deferred_probe_timeout=30"
+# sysctl.net.core.default_qdisc=fq runs in do_sysctl_args() before SELinux loads (avoiding CAP_NET_ADMIN EPERM in kworker).
+DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_nocbs=0-7 kpti=0 arm64.nosme sysctl.kernel.sched_pelt_multiplier=4 sysctl.net.core.default_qdisc=fq no-steal-acc irqaffinity=0-1 kasan=off cgroup_disable=pressure restrict_cma_redirect=false fw_devlink.sync_state=timeout deferred_probe_timeout=30"
 fdtput -c "$K/vendor_boot.dtb" /chosen 2>/dev/null || true
 fdtput -t s "$K/vendor_boot.dtb" /chosen bootargs "$DTB_BOOTARGS"
 
@@ -365,7 +366,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus,/vendor/firmware-modem/image iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=8 androidboot.aurora.version=1.0 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus,/vendor/firmware-modem/image iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=8 androidboot.aurora.version=1.1 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -896,79 +897,160 @@ echo "  modules.options: $(tr '\n' '; ' < "$LM/modules.options")"
 printf '\0\0\0\0' >> "$K/vendor-ramdisk-a73.cpio.lz4"
 echo "  vendor-ramdisk-a73.cpio.lz4: $(stat -c %s "$K/vendor-ramdisk-a73.cpio.lz4") bytes"
 
-# ---------------------------------------------------------------- 6. Stage install + restore zips
-stage_meta() { # <dir> <mode> <title> <need tmp kb>
-	local d=$1
-	mkdir -p "$d/META-INF/com/google/android" "$d/META-INF/com/android" "$d/bin"
-	install -m 0755 "$HERE/update-binary-a73" "$d/META-INF/com/google/android/update-binary"
-	install -m 0644 "$HERE/updater-script" "$d/META-INF/com/google/android/updater-script"
-	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
-	install -m 0644 "$AKA" "$d/bin/a52boot"
-	cat > "$d/README-AURORA-A73.txt" <<EOF
-Aurora Kernel ($NAME / $KREL) - Galaxy A73 5G (SM-A736B, a73xq)
-
-What this zip contains:
-- Linux 6.12.81 Aurora Kernel (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef, native LZ4 zRAM default + ZSTD/multi-comp/writeback)
-- Telemetry-driven Linux 6.12 optimizations (applied in-kernel, 0 SELinux denials):
-  * Full MGLRU (0x0007 + min_ttl_ms=1000 anti-thrashing) + ARM64 CONT-PTE 64kB mTHP (madvise)
-  * Balanced VM/reclaim (swappiness=90, watermark_scale_factor=70, compaction_proactiveness=15, vfs_cache_pressure=80)
-  * WALT CPU scheduler tuned + duplicate WALT input_boost disabled (no collision with Samsung input_booster)
-  * TCP BBR + FQ pacing + TCP Fast Open (TFO=3)
-  * UFS queue tuning (iostats=0, rq_affinity=2, WriteBooster) + Adreno 642L idle_timer=64ms
-  * Native Linux 6.12 ntfs3.ko (USB OTG NTFS read/write)
-- Full A73 6.12 hardware stack: Modem/4G/5G/IPA/RMTFS, Voice/VoIP (QUAT_TDM_RX_0_Voice Mixer for WhatsApp & SIM1/2 calls), CS35L41 stereo + Bolero DMIC + USB-C ADSP offload + BT SLIMbus, Camera (6 sensors + Macro OTP DD + S2MPB03 + S2MU106 Flash + OIS), NFC PN547, Sensors Factory, Display (4 panels), Adreno 642L GPU, Venus V4L2 video, Touch S3908, Goodix GW9558X FP, S2MU106 + SM5451 25W PPS charging, WCN6750 Wi-Fi 6 + BT, Vibrator, microSD, One UI 9 extras
-- Padded a73xq dtbo (dtc -@ -p 65536)
-
-Install (TWRP):
-1. Flash $ZK (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot.
-3. Rollback: flash $ZS in TWRP.
-EOF
-	{
-		echo "MODE=$2"
-		echo "TITLE=$3"
-		echo "KREL=$KREL"
-		echo "ADDON=none"
-		echo "NEED_TMP_KB=$4"
-		echo "ICE_RAW=$ICE_RAW"
-	} > "$d/a73-k612.conf"
-}
-
-sums() {
-	(cd "$1" && find . -type f ! -path './META-INF/*' ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort |
-		xargs sha256sum) > "$1.sums"
-	mv "$1.sums" "$1/SHA256SUMS"
-}
+# ---------------------------------------------------------------- 6. Build ready-to-flash boot.img, vendor_boot.img, dtbo.img (MCK-style direct TWRP ZIP)
+BASE_DIR="$HERE/a73-base"
+[ -f "$BASE_DIR/boot-base.img" ] || die "missing $BASE_DIR/boot-base.img"
+[ -f "$BASE_DIR/vendor_boot-base.img" ] || die "missing $BASE_DIR/vendor_boot-base.img"
 
 case "$NAME" in
 	aurora-*)
-		ZK="Aurora-Kernel-${NAME#aurora-}-a73xq-twrp.zip"
-		ZS="Aurora-Kernel-restore-a73xq-twrp.zip"
-		TITLE_INSTALL="Aurora Kernel ${NAME#aurora-} ($KREL) for Galaxy A73 5G (SM-A736B)"
+		VER_TAG="${NAME#aurora-}"
+		ZK="Aurora-Kernel-${VER_TAG}-a73xq-twrp.zip"
+		TITLE_INSTALL="Aurora Kernel ${VER_TAG} ($KREL)"
 		;;
 	*)
+		VER_TAG="$NAME"
 		ZK="a73xq-k612-$NAME-twrp.zip"
-		ZS="a73xq-k612-restore-twrp.zip"
-		TITLE_INSTALL="Aurora Kernel ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)"
+		TITLE_INSTALL="Aurora Kernel ($NAME / $KREL)"
 		;;
 esac
 
-PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
-chmod 0644 "$K"/*
-kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "$TITLE_INSTALL" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
-sums "$Z1"
+echo "== building ready-to-flash boot.img, vendor_boot.img, dtbo.img with a52boot-host"
+IMG_WORK=$ST/imgwork
+ZIMG=$ST/zimg
+mkdir -p "$IMG_WORK" "$ZIMG/images" "$ZIMG/META-INF/com/google/android"
 
-Z2=$ST/z2
-stage_meta "$Z2" akrestore "restore Galaxy A73 5G boot/vendor_boot/dtbo from Aurora/6.12 backup" $((PARTS_KB * 2 + 16384))
-sums "$Z2"
+cp "$BASE_DIR/boot-base.img" "$IMG_WORK/boot-in.img"
+truncate -s 100663296 "$IMG_WORK/boot-in.img"
+cp "$BASE_DIR/vendor_boot-base.img" "$IMG_WORK/vendor_boot-in.img"
+truncate -s 100663296 "$IMG_WORK/vendor_boot-in.img"
 
-echo "== zipping"
-python3 -I "$HERE/detzip.py" "$OUT/$ZK" "$Z1"
-python3 -I "$HERE/detzip.py" "$OUT/$ZS" "$Z2"
-cp "$Z1/README-AURORA-A73.txt" "$OUT/README-AURORA-A73.txt"
-chmod 0644 "$OUT/$ZK" "$OUT/$ZS" "$OUT/README-AURORA-A73.txt"
-(cd "$OUT" && sha256sum "$ZK" "$ZS" README-AURORA-A73.txt > SHA256SUMS)
-for z in "$ZK" "$ZS"; do unzip -tq "$OUT/$z" > /dev/null || die "$z: unzip -t failed"; done
+"$AKH" mkboot "$IMG_WORK/boot-in.img" "$K/Image" "$IMG_WORK/boot-full.img"
+"$AKH" mkvendor "$IMG_WORK/vendor_boot-in.img" "$K/vendor_boot.dtb" "$K/vendor-cmdline.txt" \
+	"$K/vendor-ramdisk-a73.cpio.lz4" "$IMG_WORK/vendor_boot-full.img"
+"$AKH" budget "$IMG_WORK/boot-full.img" "$IMG_WORK/vendor_boot-full.img"
+
+trim4k() {
+	local src=$1 dst=$2
+	local csz=$("$AKH" info "$src" | sed -n 's/^content_size=//p')
+	[ -n "$csz" ] || die "a52boot info failed to report content_size for $src"
+	local aligned=$(( (csz + 4095) / 4096 * 4096 ))
+	dd if="$src" of="$dst" bs=4096 count=$(( aligned / 4096 )) status=none
+}
+
+trim4k "$IMG_WORK/boot-full.img" "$ZIMG/images/boot.img"
+trim4k "$IMG_WORK/vendor_boot-full.img" "$ZIMG/images/vendor_boot.img"
+DTBO_SZ=$(stat -c %s "$K/dtbo.raw")
+DTBO_ALIGNED=$(( (DTBO_SZ + 4095) / 4096 * 4096 ))
+cp "$K/dtbo.raw" "$ZIMG/images/dtbo.img"
+truncate -s "$DTBO_ALIGNED" "$ZIMG/images/dtbo.img"
+
+echo "== verifying final trimmed images with a52boot-host"
+for p in boot vendor_boot dtbo; do
+	echo "  -- images/$p.img ($(stat -c %s "$ZIMG/images/$p.img") bytes) --"
+	"$AKH" info "$ZIMG/images/$p.img" | sed 's/^/     /'
+done
+"$AKH" budget "$ZIMG/images/boot.img" "$ZIMG/images/vendor_boot.img"
+
+printf '# Dummy file\n' > "$ZIMG/META-INF/com/google/android/updater-script"
+cat > "$ZIMG/META-INF/com/google/android/update-binary" <<UBEOF
+#!/sbin/sh
+OUTFD=/proc/self/fd/\$2
+ZIPFILE="\$3"
+TMPDIR="/tmp/aurora-flash"
+
+ui_print() {
+  while [ "\$1" ]; do
+    echo -e "ui_print \$1\nui_print" >> "\$OUTFD"
+    shift
+  done
+}
+
+set_progress() { echo "set_progress \$1" >> "\$OUTFD"; }
+
+ui_print " "
+ui_print "********************************************"
+ui_print "    $TITLE_INSTALL"
+ui_print "          Galaxy A73 5G (a73xq)             "
+ui_print "********************************************"
+ui_print " "
+
+if ! getprop ro.boot.bootloader | grep -qE "A736"; then
+  ui_print "- Device is not Galaxy A73 5G (A736), aborting..."
+  exit 1
+fi
+
+rm -rf "\$TMPDIR"
+mkdir -p "\$TMPDIR"
+
+ui_print "- Extracting boot.img, vendor_boot.img and dtbo.img..."
+unzip -o "\$ZIPFILE" "images/boot.img" "images/vendor_boot.img" "images/dtbo.img" -d "\$TMPDIR" >/dev/null || {
+  ui_print "! Failed to extract images from zip!"
+  rm -rf "\$TMPDIR"
+  exit 1
+}
+
+set_progress 20
+ui_print "- Flashing boot.img ($KREL, clean ramdisk)..."
+dd if="\$TMPDIR/images/boot.img" of="/dev/block/bootdevice/by-name/boot" bs=4M || {
+  ui_print "! Failed to flash boot.img!"
+  rm -rf "\$TMPDIR"
+  exit 1
+}
+
+set_progress 50
+ui_print "- Flashing dtbo.img..."
+dd if="\$TMPDIR/images/dtbo.img" of="/dev/block/bootdevice/by-name/dtbo" bs=4M || {
+  ui_print "! Failed to flash dtbo.img!"
+  rm -rf "\$TMPDIR"
+  exit 1
+}
+
+set_progress 80
+ui_print "- Flashing vendor_boot.img (6.12 modules + Aurora tunables)..."
+dd if="\$TMPDIR/images/vendor_boot.img" of="/dev/block/bootdevice/by-name/vendor_boot" bs=4M || {
+  ui_print "! Failed to flash vendor_boot.img!"
+  rm -rf "\$TMPDIR"
+  exit 1
+}
+
+sync
+set_progress 100
+rm -rf "\$TMPDIR"
+ui_print " "
+ui_print "$TITLE_INSTALL installed successfully!"
+ui_print "********************************************"
+UBEOF
+chmod 0755 "$ZIMG/META-INF/com/google/android/update-binary"
+
+cat > "$ZIMG/README-AURORA-A73.txt" <<EOF
+$TITLE_INSTALL - Galaxy A73 5G (SM-A736B, a73xq)
+
+Direct prebuilt images zip (MCK-style — NO AnyKernel repacking):
+- images/boot.img         ($KREL + clean UN1CA ramdisk, ready to flash or patch with KSU)
+- images/vendor_boot.img  (UN1CA vendor ramdisk + 6.12 modules + Aurora tunables + DTB)
+- images/dtbo.img         (padded A73 6.12 DTBO)
+
+Linux 6.12 optimizations (applied cleanly without SELinux denials):
+- Full ARM64 MGLRU (0x0003 + min_ttl_ms=1000 anti-thrashing) + ARM64 CONT-PTE 64kB mTHP (madvise)
+- Balanced VM/reclaim (swappiness=90, watermark_scale_factor=70, compaction_proactiveness=15, vfs_cache_pressure=80)
+- Native LZ4 zRAM default (+ ZSTD, multi-comp, writeback)
+- WALT CPU scheduler + 300s guard keeping duplicate WALT input_boost off (input_boost_ms=0)
+- TCP BBR + default_qdisc=fq (via kernel bootarg before SELinux) + TCP Fast Open (TFO=3)
+- UFS queue tuning (iostats=0, rq_affinity=2, wb_enable=1) + Adreno 642L idle_timer=64ms
+- Native Linux 6.12 ntfs3.ko (USB OTG NTFS read/write)
+- Complete A73 6.12 hardware stack (including QUAT_TDM_RX_0_Voice Mixer for WhatsApp/VoIP & SIM1/2 calls)
+
+Install (TWRP):
+1. Flash $ZK directly in TWRP (flashes boot.img, dtbo.img and vendor_boot.img cleanly via dd).
+2. Or extract images/boot.img from the zip anytime if you want to patch it manually.
+EOF
+
+echo "== zipping $ZK (MCK-style direct images zip)"
+python3 -I "$HERE/detzip.py" "$OUT/$ZK" "$ZIMG"
+cp "$ZIMG/README-AURORA-A73.txt" "$OUT/README-AURORA-A73.txt"
+chmod 0644 "$OUT/$ZK" "$OUT/README-AURORA-A73.txt"
+(cd "$OUT" && sha256sum "$ZK" README-AURORA-A73.txt > SHA256SUMS)
+unzip -tq "$OUT/$ZK" > /dev/null || die "$ZK: unzip -t failed"
 ls -lh "$OUT"
 cat "$OUT/SHA256SUMS"

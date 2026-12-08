@@ -44,6 +44,7 @@ modules.order
 *.dtb
 *.dtbo
 *.img
+!drivers612/realboot/twrp/a73-base/*.img
 *.cpio.gz
 
 # agent work areas: donor clones and build output stay local

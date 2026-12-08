@@ -529,7 +529,47 @@ static ssize_t a52_attr_io(struct kernfs_node *root, const char *path, const cha
 	return n;
 }
 
-/* direct /proc/sys write via ctl_table->proc_handler (no VFS, no SELinux check) */
+/* direct /proc/sys read/write via ctl_table->proc_handler (no VFS, no SELinux check) */
+static ssize_t a52_sysctl_read(const char *path, char *out, size_t outlen)
+{
+	struct path p;
+	struct inode *ino;
+	struct ctl_table *entry;
+	char *buf;
+	size_t len;
+	loff_t pos = 0;
+	int ret;
+
+	if (!out || !outlen)
+		return -EINVAL;
+	ret = kern_path(path, 0, &p);
+	if (ret)
+		return ret;
+	ino = d_inode(p.dentry);
+	entry = ino ? PROC_I(ino)->sysctl_entry : NULL;
+	if (!entry || !entry->proc_handler) {
+		path_put(&p);
+		return -ENOENT;
+	}
+	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!buf) {
+		path_put(&p);
+		return -ENOMEM;
+	}
+	len = PAGE_SIZE - 1;
+	ret = entry->proc_handler(entry, 0, buf, &len, &pos);
+	if (ret == 0) {
+		if (len >= PAGE_SIZE)
+			len = PAGE_SIZE - 1;
+		buf[len] = '\0';
+		strscpy(out, buf, outlen);
+		ret = (int)len;
+	}
+	kfree(buf);
+	path_put(&p);
+	return ret;
+}
+
 static int a52_sysctl_write(const char *path, const char *val)
 {
 	struct path p;
