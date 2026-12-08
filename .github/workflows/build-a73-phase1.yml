@@ -39,11 +39,22 @@ jobs:
 
       - name: Install host build dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            bc bison build-essential cmake cpio curl device-tree-compiler flex \
-            git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 ninja-build \
-            pkg-config python3 rsync unzip zip zlib1g-dev zstd
+          set -euo pipefail
+          APT_OPTS=(-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3)
+          PKGS=(bc bison build-essential cmake cpio curl device-tree-compiler flex git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 ninja-build pkg-config python3 rsync unzip zip zlib1g-dev zstd)
+          MISSING=()
+          for p in "${PKGS[@]}"; do
+            dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p")
+          done
+          echo "Missing host packages (${#MISSING[@]}): ${MISSING[*]}"
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            if ! sudo timeout 90 apt-get "${APT_OPTS[@]}" update -qq; then
+              echo "Primary mirror slow, switching to archive.ubuntu.com"
+              sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+              sudo apt-get "${APT_OPTS[@]}" update -qq
+            fi
+            sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y -qq --no-install-recommends "${MISSING[@]}"
+          fi
 
       - name: Cache Rust 1.82.0 toolchain + musl target
         id: cache-rust
