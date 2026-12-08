@@ -441,7 +441,6 @@ EXTRA_STAGES = [
     ("dist", "glink_probe.ko"),
     ("oot",  "subsys_compat.ko"),
     ("dist", "qcom_pd_mapper.ko"),
-    ("dist", "frpc-adsprpc.ko"),
     # --- wlanb + BT stage (WCN6750 icnss2 + btpower + SE7 UART) ---
     ("dist", "rfkill.ko"),
     ("dist", "cfg80211.ko"),
