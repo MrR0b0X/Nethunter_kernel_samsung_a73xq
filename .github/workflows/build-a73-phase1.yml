@@ -193,7 +193,7 @@ jobs:
           path: drivers612/power/out-a73
           key: a73-phase6-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/power/Kbuild', 'drivers612/power/Kbuild.a73', 'drivers612/power/include/**', 'drivers612/power/include-a73/**', 'drivers612/power/src/**', 'drivers612/power/src-a73/**', 'drivers612/samsung-oneui/a52sxq_core/include/**') }}
 
-      - name: Restore cached A73 Phase 7 modules (Audio: Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
+      - name: Restore cached A73 Phase 7 modules (Audio - Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
         id: cache-phase7-mods
         if: ${{ !inputs.force_rebuild_bsp }}
         uses: actions/cache/restore@v4
@@ -666,7 +666,7 @@ jobs:
           path: drivers612/power/out-a73
           key: ${{ steps.cache-phase6-mods.outputs.cache-primary-key }}
 
-      - name: Build Phase 7 out-of-tree modules (A73 Audio: Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
+      - name: Build Phase 7 out-of-tree modules (A73 Audio - Bolero + Q6/ADSP + Cirrus Logic CS35L41 + sec_audio_sysfs)
         if: ${{ steps.cache-phase7-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
