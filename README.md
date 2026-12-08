@@ -1,8 +1,7 @@
 # Aurora Kernel GKI — Samsung Galaxy A73 5G (`a73xq`)
 
 <p align="center">
-  <strong>Linux 6.12.81 GKI Kernel for Samsung Galaxy A73 5G (SM-A736B / Snapdragon 778G)</strong><br>
-  <em>by <a href="https://github.com/eversonsouzz">@eversonsouzz</a></em>
+  <strong>Linux 6.12.81 GKI Kernel for Samsung Galaxy A73 5G (SM-A736B / Snapdragon 778G)</strong>
 </p>
 
 <p align="center">
@@ -104,10 +103,13 @@ No proprietary firmware is included in this repository; firmware is loaded at ru
 
 ## Credits & Acknowledgments
 
-- **Aurora Kernel (`a73xq` port, fixes & 6.12 tuning):** [@eversonsouzz](https://github.com/eversonsouzz)
-- **Upstream 6.12 SM7325 bring-up base:** `a52sxq-kernel` contributors
-- **Samsung A73 5G (`a73xq`) 5.4 reference drivers & board DT:** Samsung Open Source & `Nova-Kernel`
-- **Qualcomm / CodeLinaro** (`KERNEL.PLATFORM.5.0` BSP & techpacks) and **Android Common Kernel** (`android16-6.12`)
+This project would not exist without the work of the upstream open-source community:
+
+- **[@kusti420](https://github.com/kusti420) ([galaxy-a52s-kernel](https://github.com/kusti420/galaxy-a52s-kernel)):** Author of the upstream Qualcomm SM7325 Linux 6.12 BSP bring-up, forward-ported driver stack, and build/packaging tooling that this A73 port is built directly upon.
+- **Qualcomm / CodeLinaro** (`KERNEL.PLATFORM.5.0` BSP & techpacks) and **Android Common Kernel** (`android16-6.12`).
+- **Samsung Open Source & Nova-Kernel:** Galaxy A73 5G (`a73xq`) 5.4 reference drivers, panel/camera/audio definitions, and board device tree.
+- **UN1CA / MCK:** One UI 9 vendor compatibility and clean TWRP direct-image packaging inspiration.
+- **[@eversonsouzz](https://github.com/eversonsouzz):** Galaxy A73 5G (`a73xq`) hardware port, audio/camera/modem fixes, and Aurora Kernel 6.12 tuning.
 
 ---
 
