@@ -40,6 +40,7 @@ PHASE4_OUT=${PHASE4_OUT:-$TOP/drivers612/wifibt/out-a73}
 PHASE5_OUT=${PHASE5_OUT:-$TOP/drivers612/busdcvs/out-a73}
 PHASE6_OUT=${PHASE6_OUT:-$TOP/drivers612/power/out-a73}
 PHASE7_OUT=${PHASE7_OUT:-$TOP/drivers612/audio/out-a73}
+VIDEO_OUT=${VIDEO_OUT:-$TOP/drivers612/gpu-video/video/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -105,13 +106,15 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 7 DTB (base + GPU + Display 4 panels + Touch + Power/Battery/USB-PD + Audio Bolero/CS35L41 + Vibrator + SDHC2 + Wi-Fi/BT)
-echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + A73 power/S2MU106/SM5451 + A73 audio/Bolero/CS35L41 + vibrator + WCN6750 Wi-Fi/BT)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 7 DTB (base + GPU + Video Venus + Display 4 panels + Touch + Power/Battery/USB-PD + Audio Bolero/CS35L41 + FastRPC + Vibrator + SDHC2 + Wi-Fi/BT)
+echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + Video Venus + A73 display + Synaptics touch + A73 power/S2MU106/SM5451 + A73 audio/Bolero/CS35L41 + FastRPC + vibrator + WCN6750 Wi-Fi/BT)"
 DISP_DIR=$TOP/drivers612/display
 GPU_DIR=$TOP/drivers612/gpu-video/gpu
+VIDEO_DIR=$TOP/drivers612/gpu-video/video
 TOUCH_DIR=$TOP/drivers612/touch
 POWER_DIR=$TOP/drivers612/power
 AUDIO_DIR=$TOP/drivers612/audio
+FASTRPC_DIR=$TOP/drivers612/secure/adsprpc
 VIB_DIR=$TOP/drivers612/vibrator
 WIFIBT_DIR=$TOP/drivers612/wifibt
 CONN_DIR=$TOP/drivers612/conn
@@ -143,6 +146,8 @@ dtc -q -@ -I dts -O dtb -o "$ST/a73xq-bringup.dtbo" "$BSP/dts/a73xq-bringup-over
 compile_dtbo a73xq-gpu "$GPU_DIR" "$GPU_DIR/a52sxq-gpu.dtsi" \
 	clock/qcom,gcc-sc7280.h clock/qcom,gpucc-sc7280.h interconnect/qcom,yupik.h \
 	interrupt-controller/arm-gic.h regulator/qcom,rpmh-regulator-levels.h
+compile_dtbo a73xq-video "$VIDEO_DIR" "$VIDEO_DIR/a52sxq-video.dtsi"
+compile_dtbo a73xq-fastrpc "$FASTRPC_DIR" "$FASTRPC_DIR/a52sxq-fastrpc.dtsi"
 compile_dtbo a73xq-display-sde "$DISP_DIR" "$DISP_DIR/a73xq-display-sde.dtsi"
 compile_dtbo a73xq-display-panels "$DISP_DIR" "$DISP_DIR/a73xq-display-panels.dtsi"
 compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel-clks.dtsi"
@@ -170,10 +175,10 @@ dtc -q -@ -I dts -O dtb -o "$ST/a73xq-audio.dtbo" "$ST/a73xq-audio.pp.dts"
 # (a73xq-power.dtbo runs in Pass 2 so &a73_pmk8350 / &a73_pm7325_gpios from Pass 1 resolve;
 #  a73xq-audio.dtbo runs in Pass 2 so &qupv3_se1_i2c overrides Pass 1's status = "disabled")
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
-	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo" \
+	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-video.dtbo" "$ST/a73xq-display-sde.dtbo" \
 	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo"
 fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" \
-	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo"
+	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo" "$ST/a73xq-fastrpc.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
 
 # Disable Qualcomm dummy pmic_glink battery_charger so Samsung sec-battery owns power_supply/battery
@@ -230,6 +235,9 @@ for pnl in ss_dsi_panel_SW83109_WM6676Z21_FHD ss_dsi_panel_SW83109_BF067XMM_A73_
 	[ "$(fdtget "$K/vendor_boot.dtb" "/soc/qcom,mdss_mdp@ae00000/$pnl" qcom,dsi-select-clocks)" = "pll_byte_clk0 pll_dsi_clk0" ] || die "panel $pnl missing 6.12 pll clocks"
 done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,kgsl-3d0@3d00000 status)" = "ok" ] || die "GPU node not enabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,vidc@aa00000 vidc,firmware-name)" = "vpu20_1v" ] || die "missing Venus video codec /soc/qcom,vidc@aa00000"
+[ "$(fdtget -t x "$K/vendor_boot.dtb" /reserved-memory/cvp@8b200000 reg)" = "0 8b200000 0 500000" ] || die "unexpected Venus pil_video_mem cvp@8b200000 reg"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,msm_fastrpc compatible)" = "qcom,msm-fastrpc-compute" ] || die "missing /soc/qcom,msm_fastrpc"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a94000/touchscreen@4b compatible)" = "synaptics,synaptics_ts" ] || die "missing Synaptics S3908 touchscreen@4b node"
 [ "$(fdtget "$K/vendor_boot.dtb" /samsung_mobile_device/fixed_regulator@0 compatible)" = "regulator-fixed" ] || die "missing touch AVDD fixed_regulator@0"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/ss_touch compatible)" = "samsung,ss_touch" ] || die "missing /soc/ss_touch"
@@ -268,7 +276,7 @@ fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /so
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, power=s2mu106+sm5451, audio=bolero+cs35l41x2, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, video=venus, fastrpc=ok, touch=s3908, power=s2mu106+sm5451, audio=bolero+cs35l41x2, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -324,10 +332,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, top = sys.argv[1:13]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, top = sys.argv[1:14]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -408,6 +416,7 @@ def find_oot_ko(fname):
         os.path.join(phase5_out, fname),
         os.path.join(phase6_out, fname),
         os.path.join(phase7_out, fname),
+        os.path.join(video_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -479,6 +488,9 @@ EXTRA_STAGES = [
     ("dist", "governor_msm_adreno_tz.ko"),
     ("dist", "governor_gpubw_mon.ko"),
     ("oot",  "msm_kgsl.ko"),
+    # --- video codec stage (Venus/iris2 V4L2 msm-vidc + videocc) ---
+    ("dist", "videocc-sc7280.ko"),
+    ("oot",  "msm-vidc.ko"),
     # --- bus DCVS + Power HAL bwcompat + hardware thermal + LPM idle + sleep stats ---
     ("dist", "qcom_llcc_pmu.ko"),
     ("dist", "qcom_scmi_client.ko"),
@@ -660,6 +672,8 @@ assert "qseecom_dlkm.ko" in seen, "FATAL: qseecom_dlkm.ko missing"
 assert "msm_drm.ko" in seen, "FATAL: msm_drm.ko missing"
 assert "qfprom-sys.ko" in seen, "FATAL: qfprom-sys.ko missing"
 assert "msm_kgsl.ko" in seen, "FATAL: msm_kgsl.ko missing"
+assert "videocc-sc7280.ko" in seen, "FATAL: videocc-sc7280.ko missing"
+assert "msm-vidc.ko" in seen, "FATAL: msm-vidc.ko missing"
 assert "synaptics_ts.ko" in seen, "FATAL: synaptics_ts.ko missing"
 assert "dc_vibrator.ko" in seen, "FATAL: dc_vibrator.ko missing"
 assert "sdhci-msm.ko" in seen, "FATAL: sdhci-msm.ko missing"
@@ -778,9 +792,11 @@ What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
 - A73 6.12 DTB (all Phase 1-6 nodes + A73 Audio: Bolero TX/RX/VA macros, DMIC0..3,
   2x Cirrus Logic CS35L41 stereo smart amps on QUP SE1 I2C @ 0x40/0x41 over QUATERNARY TDM,
-  BT SLIMBUS_7 audio, Samsung q6audio-adaptation + sec-audio-sysfs, wcd93xx_rst_gpio disabled)
+  BT SLIMBUS_7 audio, Samsung q6audio-adaptation + sec-audio-sysfs, wcd93xx_rst_gpio disabled,
+  Venus/iris2 hardware video codec msm-vidc, and FastRPC ADSP/CDSP 16 context banks)
 - First-stage modules: full A73 audio stack (34 modules: APR/Q6/Bolero/LPI/SWR + sec_audio_sysfs +
   snd-soc-wm-adsp + snd-soc-cirrus-amp + snd-soc-cs35l41-i2c + machine_dlkm with ADSP rescan),
+  Venus hardware video codecs (videocc-sc7280 + msm-vidc),
   full A73 battery & charging stack (S2MU106 + SM5451 + sec-battery + USB-PD + thermistors),
   CPU scaling/WALT/LPM/Bus DCVS/thermal/ADSP/CDSP, Display, GPU, Touch, Vibrator, microSD,
   WCN6750 Wi-Fi 6 + Bluetooth
