@@ -1019,7 +1019,8 @@ jobs:
             -j"$(nproc)"
           )
           echo "== building adsp_factory_dlkm.ko (ICM4X6XX + AK09918 + STK3A9X)"
-          make "${MK_COMMON[@]}" M="$PWD/drivers612/sensors-factory/src-a73" modules
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/sensors-factory/src-a73" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/drivers612/power/out-a73/Module.symvers" modules
           OUT="$PWD/drivers612/sensors-factory/out-a73"
           rm -rf "$OUT"
           mkdir -p "$OUT"
