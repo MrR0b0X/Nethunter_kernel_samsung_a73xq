@@ -13,7 +13,7 @@ BSP=$(cd "$(dirname "$0")" && pwd)
 # ACK pins clang r536225 (build.config.constants); the AOSP prebuilts here start at r547379,
 # the nearest newer one.
 CLANG=${ANDROID_TREE:-$HOME/android}/prebuilts/clang/host/linux-x86/clang-r547379/bin
-export KBUILD_BUILD_USER=android-build KBUILD_BUILD_HOST=localhost
+export KBUILD_BUILD_USER=Aurora KBUILD_BUILD_HOST=Aurora-v1.0
 J=${J:-20}
 # Rust (2026-11-13): android16-6.12's gki_defconfig has CONFIG_RUST=y, and ashmem is a Rust
 # driver there (CONFIG_ASHMEM depends on RUST). Without it Android has no ashmem and system
@@ -30,7 +30,14 @@ EXT="KCONFIG_EXT_PREFIX=$BSP/soc-repo/"
 mkdir -p "$BSP/out"
 
 gki() {
+  rm -f "$BSP/kernel"/localversion* "$BSP/kernel/.scmversion"
   $K O="$GKI" gki_defconfig >/dev/null
+  "$BSP/kernel/scripts/config" --file "$GKI/.config" \
+    --set-str CONFIG_LOCALVERSION "-Aurora" \
+    --disable CONFIG_LOCALVERSION_AUTO \
+    --disable CONFIG_ZRAM_DEF_COMP_LZORLE \
+    --enable CONFIG_ZRAM_DEF_COMP_LZ4
+  $K O="$GKI" olddefconfig >/dev/null
   $K O="$GKI" -j"$J" Image modules 2>&1 | tee "$BSP/out/gki.log" | grep -E 'error:|Error [0-9]|^make.*\*\*\*' || true
   [ -f "$GKI/arch/arm64/boot/Image" ] && [ -f "$GKI/Module.symvers" ]
 }
@@ -39,6 +46,9 @@ config() {
   $K O="$LAH" $EXT gki_defconfig >/dev/null
   ( cd "$BSP/kernel" && ARCH=arm64 LLVM=$CLANG/ KCONFIG_EXT_PREFIX=$BSP/soc-repo/ \
       scripts/kconfig/merge_config.sh -m -O "$LAH" "$LAH/.config" "$BSP/lahaina_perf.fragment" >/dev/null )
+  "$BSP/kernel/scripts/config" --file "$LAH/.config" \
+    --set-str CONFIG_LOCALVERSION "-Aurora" \
+    --disable CONFIG_LOCALVERSION_AUTO
   $K O="$LAH" $EXT olddefconfig >/dev/null
   # Symbols that did not take
   : > "$BSP/out/config-not-taken.txt"

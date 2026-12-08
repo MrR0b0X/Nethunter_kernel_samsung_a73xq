@@ -378,4 +378,61 @@ def patch_lahaina(s):
     return s
 
 patch_file("asoc/lahaina.c", patch_lahaina)
+
+# 8. asoc/msm-pcm-routing-v2.c: add QUAT_TDM_RX_0_Voice Mixer (Voip, VoiceMMode1, VoiceMMode2)
+#    so WhatsApp/VoIP and SIM1/SIM2 cellular voice calls route to the A73 CS35L41 earpiece/speaker.
+def patch_routing(s):
+    if "quat_tdm_rx_0_voice_mixer_controls" in s:
+        return s
+
+    s = replace_once(
+        s,
+        "static const struct snd_kcontrol_new tx_voicemmode1_mixer_controls[] = {",
+        "/* a73xq (Samsung): CS35L41 earpiece/speaker on QUAT_TDM_RX_0 needs Voice/VoIP mixer */\n"
+        "static const struct snd_kcontrol_new quat_tdm_rx_0_voice_mixer_controls[] = {\n"
+        '\tSOC_DOUBLE_EXT("Voip", SND_SOC_NOPM,\n'
+        "\tMSM_BACKEND_DAI_QUAT_TDM_RX_0,\n"
+        "\tMSM_FRONTEND_DAI_VOIP, 1, 0, msm_routing_get_voice_mixer,\n"
+        "\tmsm_routing_put_voice_mixer),\n"
+        '\tSOC_DOUBLE_EXT("VoiceMMode1", SND_SOC_NOPM,\n'
+        "\tMSM_BACKEND_DAI_QUAT_TDM_RX_0,\n"
+        "\tMSM_FRONTEND_DAI_VOICEMMODE1, 1, 0, msm_routing_get_voice_mixer,\n"
+        "\tmsm_routing_put_voice_mixer),\n"
+        '\tSOC_DOUBLE_EXT("VoiceMMode2", SND_SOC_NOPM,\n'
+        "\tMSM_BACKEND_DAI_QUAT_TDM_RX_0,\n"
+        "\tMSM_FRONTEND_DAI_VOICEMMODE2, 1, 0, msm_routing_get_voice_mixer,\n"
+        "\tmsm_routing_put_voice_mixer),\n"
+        "};\n\n"
+        "static const struct snd_kcontrol_new tx_voicemmode1_mixer_controls[] = {",
+        "msm-pcm-routing-v2.c quat_tdm_rx_0_voice_mixer_controls",
+    )
+
+    s = regex_replace_once(
+        s,
+        r'(SND_SOC_DAPM_MIXER\("PROXY_RX_Voice Mixer",\s*'
+        r'SND_SOC_NOPM,\s*0,\s*0,\s*'
+        r'proxy_rx_voice_mixer_controls,\s*'
+        r'ARRAY_SIZE\(proxy_rx_voice_mixer_controls\)\),)',
+        r'\1\n'
+        '\tSND_SOC_DAPM_MIXER("QUAT_TDM_RX_0_Voice Mixer",\n'
+        '\t\t\t   SND_SOC_NOPM, 0, 0,\n'
+        '\t\t\t   quat_tdm_rx_0_voice_mixer_controls,\n'
+        '\t\t\t   ARRAY_SIZE(quat_tdm_rx_0_voice_mixer_controls)),',
+        "msm-pcm-routing-v2.c QUAT_TDM_RX_0_Voice Mixer widget",
+    )
+
+    s = replace_once(
+        s,
+        '\t{"PROXY_RX_Voice Mixer", "Voip", "VOIP_DL"},',
+        '\t{"PROXY_RX_Voice Mixer", "Voip", "VOIP_DL"},\n\n'
+        '\t/* a73xq (Samsung): VoIP and cellular voice routes to QUAT_TDM_RX_0 (CS35L41) */\n'
+        '\t{"QUAT_TDM_RX_0_Voice Mixer", "Voip", "VOIP_DL"},\n'
+        '\t{"QUAT_TDM_RX_0_Voice Mixer", "VoiceMMode1", "VOICEMMODE1_DL"},\n'
+        '\t{"QUAT_TDM_RX_0_Voice Mixer", "VoiceMMode2", "VOICEMMODE2_DL"},\n'
+        '\t{"QUAT_TDM_RX_0", NULL, "QUAT_TDM_RX_0_Voice Mixer"},',
+        "msm-pcm-routing-v2.c QUAT_TDM_RX_0_Voice Mixer routes",
+    )
+    return s
+
+patch_file("asoc/msm-pcm-routing-v2.c", patch_routing)
 print("a73xq audio-kernel patch complete!")

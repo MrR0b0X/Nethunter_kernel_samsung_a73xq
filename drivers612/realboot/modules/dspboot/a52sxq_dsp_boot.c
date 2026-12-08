@@ -430,6 +430,10 @@ static void rescan_fn(struct work_struct *w)
  * the LSM have let a write through: no file, no SELinux check, no policy dependency.
  */
 #include <linux/kernfs.h>
+#include <linux/namei.h>
+#include <linux/path.h>
+#include <linux/sysctl.h>
+#include "fs/proc/internal.h"
 static bool tunables = true;
 module_param(tunables, bool, 0444);
 MODULE_PARM_DESC(tunables, "apply the built-in bus DCVS tunables at the boost release (default 1)");
@@ -525,6 +529,38 @@ static ssize_t a52_attr_io(struct kernfs_node *root, const char *path, const cha
 	return n;
 }
 
+/* direct /proc/sys write via ctl_table->proc_handler (no VFS, no SELinux check) */
+static int a52_sysctl_write(const char *path, const char *val)
+{
+	struct path p;
+	struct inode *ino;
+	struct ctl_table *entry;
+	char *buf;
+	size_t len;
+	loff_t pos = 0;
+	int ret;
+
+	ret = kern_path(path, 0, &p);
+	if (ret)
+		return ret;
+	ino = d_inode(p.dentry);
+	entry = ino ? PROC_I(ino)->sysctl_entry : NULL;
+	if (!entry || !entry->proc_handler) {
+		path_put(&p);
+		return -ENOENT;
+	}
+	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!buf) {
+		path_put(&p);
+		return -ENOMEM;
+	}
+	len = snprintf(buf, PAGE_SIZE, "%s\n", val);
+	ret = entry->proc_handler(entry, 1, buf, &len, &pos);
+	kfree(buf);
+	path_put(&p);
+	return ret;
+}
+
 static void tunables_write(void)
 {
 	struct kernfs_node *root = a52_sysfs_root();
@@ -535,7 +571,18 @@ static void tunables_write(void)
 		return;
 	}
 	for (i = 0; i < ARRAY_SIZE(a52_tunables); i++) {
-		ssize_t n = a52_attr_io(root, a52_tunables[i].path, a52_tunables[i].val, NULL, 0);
+		ssize_t n;
+
+		if (!strncmp(a52_tunables[i].path, "/proc/sys/", 10)) {
+			n = a52_sysctl_write(a52_tunables[i].path, a52_tunables[i].val);
+			if (n < 0)
+				pr_warn("a52sxq_dsp_boot: sysctl %s = \"%s\": err %zd\n",
+					a52_tunables[i].path, a52_tunables[i].val, n);
+			else
+				ok++;
+			continue;
+		}
+		n = a52_attr_io(root, a52_tunables[i].path, a52_tunables[i].val, NULL, 0);
 
 		if (n < 0) {
 			/* e.g. state_synced: -EINVAL once the provider synced by itself (sync_state timeout) */
@@ -551,7 +598,7 @@ static void tunables_write(void)
 			ok++;
 		}
 	}
-	pr_info("a52sxq_dsp_boot: bus DCVS tunables %u/%zu applied (kernfs store, no VFS)\n", ok, ARRAY_SIZE(a52_tunables));
+	pr_info("a52sxq_dsp_boot: Aurora/bus DCVS tunables %u/%zu applied (kernfs + sysctl, no VFS)\n", ok, ARRAY_SIZE(a52_tunables));
 }
 #endif
 

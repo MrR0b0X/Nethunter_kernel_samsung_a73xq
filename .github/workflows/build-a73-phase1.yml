@@ -194,7 +194,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: drivers612/busdcvs/out-a73
-          key: a73-phase5-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/adsprpc/**', 'drivers612/realboot/modules/bwcompat/**', 'drivers612/realboot/modules/dspboot/**', 'drivers612/busdcvs/busdcvs.conf', 'drivers612/realboot/vendor-addon/a52sxq-walt.conf') }}
+          key: a73-phase5-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/adsprpc/**', 'drivers612/realboot/modules/bwcompat/**', 'drivers612/realboot/modules/dspboot/**', 'drivers612/busdcvs/busdcvs.conf', 'drivers612/busdcvs/aurora-tune.conf', 'drivers612/realboot/vendor-addon/a52sxq-walt.conf') }}
 
       - name: Restore cached A73 Phase 6 modules (S2MU106 + SM5451 + sec-battery + USB-PD + thermistors)
         id: cache-phase6-mods
@@ -258,7 +258,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: drivers612/samsung-oneui/out-a73
-          key: a73-oneui-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/samsung-oneui/build.sh', 'drivers612/samsung-oneui/argos/**', 'drivers612/samsung-oneui/cpufreq_limit/**', 'drivers612/samsung-oneui/input_booster/**', 'drivers612/samsung-oneui/freecess/**', 'drivers612/samsung-oneui/blk_sec_stats/**', 'drivers612/samsung-oneui/ufs_sec/**', 'drivers612/samsung-oneui/sd_ioerror/**', 'drivers612/samsung-oneui/mm_boost/**', 'drivers612/samsung-oneui/lpm/**', 'drivers612/samsung-oneui/vrr_state/**', 'drivers612/samsung-oneui/sdp/**', 'drivers612/samsung-oneui/sdfat-alias/**', 'drivers612/samsung-oneui/hid_samsung/**') }}
+          key: a73-oneui-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/samsung-oneui/build.sh', 'drivers612/samsung-oneui/argos/**', 'drivers612/samsung-oneui/cpufreq_limit/**', 'drivers612/samsung-oneui/input_booster/**', 'drivers612/samsung-oneui/freecess/**', 'drivers612/samsung-oneui/blk_sec_stats/**', 'drivers612/samsung-oneui/ufs_sec/**', 'drivers612/samsung-oneui/sd_ioerror/**', 'drivers612/samsung-oneui/mm_boost/**', 'drivers612/samsung-oneui/lpm/**', 'drivers612/samsung-oneui/vrr_state/**', 'drivers612/samsung-oneui/sdp/**', 'drivers612/samsung-oneui/sdfat-alias/**', 'drivers612/samsung-oneui/hid_samsung/**', 'drivers612/samsung-oneui/ntfs3/**') }}
 
       - name: Restore cached A73 Camera module (Spectra 6.12)
         id: cache-camera-mods
@@ -628,7 +628,7 @@ jobs:
           echo "== building a52sxq_bwcompat.ko"
           make "${MK_COMMON[@]}" M="$PWD/drivers612/realboot/modules/bwcompat" modules
 
-          echo "== building a52sxq_dsp_boot.ko (with busdcvs + LPM + WALT tunables & 300s guard)"
+          echo "== building a52sxq_dsp_boot.ko (with busdcvs + LPM + WALT + Aurora 6.12 tunables & 300s guard)"
           W=/tmp/a73-dspboot
           rm -rf "$W" && mkdir -p "$W"
           cp drivers612/realboot/modules/dspboot/a52sxq_dsp_boot.c "$W/"
@@ -639,7 +639,7 @@ jobs:
               'devices/system/cpu/qcom_lpm/parameters/sleep_disabled 0'
             grep -vE '^[[:space:]]*(#|$)' drivers612/realboot/vendor-addon/a52sxq-walt.conf
           } > "$W/extra.conf"
-          python3 -I - "$W/a52sxq_tunables.h" drivers612/busdcvs/busdcvs.conf "$W/extra.conf" <<'PYEOF'
+          python3 -I - "$W/a52sxq_tunables.h" drivers612/busdcvs/busdcvs.conf "$W/extra.conf" drivers612/busdcvs/aurora-tune.conf <<'PYEOF'
           import sys
           rows = []
           for l in [x for f in sys.argv[2:] for x in open(f)]:
@@ -647,10 +647,13 @@ jobs:
               if not l or l.startswith('#'): continue
               p, _, v = l.partition(' '); v = v.strip()
               assert p and v and '"' not in v and '\\' not in v, l
-              rows.append('\t{ "/sys/%s", "%s" },' % (p, v))
-          open(sys.argv[1], 'w').write('/* generated from busdcvs.conf + LPM + WALT */\nstatic const struct a52_tunable a52_tunables[] = {\n' + '\n'.join(rows) + '\n};\n')
+              if p.startswith('proc/sys/'):
+                  rows.append('\t{ "/%s", "%s" },' % (p, v))
+              else:
+                  rows.append('\t{ "/sys/%s", "%s" },' % (p, v))
+          open(sys.argv[1], 'w').write('/* generated from busdcvs.conf + LPM + WALT + aurora-tune.conf */\nstatic const struct a52_tunable a52_tunables[] = {\n' + '\n'.join(rows) + '\n};\n')
           PYEOF
-          echo 'ccflags-y += -DA52_TUNABLES' >> "$W/Kbuild"
+          echo "ccflags-y += -DA52_TUNABLES -I$PWD/bsp612/kernel" >> "$W/Kbuild"
           python3 -I drivers612/realboot/modules/dspboot/mk-walt-source.py \
             "$W/a52sxq_dsp_boot.c" drivers612/realboot/modules/dspboot/a52sxq_walt_guard.inc
           make "${MK_COMMON[@]}" M="$W" modules
@@ -1088,10 +1091,13 @@ jobs:
               ./drivers612/samsung-oneui/build.sh "drivers612/samsung-oneui/$d"
           done
 
+          echo "== building Linux 6.12 native ntfs3.ko (USB OTG NTFS read/write)"
+          ./drivers612/samsung-oneui/ntfs3/mk.sh
+
           OUT="$PWD/drivers612/samsung-oneui/out-a73"
           rm -rf "$OUT"
           mkdir -p "$OUT"
-          for d in cpufreq_limit argos input_booster freecess blk_sec_stats ufs_sec sd_ioerror mm_boost lpm vrr_state sdp sdfat-alias hid_samsung; do
+          for d in cpufreq_limit argos input_booster freecess blk_sec_stats ufs_sec sd_ioerror mm_boost lpm vrr_state sdp sdfat-alias hid_samsung ntfs3; do
             cp "drivers612/samsung-oneui/$d/out/"*.ko "$OUT/"
           done
           ls -lh "$OUT"
@@ -1193,18 +1199,18 @@ jobs:
           path: drivers612/camera/i2c-gpio-out-a73
           key: ${{ steps.cache-i2c-gpio.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 8 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Package Aurora Kernel AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase8}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase8"
+          BUILD_NAME="${BUILD_NAME:-aurora-v1.0}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-aurora"
 
-      - name: Upload A73 Phase 8 artifacts
+      - name: Upload Aurora Kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase8' }}
-          path: out-a73-phase8/
+          name: Aurora-Kernel-${{ inputs.build_name || 'v1.0' }}-a73xq
+          path: out-a73-aurora/
           retention-days: 14
 
       - name: Upload build logs on failure

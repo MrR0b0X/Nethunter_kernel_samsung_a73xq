@@ -55,7 +55,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase8}
+NAME=${1:-aurora-v1.0}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -236,7 +236,7 @@ fdtput -t x "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot qcom,cdsp-rproc "$(fdtget 
 # Keep base yupik IDs on vendor_boot.dtb so ABL matches base (<0 0>) then applies dtbo (<0x22 2>).
 fdtput -t x "$K/vendor_boot.dtb" / qcom,msm-id 0x1db 0x10000 0x203 0x10000
 fdtput -t x "$K/vendor_boot.dtb" / qcom,board-id 0x0 0x0
-fdtput -t s "$K/vendor_boot.dtb" / model "Samsung A73XQ PROJECT (bsp612 $NAME)"
+fdtput -t s "$K/vendor_boot.dtb" / model "Samsung A73XQ PROJECT (Aurora Kernel $NAME - Linux 6.12)"
 
 # Replace Qualcomm's yupik default bootargs with the tested 6.12 set (ABL appends to /chosen/bootargs).
 DTB_BOOTARGS="android_arch_task_struct_size=512 rcupdate.rcu_expedited=1 rcu_nocbs=0-7 kpti=0 arm64.nosme sysctl.kernel.sched_pelt_multiplier=4 no-steal-acc irqaffinity=0-1 kasan=off cgroup_disable=pressure restrict_cma_redirect=false fw_devlink.sync_state=timeout deferred_probe_timeout=30"
@@ -365,7 +365,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus,/vendor/firmware-modem/image iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=8 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus,/vendor/firmware-modem/image iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=8 androidboot.aurora.version=1.0 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -626,6 +626,7 @@ EXTRA_STAGES = [
     ("oot",  "sdp_dek.ko"),
     ("oot",  "sdfat.ko"),
     ("oot",  "hid-samsung.ko"),
+    ("oot",  "ntfs3.ko"),
     # --- camera stage (camcc + Spectra ISP/CSIPHY/CCI/ICP/OIS/6 A73 sensors) ---
     ("dist", "camcc-sc7280.ko"),
     ("oot",  "camera.ko"),
@@ -811,6 +812,7 @@ assert "dev_ril_bridge.ko" in seen, "FATAL: dev_ril_bridge.ko missing"
 assert "nfc_sec.ko" in seen, "FATAL: nfc_sec.ko missing"
 assert "adsp_factory_dlkm.ko" in seen, "FATAL: adsp_factory_dlkm.ko missing"
 assert "sec_argos.ko" in seen, "FATAL: sec_argos.ko missing"
+assert "ntfs3.ko" in seen, "FATAL: ntfs3.ko missing"
 assert "leds-s2mu106.ko" in seen, "FATAL: leds-s2mu106.ko missing"
 assert "s2mpb03.ko" in seen, "FATAL: s2mpb03.ko missing"
 assert "camera.ko" in seen, "FATAL: camera.ko missing"
@@ -902,20 +904,25 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	install -m 0644 "$HERE/updater-script" "$d/META-INF/com/google/android/updater-script"
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
-	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 8 Full Bring-up ($NAME / $KREL)
+	cat > "$d/README-AURORA-A73.txt" <<EOF
+Aurora Kernel ($NAME / $KREL) - Galaxy A73 5G (SM-A736B, a73xq)
 
 What this zip contains:
-- GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
-- Full A73 6.12 DTB: Modem/MPSS + IPA v4.11 + RMTFS, NFC (NXP PN547/SN100U), Camera (108MP HM6 + UW + Macro + Depth + Front, S2MPB03 on sw_i2c0, S2MU106 Flash LED, STM32 OIS), Argos, Audio (Bolero + 2x CS35L41), Venus V4L2 video, Display (4 A73 panels), Adreno 642L GPU, Touch S3908, Goodix GW9558X Fingerprint, Battery/Charging (S2MU106 + SM5451 25W PPS), WCN6750 Wi-Fi 6 + BT, Vibrator, microSD, FastRPC ADSP/CDSP
-- First-stage modules: complete hardware stack + One UI 9 extras (argos, cpufreq_limit, input_booster, freecess, sdp_dek, ufs_sec, sd_ioerror, mm_boost, lpm_nodes, vrr_state, sdfat, hid-samsung) + adsp_factory_dlkm (ICM4X6XX/AK09918/STK3A9X) + a52_modem_guard safety net
-- modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP + ADSP audio rescan
+- Linux 6.12.81 Aurora Kernel (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef, native LZ4 zRAM default + ZSTD/multi-comp/writeback)
+- Telemetry-driven Linux 6.12 optimizations (applied in-kernel, 0 SELinux denials):
+  * Full MGLRU (0x0007 + min_ttl_ms=1000 anti-thrashing) + ARM64 CONT-PTE 64kB mTHP (madvise)
+  * Balanced VM/reclaim (swappiness=90, watermark_scale_factor=70, compaction_proactiveness=15, vfs_cache_pressure=80)
+  * WALT CPU scheduler tuned + duplicate WALT input_boost disabled (no collision with Samsung input_booster)
+  * TCP BBR + FQ pacing + TCP Fast Open (TFO=3)
+  * UFS queue tuning (iostats=0, rq_affinity=2, WriteBooster) + Adreno 642L idle_timer=64ms
+  * Native Linux 6.12 ntfs3.ko (USB OTG NTFS read/write)
+- Full A73 6.12 hardware stack: Modem/4G/5G/IPA/RMTFS, Voice/VoIP (QUAT_TDM_RX_0_Voice Mixer for WhatsApp & SIM1/2 calls), CS35L41 stereo + Bolero DMIC + USB-C ADSP offload + BT SLIMbus, Camera (6 sensors + Macro OTP DD + S2MPB03 + S2MU106 Flash + OIS), NFC PN547, Sensors Factory, Display (4 panels), Adreno 642L GPU, Venus V4L2 video, Touch S3908, Goodix GW9558X FP, S2MU106 + SM5451 25W PPS charging, WCN6750 Wi-Fi 6 + BT, Vibrator, microSD, One UI 9 extras
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
-1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
+1. Flash $ZK (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
 2. Reboot.
-3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
+3. Rollback: flash $ZS in TWRP.
 EOF
 	{
 		echo "MODE=$2"
@@ -933,24 +940,35 @@ sums() {
 	mv "$1.sums" "$1/SHA256SUMS"
 }
 
+case "$NAME" in
+	aurora-*)
+		ZK="Aurora-Kernel-${NAME#aurora-}-a73xq-twrp.zip"
+		ZS="Aurora-Kernel-restore-a73xq-twrp.zip"
+		TITLE_INSTALL="Aurora Kernel ${NAME#aurora-} ($KREL) for Galaxy A73 5G (SM-A736B)"
+		;;
+	*)
+		ZK="a73xq-k612-$NAME-twrp.zip"
+		ZS="a73xq-k612-restore-twrp.zip"
+		TITLE_INSTALL="Aurora Kernel ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)"
+		;;
+esac
+
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 8 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "$TITLE_INSTALL" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2
-stage_meta "$Z2" akrestore "restore Galaxy A73 5G boot/vendor_boot/dtbo from 6.12 backup" $((PARTS_KB * 2 + 16384))
+stage_meta "$Z2" akrestore "restore Galaxy A73 5G boot/vendor_boot/dtbo from Aurora/6.12 backup" $((PARTS_KB * 2 + 16384))
 sums "$Z2"
 
 echo "== zipping"
-ZK=a73xq-k612-$NAME-twrp.zip
-ZS=a73xq-k612-restore-twrp.zip
 python3 -I "$HERE/detzip.py" "$OUT/$ZK" "$Z1"
 python3 -I "$HERE/detzip.py" "$OUT/$ZS" "$Z2"
-cp "$Z1/README-A73-PHASE1.txt" "$OUT/README-A73-PHASE1.txt"
-chmod 0644 "$OUT/$ZK" "$OUT/$ZS" "$OUT/README-A73-PHASE1.txt"
-(cd "$OUT" && sha256sum "$ZK" "$ZS" README-A73-PHASE1.txt > SHA256SUMS)
+cp "$Z1/README-AURORA-A73.txt" "$OUT/README-AURORA-A73.txt"
+chmod 0644 "$OUT/$ZK" "$OUT/$ZS" "$OUT/README-AURORA-A73.txt"
+(cd "$OUT" && sha256sum "$ZK" "$ZS" README-AURORA-A73.txt > SHA256SUMS)
 for z in "$ZK" "$ZS"; do unzip -tq "$OUT/$z" > /dev/null || die "$z: unzip -t failed"; done
 ls -lh "$OUT"
 cat "$OUT/SHA256SUMS"
