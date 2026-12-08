@@ -1020,7 +1020,7 @@ set_progress 100
 rm -rf "\$TMPDIR"
 ui_print " "
 ui_print "$TITLE_INSTALL installed successfully!"
-ui_print "Credits: @kusti420, @OmarAlsme7an, @Frax3r,"
+ui_print "Credits: @kusti420, @OmarAlsmehan, @utkustnr,"
 ui_print "         @salvogiangri & @eversonsouzz"
 ui_print "********************************************"
 UBEOF
@@ -1028,7 +1028,7 @@ chmod 0755 "$ZIMG/META-INF/com/google/android/update-binary"
 
 cat > "$ZIMG/README-AURORA-A73.txt" <<EOF
 $TITLE_INSTALL - Galaxy A73 5G (SM-A736B, a73xq)
-Credits: @kusti420 (SM7325 6.12), @OmarAlsme7an (Nova-Kernel), @Frax3r (MCK), @salvogiangri (UN1CA) & @eversonsouzz (A73 port)
+Credits: @kusti420 (SM7325 6.12), @OmarAlsmehan (Nova-Kernel), @utkustnr (MCK), @salvogiangri (UN1CA) & @eversonsouzz (A73 port)
 
 Direct prebuilt images zip (MCK-style — NO AnyKernel repacking):
 - images/boot.img         ($KREL + clean UN1CA ramdisk, ready to flash or patch with KSU)
