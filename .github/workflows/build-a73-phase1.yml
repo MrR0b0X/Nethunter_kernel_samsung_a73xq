@@ -37,13 +37,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache host .deb packages (eliminates apt-get network hangs)
+        id: cache-host-debs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/host-debs
+          key: a73-host-debs-v1-${{ runner.os }}-dtc-dw-elf-fdt
+
       - name: Install host build dependencies
         run: |
           set -euo pipefail
-          # Switch off slow/throttled azure.archive.ubuntu.com mirror before apt-get
-          sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
-            /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
-          APT_OPTS=(-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3)
           PKGS=(bc bison cpio curl device-tree-compiler flex git kmod libdw-dev libelf-dev libfdt-dev libssl-dev lz4 pkg-config python3 rsync unzip zip zlib1g-dev zstd)
           MISSING=()
           for p in "${PKGS[@]}"; do
@@ -51,8 +54,51 @@ jobs:
           done
           echo "Missing host packages (${#MISSING[@]}): ${MISSING[*]}"
           if [ "${#MISSING[@]}" -gt 0 ]; then
-            sudo apt-get "${APT_OPTS[@]}" update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y -qq --no-install-recommends "${MISSING[@]}"
+            if ls /tmp/host-debs/*.deb >/dev/null 2>&1; then
+              echo "Installing cached host .deb packages (offline, ~2s)..."
+              sudo dpkg -i /tmp/host-debs/*.deb || true
+            fi
+            MISSING=()
+            for p in "${PKGS[@]}"; do
+              dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p")
+            done
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            . /etc/os-release
+            CODENAME="${VERSION_CODENAME:-noble}"
+            mkdir -p /tmp/host-debs/partial
+            APT_BASE=(
+              -o Acquire::ForceIPv4=true
+              -o Acquire::http::Timeout=15
+              -o Acquire::https::Timeout=15
+              -o Acquire::Retries=2
+              -o Dir::Etc::sourcelist=/tmp/ubuntu-only.list
+              -o Dir::Etc::sourceparts=-
+              -o Dir::Cache::Archives=/tmp/host-debs
+              -o APT::Keep-Downloaded-Packages=true
+            )
+            OK=0
+            for MIRROR in \
+              http://us.archive.ubuntu.com/ubuntu \
+              https://mirrors.edge.kernel.org/ubuntu \
+              http://archive.ubuntu.com/ubuntu; do
+              echo "Trying Ubuntu-only mirror: $MIRROR ($CODENAME)..."
+              cat > /tmp/ubuntu-only.list <<EOF
+          deb $MIRROR $CODENAME main universe
+          deb $MIRROR $CODENAME-updates main universe
+          deb $MIRROR $CODENAME-security main universe
+          EOF
+              if timeout 60 sudo apt-get "${APT_BASE[@]}" update -qq && \
+                 timeout 90 sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_BASE[@]}" install -y -qq --no-install-recommends "${MISSING[@]}"; then
+                OK=1
+                break
+              fi
+              echo "Mirror $MIRROR timed out or failed, trying next..."
+            done
+            [ "$OK" = 1 ] || { echo "All Ubuntu mirrors failed"; exit 1; }
+            sudo rm -rf /tmp/host-debs/partial /tmp/host-debs/lock
+            sudo chown -R "$(id -u):$(id -g)" /tmp/host-debs
+            ls -lh /tmp/host-debs/
           fi
 
       - name: Cache Rust 1.82.0 toolchain + musl target
