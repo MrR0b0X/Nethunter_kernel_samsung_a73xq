@@ -532,7 +532,7 @@ static ssize_t a52_attr_io(struct kernfs_node *root, const char *path, const cha
 /*
  * Pre-SELinux sysctl entry cache: a52sxq_dsp_boot.ko loads in first-stage init BEFORE the
  * SELinux policy is loaded. Caching PROC_I(ino)->sysctl_entry once at module_init() lets
- * tunables_write() and walt_guard_fn() read/write /proc/sys/walt/*, /proc/sys/vm/* and
+ * tunables_write() and the WALT guard read/write /proc/sys/walt/*, /proc/sys/vm/* and
  * /proc/sys/net/* later directly via entry->proc_handler() without EVER calling kern_path()
  * after boot -> ZERO VFS lookup and ZERO SELinux avc denials on proc_sched!
  */
