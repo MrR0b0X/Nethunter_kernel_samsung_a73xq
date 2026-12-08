@@ -47,7 +47,7 @@ ccflags-y += $(A73_PWR_DEFS) \
 	-I$(src)/src/usb/notify \
 	-I$(src)/../samsung-oneui/a52sxq_core/include \
 	-I$(src)/../../samsung612/modules/sec_core/include \
-	-Wformat
+	-Wformat -Wno-implicit-fallthrough
 
 # ---- Shared 6.12 Samsung battery & USB framework ----
 obj-m += sb-core.o

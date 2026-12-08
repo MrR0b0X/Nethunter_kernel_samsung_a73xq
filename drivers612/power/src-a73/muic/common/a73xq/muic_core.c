@@ -954,6 +954,7 @@ bool muic_core_get_pdic_cable_state(struct muic_platform_data *muic_pdata)
 		if (muic_if->is_pdic_probe) {
 			ret = true;
 		}
+		fallthrough;
 #endif
 	default:
 		break;
