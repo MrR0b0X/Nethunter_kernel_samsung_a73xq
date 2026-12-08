@@ -917,6 +917,10 @@ static int s2mu106_led_dt_parse_pdata(struct device *dev,
 	}
 
 	np = of_find_node_by_name(led_np, "flash_led");
+	if (!np)
+		np = of_find_compatible_node(NULL, NULL, "qcom,s2mu106-fled");
+	if (!np)
+		np = of_find_node_by_name(NULL, "flash_led");
 	if (!np) {
 		pr_err("%s : could not find led sub-node np\n", __func__);
 		return -EINVAL;
@@ -1223,8 +1227,7 @@ static int s2mu106_led_probe(struct platform_device *pdev)
 	/* Store fled_data for EXPORT_SYMBOL */
 	g_fled_data = fled_data;
 
-	snprintf(name, sizeof(name), "fled-s2mu106");
-	fled_data->cdev.name = name;
+	fled_data->cdev.name = "fled-s2mu106";
 	fled_data->cdev.groups = s2mu106_fled_groups;
 
 	ret = devm_led_classdev_register(&pdev->dev, &fled_data->cdev);
@@ -1386,6 +1389,8 @@ static int32_t s2mu106_led_i2c_probe(struct i2c_client *i2c)
 		s2mu106->i2c = i2c;
 		s2mu106->irq = i2c->irq;
 		mutex_init(&s2mu106->i2c_lock);
+		fled_data->dev = &i2c->dev;
+		fled_data->i2c = i2c;
 
 		pr_info("%s: i2c_set_clientdata for s2mu106=%p pdata=%p\n", __func__, s2mu106, fled_data->pdata);
 		i2c_set_clientdata(i2c, s2mu106);
