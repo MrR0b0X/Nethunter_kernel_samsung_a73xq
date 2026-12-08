@@ -274,6 +274,8 @@ fdtget "$K/vendor_boot.dtb" /soc/pinctrl@f000000/gw9558x_rst/mux pins >/dev/null
 [ "$(fdtget -t u "$K/vendor_boot.dtb" /soc/qcom,msm-audio-apr/qcom,q6core-audio/sound qcom,wcd-disabled)" = "1" ] || die "sound card qcom,wcd-disabled must be 1 on A73"
 [ "$(fdtget -t x "$K/vendor_boot.dtb" /soc/qcom,msm-audio-apr/qcom,q6core-audio/sound qcom,codec-conf)" = "12" ] || die "sound card qcom,codec-conf must be 0x12 (CS35L41_STEREO)"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd938x-codec status)" = "disabled" ] || die "wcd938x-codec must be disabled on A73"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,msm-audio-apr/qcom,q6core-audio/tx_swr_clk_data_pinctrl status)" = "disabled" ] || die "tx_swr_gpios must be disabled on A73 (conflicts with QUAT TDM LPI GPIO 0..2!)"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,msm-audio-apr/qcom,q6core-audio/rx_swr_clk_data_pinctrl status)" = "disabled" ] || die "rx_swr_gpios must be disabled on A73 (conflicts with QUAT TDM LPI GPIO 3!)"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/msm_cdc_pinctrl@83 status)" = "disabled" ] || die "wcd93xx_rst_gpio (TLMM 83) MUST be disabled on A73 (conflicts with S2MU106 IFPMIC IRQ!)"
 [ "$(fdtget -t x "$K/vendor_boot.dtb" /soc/qcom,dcvs/l3/sp qcom,shared-offset)" = "90" ] || die "L3 shared-offset not fixed to 0x90"
 ! fdtget -l "$K/vendor_boot.dtb" /soc/qcom,scmi | grep -q '^protocol@8[01]$' || die "SCMI protocol@80/81 still present"

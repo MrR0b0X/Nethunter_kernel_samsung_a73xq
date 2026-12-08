@@ -228,6 +228,18 @@
 &cdc_dmic45_gpios { status = "disabled"; };
 &wsa_macro { status = "disabled"; };
 &wsa_swr_gpios { status = "disabled"; };
+&rx_swr_gpios { status = "disabled"; };
+&tx_swr_gpios { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&rx_macro {
+	qcom,is-used-swr-gpio = <0>;
+	/delete-property/ qcom,rx-swr-gpios;
+};
+&tx_macro {
+	qcom,is-used-swr-gpio = <0>;
+	/delete-property/ qcom,tx-swr-gpios;
+};
 &wsa_spkr_en1 { status = "disabled"; };
 &wsa_spkr_en2 { status = "disabled"; };
 &wsa883x_0221 { status = "disabled"; };
