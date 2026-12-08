@@ -38,6 +38,7 @@ PHASE2_OUT=${PHASE2_OUT:-$TOP/drivers612/display/out-a73}
 PHASE3_OUT=${PHASE3_OUT:-$TOP/drivers612/touch/out-a73}
 PHASE4_OUT=${PHASE4_OUT:-$TOP/drivers612/wifibt/out-a73}
 PHASE5_OUT=${PHASE5_OUT:-$TOP/drivers612/busdcvs/out-a73}
+PHASE6_OUT=${PHASE6_OUT:-$TOP/drivers612/power/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -45,7 +46,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase5}
+NAME=${1:-phase6}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -103,11 +104,12 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 4 DTB (base + GPU + Display 4 panels + Touch + Vibrator + SDHC2 + Wi-Fi/BT)
-echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + vibrator + WCN6750 Wi-Fi/BT)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 6 DTB (base + GPU + Display 4 panels + Touch + Power/Battery/USB-PD + Vibrator + SDHC2 + Wi-Fi/BT)
+echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + A73 power/S2MU106/SM5451 + vibrator + WCN6750 Wi-Fi/BT)"
 DISP_DIR=$TOP/drivers612/display
 GPU_DIR=$TOP/drivers612/gpu-video/gpu
 TOUCH_DIR=$TOP/drivers612/touch
+POWER_DIR=$TOP/drivers612/power
 VIB_DIR=$TOP/drivers612/vibrator
 WIFIBT_DIR=$TOP/drivers612/wifibt
 CONN_DIR=$TOP/drivers612/conn
@@ -143,6 +145,7 @@ compile_dtbo a73xq-display-sde "$DISP_DIR" "$DISP_DIR/a73xq-display-sde.dtsi"
 compile_dtbo a73xq-display-panels "$DISP_DIR" "$DISP_DIR/a73xq-display-panels.dtsi"
 compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel-clks.dtsi"
 compile_dtbo a73xq-touch "$TOUCH_DIR" "$TOUCH_DIR/a73xq-touch.dtsi"
+compile_dtbo a73xq-power "$POWER_DIR" "$POWER_DIR/a73xq-power.dtsi"
 compile_dtbo a73xq-vibrator "$VIB_DIR" "$VIB_DIR/a52sxq-vibrator.dtsi"
 {
 	echo '/dts-v1/; /plugin/;'
@@ -153,11 +156,16 @@ cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -P \
 dtc -q -@ -I dts -O dtb -o "$ST/a73xq-wifibt.dtbo" "$ST/a73xq-wifibt.pp.dts"
 
 # Apply in 3 passes so each pass resolves against /__symbols__ produced by the previous pass
+# (a73xq-power.dtbo runs in Pass 2 so &a73_pmk8350 / &a73_pm7325_gpios from Pass 1 resolve)
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
 	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo" \
 	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo"
-fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" "$ST/a73xq-display-panels.dtbo"
+fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" \
+	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
+
+# Disable Qualcomm dummy pmic_glink battery_charger so Samsung sec-battery owns power_supply/battery
+fdtput -t s "$K/vendor_boot.dtb" /soc/qcom,pmic_glink/qcom,battery_charger status disabled
 
 # BT UART SE7 RX default pin state: 6.12 base has bias-pull-up, phone 5.4 has bias-pull-down
 BT_RX_PIN=/soc/pinctrl@f000000/qupv3_se7_4uart_pins/qupv3_se7_default_rx/config
@@ -215,6 +223,15 @@ done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/bt_wcn6750 status)" = "ok" ] || die "/soc/bt_wcn6750 not enabled"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/slim@3ac0000 status)" = "ok" ] || die "/soc/slim@3ac0000 not enabled"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot compatible)" = "a52sxq,dsp-boot" ] || die "missing /soc/a52sxq-dsp-boot"
+[ "$(fdtget "$K/vendor_boot.dtb" /samsung_mobile_device/battery compatible)" = "samsung,sec-battery" ] || die "missing /samsung_mobile_device/battery"
+[ "$(fdtget "$K/vendor_boot.dtb" /samsung_mobile_device/sec-direct-charger compatible)" = "samsung,sec-direct-charger" ] || die "missing /samsung_mobile_device/sec-direct-charger"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_0_geni_se@9c0000/i2c@98c000/s2mu106@3d compatible)" = "samsung,s2mu106mfd" ] || die "missing S2MU106 MFD @ 0x3d"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_0_geni_se@9c0000/i2c@98c000/sm5451@63 compatible)" = "siliconmitus,sm5451" ] || die "missing SM5451 direct charger @ 0x63"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a80000/s2mu106-fuelgauge@3b compatible)" = "samsung,s2mu106-fuelgauge" ] || die "missing S2MU106 fuelgauge @ 0x3b"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a80000/usbpd-s2mu106@3c compatible)" = "s2mu106-usbpd" ] || die "missing S2MU106 USB-PD @ 0x3c"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/spmi@c440000/qcom,pmk8350@0/vadc@3100 compatible)" = "qcom,spmi-adc7" ] || die "missing PMK8350 VADC"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/a52sxq-usb-extcon compatible)" = "samsung,a52sxq-usb-extcon" ] || die "missing /soc/a52sxq-usb-extcon"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,pmic_glink/qcom,battery_charger status)" = "disabled" ] || die "pmic_glink battery_charger must be disabled"
 [ "$(fdtget -t x "$K/vendor_boot.dtb" /soc/qcom,dcvs/l3/sp qcom,shared-offset)" = "90" ] || die "L3 shared-offset not fixed to 0x90"
 ! fdtget -l "$K/vendor_boot.dtb" /soc/qcom,scmi | grep -q '^protocol@8[01]$' || die "SCMI protocol@80/81 still present"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
@@ -222,7 +239,7 @@ fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /so
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, power=s2mu106+sm5451, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -261,7 +278,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=5 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=6 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -278,10 +295,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, top = sys.argv[1:11]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, top = sys.argv[1:12]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -360,6 +377,7 @@ def find_oot_ko(fname):
         os.path.join(phase3_out, fname),
         os.path.join(phase4_out, fname),
         os.path.join(phase5_out, fname),
+        os.path.join(phase6_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -461,6 +479,33 @@ EXTRA_STAGES = [
     ("oot",  "sec_tclm_v2.ko"),
     ("oot",  "sec_tsp_dumpkey.ko"),
     ("oot",  "synaptics_ts.ko"),
+    # --- powerpd stage (A73 S2MU106 IFPMIC + SM5451 25W PPS + sec-battery + USB-PD + VADC + thermistors) ---
+    ("dist", "qcom-vadc-common.ko"),
+    ("dist", "qcom-spmi-adc5.ko"),
+    ("dist", "hwmon.ko"),
+    ("oot",  "a52sxq_usb_glue.ko"),
+    ("oot",  "if_cb_manager.ko"),
+    ("oot",  "switch_class.ko"),
+    ("oot",  "usb_notify_layer.ko"),
+    ("oot",  "vbus_notifier.ko"),
+    ("oot",  "sb-core.ko"),
+    ("oot",  "sec_pd.ko"),
+    ("oot",  "common_muic.ko"),
+    ("oot",  "muic_manager.ko"),
+    ("oot",  "pdic_notifier_module.ko"),
+    ("oot",  "usb_typec_manager.ko"),
+    ("oot",  "s2m_pdic_notifier_module.ko"),
+    ("oot",  "mfd_s2mu106.ko"),
+    ("oot",  "s2mu106_pmeter.ko"),
+    ("oot",  "muic_s2mu106.ko"),
+    ("oot",  "sec-battery.ko"),
+    ("oot",  "s2mu106_fuelgauge.ko"),
+    ("oot",  "s2mu106_charger.ko"),
+    ("oot",  "sm5451-charger.ko"),
+    ("oot",  "sec-direct-charger.ko"),
+    ("oot",  "usb_notifier.ko"),
+    ("oot",  "s2mu106-usbpd.ko"),
+    ("oot",  "sec_thermistor.ko"),
     # --- vibrator stage (COINDC motor, TLMM 62) ---
     ("oot",  "sec_vibrator.ko"),
     ("oot",  "dc_vibrator.ko"),
@@ -564,6 +609,13 @@ assert "qcom_lpm.ko" in seen, "FATAL: qcom_lpm.ko missing"
 assert "a52sxq_bwcompat.ko" in seen, "FATAL: a52sxq_bwcompat.ko missing"
 assert "frpc-adsprpc.ko" in seen, "FATAL: frpc-adsprpc.ko missing"
 assert "a52sxq_dsp_boot.ko" in seen, "FATAL: a52sxq_dsp_boot.ko missing"
+assert "mfd_s2mu106.ko" in seen, "FATAL: mfd_s2mu106.ko missing"
+assert "s2mu106_fuelgauge.ko" in seen, "FATAL: s2mu106_fuelgauge.ko missing"
+assert "s2mu106_charger.ko" in seen, "FATAL: s2mu106_charger.ko missing"
+assert "sm5451-charger.ko" in seen, "FATAL: sm5451-charger.ko missing"
+assert "sec-battery.ko" in seen, "FATAL: sec-battery.ko missing"
+assert "s2mu106-usbpd.ko" in seen, "FATAL: s2mu106-usbpd.ko missing"
+assert "sec_thermistor.ko" in seen, "FATAL: sec_thermistor.ko missing"
 assert order[-1] == "wlan.ko", f"wlan.ko must be last in modules.load, got {order[-1]}"
 assert order.index("qcom-cpufreq-hw.ko") < order.index("sched-walt.ko"), "qcom-cpufreq-hw must precede sched-walt"
 assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
@@ -646,24 +698,24 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 5 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 6 bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
-- A73 6.12 DTB (all Phase 1-4 nodes + bus_dcvs dt-fix: SCMI AP mode, L3 EPSS 0x90 + 300 MHz
-  floor, SE8 GPIO 32/33 freed, thermal trip order + cooling-max fix, a52sxq-dsp-boot node)
-- First-stage modules: full CPU scaling (qcom-cpufreq-hw + sched-walt + qcom_lpm + qcom_stats),
-  Bus DCVS (bwmon + memlat + a52sxq_bwcompat), hardware thermal (thermal_pause, qti_cpufreq_cdev,
-  qti_devfreq_cdev, qcom-spmi-temp-alarm, bcl_pmic5), ADSP/CDSP + FastRPC (frpc-adsprpc +
-  a52sxq_dsp_boot with built-in WALT/LPM/bus_dcvs tunables), Display, GPU, Touch, Vibrator,
-  microSD, WCN6750 Wi-Fi 6 + Bluetooth
+- A73 6.12 DTB (all Phase 1-5 nodes + A73 S2MU106 IFPMIC, SM5451 25W PPS direct charger,
+  S2MU106 5mOhm 5000mAh fuelgauge with all 4 battery vendor profiles, S2MU106 USB-PD,
+  PMK8350 VADC + Samsung thermistors, and Samsung USB extcon bridge)
+- First-stage modules: full A73 battery & charging stack (S2MU106 MFD/fuelgauge/pmeter/charger/
+  MUIC/USB-PD + SM5451 25W direct charger + sec-battery + sec-direct-charger + usb_typec_manager +
+  usb_notifier + PMK8350 VADC + sec_thermistor), CPU scaling/WALT/LPM/Bus DCVS/thermal/ADSP/CDSP,
+  Display, GPU, Touch, Vibrator, microSD, WCN6750 Wi-Fi 6 + Bluetooth
 - modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Full CPU/GPU/DDR speed, deep idle, thermal cooling, and ADSP/CDSP FastRPC active!
-   (Battery/charging IFPMIC S2MU106 + SM5451 comes next in Phase 6.)
+2. Reboot. Real battery percentage, charging, fast charging (AFC/PD/25W PPS), and thermistors active!
+   (Audio WCD938x + CS35L41 comes next in Phase 7.)
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
 	{
@@ -685,7 +737,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 5 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 6 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2

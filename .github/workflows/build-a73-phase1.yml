@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase5, p5-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase6, p6-r1)"
         required: false
-        default: "phase5"
+        default: "phase6"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -185,6 +185,14 @@ jobs:
           path: drivers612/busdcvs/out-a73
           key: a73-phase5-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/adsprpc/**', 'drivers612/realboot/modules/bwcompat/**', 'drivers612/realboot/modules/dspboot/**', 'drivers612/busdcvs/busdcvs.conf', 'drivers612/realboot/vendor-addon/a52sxq-walt.conf') }}
 
+      - name: Restore cached A73 Phase 6 modules (S2MU106 + SM5451 + sec-battery + USB-PD + thermistors)
+        id: cache-phase6-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/power/out-a73
+          key: a73-phase6-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/power/Kbuild', 'drivers612/power/Kbuild.a73', 'drivers612/power/include/**', 'drivers612/power/include-a73/**', 'drivers612/power/src/**', 'drivers612/power/src-a73/**', 'drivers612/samsung-oneui/a52sxq_core/include/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -196,7 +204,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -220,7 +228,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -262,7 +270,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -584,25 +592,91 @@ jobs:
           path: drivers612/busdcvs/out-a73
           key: ${{ steps.cache-phase5-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 5 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 6 out-of-tree modules (A73 S2MU106 + SM5451 + sec-battery + USB-PD + thermistors)
+        if: ${{ steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+
+          if [ ! -s samsung612/modules/sec_core/Module.symvers ]; then
+            echo "== building sec_core.ko for Module.symvers (Phase 3 was cached)"
+            make "${MK_COMMON[@]}" M="$PWD/samsung612/modules/sec_core" modules
+          fi
+
+          echo "== building A73 Phase 6 power stack (23 modules)"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/power" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/samsung612/modules/sec_core/Module.symvers" \
+            A73=1 modules
+
+          OUT="$PWD/drivers612/power/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing built module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage drivers612/power/sb-core.ko sb-core.ko
+          strip_stage drivers612/power/src/battery/common/sec_pd.ko sec_pd.ko
+          strip_stage drivers612/power/sec-battery.ko sec-battery.ko
+          strip_stage drivers612/power/sec-direct-charger.ko sec-direct-charger.ko
+          strip_stage drivers612/power/src/switch/switch_class.ko switch_class.ko
+          strip_stage drivers612/power/src/vbus_notifier/vbus_notifier.ko vbus_notifier.ko
+          strip_stage drivers612/power/pdic_notifier_module.ko pdic_notifier_module.ko
+          strip_stage drivers612/power/usb_typec_manager.ko usb_typec_manager.ko
+          strip_stage drivers612/power/src/usb/typec/manager/if_cb_manager.ko if_cb_manager.ko
+          strip_stage drivers612/power/src/glue/a52sxq_usb_glue.ko a52sxq_usb_glue.ko
+          strip_stage drivers612/power/usb_notify_layer.ko usb_notify_layer.ko
+          strip_stage drivers612/power/src/usb/notify/usb_notifier.ko usb_notifier.ko
+          strip_stage drivers612/power/src/sec_thermistor/sec_thermistor.ko sec_thermistor.ko
+          strip_stage drivers612/power/common_muic.ko common_muic.ko
+          strip_stage drivers612/power/src-a73/muic/common/a73xq/muic_manager.ko muic_manager.ko
+          strip_stage drivers612/power/mfd_s2mu106.ko mfd_s2mu106.ko
+          strip_stage drivers612/power/src-a73/battery/charger/s2mu106_charger/s2mu106_pmeter.ko s2mu106_pmeter.ko
+          strip_stage drivers612/power/src-a73/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.ko s2mu106_fuelgauge.ko
+          strip_stage drivers612/power/src-a73/battery/charger/s2mu106_charger/s2mu106_charger.ko s2mu106_charger.ko
+          strip_stage drivers612/power/muic_s2mu106.ko muic_s2mu106.ko
+          strip_stage drivers612/power/sm5451-charger.ko sm5451-charger.ko
+          strip_stage drivers612/power/s2m_pdic_notifier_module.ko s2m_pdic_notifier_module.ko
+          strip_stage drivers612/power/src-a73/usb/typec/slsi/s2mu106/s2mu106-usbpd.ko s2mu106-usbpd.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 6 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase6-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/power/out-a73
+          key: ${{ steps.cache-phase6-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 6 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase5}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase5"
+          BUILD_NAME="${BUILD_NAME:-phase6}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase6"
 
-      - name: Upload A73 Phase 5 artifacts
+      - name: Upload A73 Phase 6 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase5' }}
-          path: out-a73-phase5/
+          name: a73xq-k612-${{ inputs.build_name || 'phase6' }}
+          path: out-a73-phase6/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase5-logs
+          name: a73xq-k612-phase6-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log

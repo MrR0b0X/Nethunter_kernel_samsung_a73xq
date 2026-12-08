@@ -3,6 +3,9 @@
 # donor still has them. DIRECT=1 adds sec-direct-charger + pca9468.
 # Tristate options are defined as CONFIG_x_MODULE (what the donor was built and run with on
 # its MediaTek GKI target: IS_ENABLED() true, IS_BUILTIN()/#ifdef false); bools as CONFIG_x.
+ifeq ($(A73),1)
+include $(src)/Kbuild.a73
+else
 PDIC ?= 1
 DIRECT ?= 1
 PWR_M := LEDS_SM5714 REGULATOR_S2MPB03 BATTERY_SAMSUNG SB_CORE SEC_PD MFD_SM5714 CHARGER_SM5714 FUELGAUGE_SM5714 \
@@ -89,3 +92,4 @@ endif
 obj-m += src/regulator/s2mpb03/s2mpb03.o
 obj-m += src/leds54/leds-sm5714-fled.o
 obj-m += src/sec_thermistor/sec_thermistor.o
+endif

@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-2.0
+# Galaxy A73 5G (SM-A736B, a73xq) power stack, out-of-tree against Qualcomm 6.12 BSP.
+# Hardware: Samsung S2MU106 IFPMIC (MFD + Fuelgauge 5mOhm + PowerMeter + Charger + MUIC + USB-PD)
+#           + SiliconMitus SM5451 25W PPS Direct Charger + PMK8350 VADC + sec_thermistor.
+# Invoked via: make ... M=$PWD/drivers612/power A73=1 modules
+
+A73_PWR_M := \
+	BATTERY_SAMSUNG SB_CORE SEC_PD \
+	MFD_S2MU106 CHARGER_S2MU106 PM_S2MU106 FUELGAUGE_S2MU106 \
+	DIRECT_CHARGING CHARGER_SM5451 \
+	MUIC_NOTIFIER MUIC_S2MU106 HV_MUIC_S2MU106_AFC MUIC_SUPPORT_PDIC \
+	VBUS_NOTIFIER \
+	PDIC_NOTIFIER PDIC_SLSI_NON_MCU PDIC_S2MU106 \
+	USB_TYPEC_MANAGER_NOTIFIER IF_CB_MANAGER \
+	USB_NOTIFY_LAYER USB_NOTIFIER \
+	SENSORS_SEC_THERMISTOR
+
+A73_PWR_Y := \
+	BATTERY_GKI SB_PQUEUE SB_NOTIFY SB_SYSFS SB_VOTE \
+	STEP_CHARGING AFC_CHARGER AFC_CHARGER_MODE \
+	BATTERY_CISD BATTERY_AGE_FORECAST \
+	FUELGAUGE_S2MU106_USE_5MILLIOHM \
+	USE_MUIC MUIC_CORE MUIC_MANAGER MUIC_SYSFS MUIC_HV \
+	MUIC_SUPPORT_POWERMETER MUIC_SUPPORT_PRSWAP \
+	MUIC_S2MU106_RID HV_MUIC_VOLTAGE_CTRL HICCUP_CHARGER \
+	PDIC_PD30 S2MU106_PDIC_TRY_SNK \
+	S2MU106_TYPEC_WATER S2MU106_TYPEC_WATER_SBU \
+	DISABLE_LOCKSCREEN_USB_RESTRICTION DRV_SAMSUNG \
+	ANDROID_SWITCH SWITCH SEND_PDMSG_IN_PPS_REQUEST_WORK \
+	USB_HW_PARAM PDIC_USE_MODULE_PARAM USB_HOST_NOTIFY \
+	USB_NOTIFY_PROC_LOG USB_EXTERNAL_NOTIFY \
+	SUPPORT_USB_TYPEC_OPS USB_AUDIO_ENHANCED_DETECT_TIME
+
+A73_PWR_DEFS := $(foreach c,$(A73_PWR_M),-DCONFIG_$(c)_MODULE=1) \
+                $(foreach c,$(A73_PWR_Y),-DCONFIG_$(c)=1)
+
+# include-a73 MUST precede include so A73 muic.h / s2mu106 headers win over A52s sm5714 ones
+ccflags-y += $(A73_PWR_DEFS) \
+	-I$(src)/../../bsp612/soc-repo/include \
+	-I$(src)/include-a73 \
+	-I$(src)/include \
+	-I$(src)/src/battery/common \
+	-I$(src)/src-a73/battery/charger/s2mu106_charger \
+	-I$(src)/src-a73/battery/fuelgauge/s2mu106_fuelgauge \
+	-I$(src)/src-a73/battery/charger/sm5451_charger \
+	-I$(src)/src/glue \
+	-I$(src)/src/usb/notify \
+	-I$(src)/../samsung-oneui/a52sxq_core/include \
+	-I$(src)/../../samsung612/modules/sec_core/include \
+	-Wformat
+
+# ---- Shared 6.12 Samsung battery & USB framework ----
+obj-m += sb-core.o
+sb-core-y := src/battery/core/sb_core.o src/battery/core/sb_pqueue.o \
+	src/battery/core/sb_notify.o src/battery/core/sb_sysfs.o src/battery/core/sb_vote.o
+
+obj-m += src/battery/common/sec_pd.o
+
+obj-m += sec-battery.o
+sec-battery-y := $(addprefix src/battery/common/, \
+	sec_charging_modprobe.o sec_battery.o sec_battery_vote.o \
+	sec_battery_thermal.o sec_battery_sysfs.o sec_battery_dt.o \
+	sec_battery_ttf.o sec_adc.o sec_cisd.o sb_full_soc.o \
+	sec_step_charging.o sb_oneui_attrs.o)
+
+obj-m += sec-direct-charger.o
+sec-direct-charger-y := src/battery/common/sb_pass_through.o \
+	src/battery/common/sec_direct_charger.o
+
+obj-m += src/switch/switch_class.o
+obj-m += src/vbus_notifier/vbus_notifier.o
+
+obj-m += pdic_notifier_module.o
+pdic_notifier_module-y := $(addprefix src/usb/typec/common/, \
+	pdic_notifier.o pdic_sysfs.o pdic_core.o pdic_misc.o pdic_param.o)
+
+obj-m += usb_typec_manager.o
+usb_typec_manager-y := src/usb/typec/manager/usb_typec_manager_notifier.o \
+	src/usb/typec/manager/usb_typec_manager_hwparam.o
+
+obj-m += src/usb/typec/manager/if_cb_manager.o
+
+obj-m += src/glue/a52sxq_usb_glue.o
+
+obj-m += usb_notify_layer.o
+usb_notify_layer-y := $(addprefix src/usb/notify/, \
+	usb_notify.o usb_notify_sysfs.o dock_notify.o \
+	host_notify_class.o external_notify.o usblog_proc_notify.o)
+
+obj-m += src/usb/notify/usb_notifier.o
+obj-m += src/sec_thermistor/sec_thermistor.o
+
+# ---- A73-specific MUIC common + manager ----
+obj-m += common_muic.o
+common_muic-y := $(addprefix src-a73/muic/common/a73xq/, \
+	muic_notifier.o muic_param.o muic_sysfs.o muic_core.o)
+
+obj-m += src-a73/muic/common/a73xq/muic_manager.o
+
+# ---- A73 S2MU106 IFPMIC (MFD + PowerMeter + Fuelgauge + Charger + MUIC) ----
+obj-m += mfd_s2mu106.o
+mfd_s2mu106-y := src-a73/mfd/slsi/s2mu106/s2mu106_core.o \
+	src-a73/mfd/slsi/s2mu106/s2mu106_irq.o
+
+obj-m += src-a73/battery/charger/s2mu106_charger/s2mu106_pmeter.o
+obj-m += src-a73/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.o
+obj-m += src-a73/battery/charger/s2mu106_charger/s2mu106_charger.o
+
+obj-m += muic_s2mu106.o
+muic_s2mu106-y := src-a73/muic/slsi/s2mu106/s2mu106-muic.o \
+	src-a73/muic/slsi/s2mu106/s2mu106-muic-afc.o
+
+# ---- A73 SM5451 25W PPS Direct Charger ----
+obj-m += sm5451-charger.o
+sm5451-charger-y := src-a73/battery/charger/sm5451_charger/sm5451_charger.o \
+	src-a73/battery/charger/sm5451_charger/sm5451_direct_charger.o
+
+# ---- A73 SLSI non-MCU USB-PD + S2MU106 USB-PD ----
+obj-m += s2m_pdic_notifier_module.o
+s2m_pdic_notifier_module-y := $(addprefix src-a73/usb/typec/slsi/common/, \
+	s2m_pdic_notifier.o usbpd.o usbpd_cc.o usbpd_policy.o usbpd_manager.o)
+
+obj-m += src-a73/usb/typec/slsi/s2mu106/s2mu106-usbpd.o
