@@ -662,6 +662,8 @@ EXTRA_STAGES = [
     ("oot",  "icnss2.ko"),
     ("dist", "msm_geni_serial.ko"),
     ("oot",  "btpower.ko"),
+    # --- USB-C audio ADSP offload (AFE port 0x7000, fixes silent USB-C DACs/headsets) ---
+    ("dist", "snd-usb-audio-qmi.ko"),
     # --- btslim stage (SLIMbus BT audio) ---
     ("dist", "bam_dma.ko"),
     ("dist", "slimbus.ko"),
@@ -801,6 +803,7 @@ assert "snd-soc-wm-adsp.ko" in seen, "FATAL: snd-soc-wm-adsp.ko missing"
 assert "snd-soc-cirrus-amp.ko" in seen, "FATAL: snd-soc-cirrus-amp.ko missing"
 assert "snd-soc-cs35l41-i2c.ko" in seen, "FATAL: snd-soc-cs35l41-i2c.ko missing"
 assert "machine_dlkm.ko" in seen, "FATAL: machine_dlkm.ko missing"
+assert "snd-usb-audio-qmi.ko" in seen, "FATAL: snd-usb-audio-qmi.ko missing"
 assert "a52_modem_guard.ko" in seen, "FATAL: a52_modem_guard.ko missing"
 assert "msm_sharedmem.ko" in seen, "FATAL: msm_sharedmem.ko missing"
 assert "ipam.ko" in seen, "FATAL: ipam.ko missing"
