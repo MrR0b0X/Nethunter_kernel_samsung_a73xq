@@ -246,27 +246,27 @@ def patch_lahaina(s):
         '\tif (left_dai) {\n'
         '\t\tstruct snd_soc_dapm_context *left_dapm =\n'
         '\t\t\tsnd_soc_component_get_dapm(left_dai->component);\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left AMP Capture");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left AMP Playback");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left AMP SPK");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left VP");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left VBST");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left ISENSE");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left VSENSE");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "Left TEMP");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "AMP Capture");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "AMP Playback");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "AMP SPK");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "VP");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "VBST");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "ISENSE");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "VSENSE");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(left_dapm, "TEMP");\n'
         '\t\tsnd_soc_dapm_sync(left_dapm);\n'
         '\t}\n'
         '\tif (right_dai) {\n'
         '\t\tstruct snd_soc_dapm_context *right_dapm =\n'
         '\t\t\tsnd_soc_component_get_dapm(right_dai->component);\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right AMP Capture");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right AMP Playback");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right AMP SPK");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right VP");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right VBST");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right ISENSE");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right VSENSE");\n'
-        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "Right TEMP");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "AMP Capture");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "AMP Playback");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "AMP SPK");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "VP");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "VBST");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "ISENSE");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "VSENSE");\n'
+        '\t\tsnd_soc_dapm_ignore_suspend(right_dapm, "TEMP");\n'
         '\t\tsnd_soc_dapm_sync(right_dapm);\n'
         '\t\tregister_cirrus_bigdata_cb(right_dai->component);\n'
         '\t}\n'
@@ -322,7 +322,19 @@ def patch_lahaina(s):
         "lahaina.c quat_tdm_tx_0 dai_fmt",
     )
 
-    # 7f. Parse qcom,codec-conf and assign card->codec_conf before devm_snd_soc_register_card
+    # 7f. Skip WCD938x/937x MBHC headset detection when qcom,wcd-disabled = <1> (A73 has no WCD codec!)
+    s = replace_once(
+        s,
+        '\tpr_err("%s : codec_reg_done = true \\n",__func__);\n\n'
+        '\tmbhc_calibration = def_wcd_mbhc_cal(component);',
+        '\tpr_err("%s : codec_reg_done = true \\n",__func__);\n\n'
+        '\tif (pdata->wcd_disabled)\n'
+        '\t\treturn 0;\n\n'
+        '\tmbhc_calibration = def_wcd_mbhc_cal(component);',
+        "lahaina.c skip MBHC when wcd_disabled",
+    )
+
+    # 7g. Parse qcom,codec-conf and assign card->codec_conf before devm_snd_soc_register_card
     s = replace_once(
         s,
         '\tret = devm_snd_soc_register_card(&pdev->dev, card);',
