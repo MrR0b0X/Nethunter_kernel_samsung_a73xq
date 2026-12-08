@@ -615,7 +615,7 @@ jobs:
 
           echo "== building A73 Phase 6 power stack (23 modules)"
           make "${MK_COMMON[@]}" M="$PWD/drivers612/power" \
-            KBUILD_EXTRA_SYMBOLS="$PWD/samsung612/modules/sec_core/Module.symvers" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/samsung612/modules/sec_core/Module.symvers $PWD/bsp612/soc-repo-staging/build/Module.symvers" \
             A73=1 modules
 
           OUT="$PWD/drivers612/power/out-a73"
