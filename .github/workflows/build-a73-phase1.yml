@@ -257,6 +257,14 @@ jobs:
           path: drivers612/camera/out-a73
           key: a73-camera-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/camera/Kbuild.tail', 'drivers612/camera/work/**', 'drivers612/camera/work.upstream/**', 'drivers612/power/src-a73/leds/**') }}
 
+      - name: Restore cached A73 i2c-gpio module (for sw_i2c0 S2MPB03)
+        id: cache-i2c-gpio
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/camera/i2c-gpio-out-a73
+          key: a73-i2c-gpio-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -268,7 +276,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' || steps.cache-i2c-gpio.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -292,7 +300,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' || steps.cache-i2c-gpio.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -334,7 +342,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' || steps.cache-i2c-gpio.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -1142,6 +1150,37 @@ jobs:
         with:
           path: drivers612/camera/out-a73
           key: ${{ steps.cache-camera-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 i2c-gpio module (unmodified GKI driver for sw_i2c0 S2MPB03)
+        if: ${{ steps.cache-i2c-gpio.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          W=/tmp/a73-i2c-gpio
+          rm -rf "$W" && mkdir -p "$W"
+          cp bsp612/kernel/drivers/i2c/busses/i2c-gpio.c "$W/"
+          if grep -qw 'i2c_bit_add_numbered_bus' bsp612/out/lahaina/Module.symvers; then
+            echo 'obj-m := i2c-gpio.o' > "$W/Kbuild"
+          else
+            cp bsp612/kernel/drivers/i2c/algos/i2c-algo-bit.c "$W/"
+            echo 'obj-m := i2c-algo-bit.o i2c-gpio.o' > "$W/Kbuild"
+          fi
+          make -C "$PWD/bsp612/kernel" O="$PWD/bsp612/out/lahaina" ARCH=arm64 LLVM="$CLANG_BIN/" \
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/" M="$W" \
+            KBUILD_BUILD_USER=android-build KBUILD_BUILD_HOST=localhost -j"$(nproc)" modules
+          OUT="$PWD/drivers612/camera/i2c-gpio-out-a73"
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          for k in "$W"/*.ko; do
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/$(basename "$k")" "$k"
+          done
+          ls -lh "$OUT"
+
+      - name: Save A73 i2c-gpio module cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-i2c-gpio.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/camera/i2c-gpio-out-a73
+          key: ${{ steps.cache-i2c-gpio.outputs.cache-primary-key }}
 
       - name: Package A73 Phase 8 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |

@@ -47,6 +47,7 @@ NFC_OUT=${NFC_OUT:-$TOP/drivers612/nfc/out-a73}
 SENSORS_OUT=${SENSORS_OUT:-$TOP/drivers612/sensors-factory/out-a73}
 ONEUI_OUT=${ONEUI_OUT:-$TOP/drivers612/samsung-oneui/out-a73}
 CAMERA_OUT=${CAMERA_OUT:-$TOP/drivers612/camera/out-a73}
+I2C_GPIO_OUT=${I2C_GPIO_OUT:-$TOP/drivers612/camera/i2c-gpio-out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -381,10 +382,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$FP_OUT" "$MODEM_OUT" "$NFC_OUT" "$SENSORS_OUT" "$ONEUI_OUT" "$CAMERA_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$FP_OUT" "$MODEM_OUT" "$NFC_OUT" "$SENSORS_OUT" "$ONEUI_OUT" "$CAMERA_OUT" "$I2C_GPIO_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, fp_out, modem_out, nfc_out, sensors_out, oneui_out, camera_out, top = sys.argv[1:20]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, fp_out, modem_out, nfc_out, sensors_out, oneui_out, camera_out, i2c_gpio_out, top = sys.argv[1:21]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -471,6 +472,7 @@ def find_oot_ko(fname):
         os.path.join(sensors_out, fname),
         os.path.join(oneui_out, fname),
         os.path.join(camera_out, fname),
+        os.path.join(i2c_gpio_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -565,7 +567,8 @@ EXTRA_STAGES = [
     # --- i2c stage ---
     ("dist", "msm_gpi.ko"),
     ("dist", "i2c-msm-geni.ko"),
-    ("dist", "i2c-gpio.ko"),
+    *( [("oot", "i2c-algo-bit.ko")] if os.path.isfile(os.path.join(i2c_gpio_out, "i2c-algo-bit.ko")) else [] ),
+    ("oot",  "i2c-gpio.ko"),
     # --- nfc stage (NXP PN547 / SN100U on SE9 I2C @ 0x2b) ---
     ("oot",  "nfc_sec.ko"),
     # --- touch stage (Synaptics S3908 + Samsung sec_input + sec_core) ---
