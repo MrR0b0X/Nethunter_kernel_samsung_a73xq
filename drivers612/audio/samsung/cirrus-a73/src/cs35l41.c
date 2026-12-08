@@ -180,12 +180,21 @@ static int cs35l41_dsp_power_ev(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMU:
 
 		if (cs35l41->halo_booted == false) {
-			wm_adsp_event(w, kcontrol, event);
-			dev_info(cs35l41->dev, "%s: loaded\n", __func__);
-			cs35l41->halo_booted = true;
-			cs35l41->halo_played = false;
+			int dsp_ret = wm_adsp_event(w, kcontrol, event);
+
+			if (dsp_ret == 0 && cs35l41->dsp.running) {
+				dev_info(cs35l41->dev, "%s: loaded\n", __func__);
+				cs35l41->halo_booted = true;
+				cs35l41->halo_played = false;
+			} else {
+				dev_err(cs35l41->dev,
+					"%s: DSP firmware failed (ret=%d running=%d), keeping ASP bypass\n",
+					__func__, dsp_ret, cs35l41->dsp.running);
+				cs35l41->halo_booted = false;
+			}
 		}
-		cirrus_cal_apply(cs35l41->pdata.mfd_suffix);
+		if (cs35l41->halo_booted)
+			cirrus_cal_apply(cs35l41->pdata.mfd_suffix);
 
 		return 0;
 	case SND_SOC_DAPM_PRE_PMD:
@@ -977,7 +986,18 @@ static int cs35l41_main_amp_event(struct snd_soc_dapm_widget *w,
 			cs35l41_set_csplmboxcmd(cs35l41,
 						CSPL_MBOX_CMD_RESUME);
 		} else {
-			if (cs35l41->dsp.preloaded) {
+			if (!cs35l41->halo_booted) {
+				/*
+				 * Halo DSP firmware is not running; force DAC input
+				 * directly to ASPRX1 so speakers are never stuck silent.
+				 */
+				regcache_drop_region(cs35l41->regmap,
+						CS35L41_DAC_PCM1_SRC,
+						CS35L41_DAC_PCM1_SRC);
+				regmap_write(cs35l41->regmap,
+					CS35L41_DAC_PCM1_SRC,
+					CS35L41_INPUT_SRC_ASPRX1);
+			} else if (cs35l41->dsp.preloaded) {
 				if (cs35l41->halo_played == false) {
 					cs35l41_set_csplmboxcmd(cs35l41,
 							CSPL_MBOX_CMD_PAUSE);

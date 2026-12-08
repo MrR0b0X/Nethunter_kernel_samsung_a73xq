@@ -191,30 +191,47 @@ def patch_lahaina(s):
         flags=re.DOTALL,
     )
 
-    # 7c. lahaina_tdm_hw_params: clock every Cirrus codec DAI from SCLK
+    # 7b2. Fix TDM slot_mask in lahaina_tdm_snd_hw_params() (both playback & capture):
+    # Upstream 6.12 lahaina.c computes `slot_mask = 0x0000FFFF >> (16 - slots)` (0x000F = 4 slots
+    # when qcom,tdm-max-slots = 4), even when QUAT_TDM_RX_0 uses channels = 2 (0x0003).
+    # Match Samsung 5.4 Nova-Kernel lahaina.c: `slot_mask = 0xFFFFFFFF >> (32 - channels)`!
+    old_slot_mask = "slot_mask = 0x0000FFFF >> (16 - slots);"
+    assert s.count(old_slot_mask) == 2, f"expected 2 TDM slot_mask lines, found {s.count(old_slot_mask)}"
+    s = s.replace(old_slot_mask, "slot_mask = 0xFFFFFFFF >> (32 - channels);")
+
+    # 7c. lahaina_tdm_hw_params: clock every Cirrus codec DAI from SCLK & log TDM params
     s = regex_replace_once(
         s,
         r'(ret = snd_soc_dai_set_sysclk\(cpu_dai, 0, clk_freq, SND_SOC_CLOCK_OUT\);\s*'
         r'if \(ret < 0\)\s*'
         r'pr_err\("%s: failed to set tdm clk, err:%d\\n",\s*'
         r'__func__, ret\);)',
-        lambda m: m.group(1) + (
-            '\n'
-            '#if IS_ENABLED(CONFIG_SND_SOC_CIRRUS_AMP)\n'
-            '\t{\n'
-            '\t\tstruct snd_soc_dai *a73_codec_dai;\n'
-            '\t\tint a73_i;\n'
-            '\t\tfor_each_rtd_codec_dais(rtd, a73_i, a73_codec_dai) {\n'
-            '\t\t\tret = snd_soc_dai_set_sysclk(a73_codec_dai, 0,\n'
-            '\t\t\t\t\tclk_freq, SND_SOC_CLOCK_IN);\n'
-            '\t\t\tif (ret < 0)\n'
-            '\t\t\t\tpr_err("%s: failed to set codec tdm clk, err:%d\\n",\n'
-            '\t\t\t\t\t__func__, ret);\n'
-            '\t\t\tret = snd_soc_component_set_sysclk(a73_codec_dai->component,\n'
-            '\t\t\t\t\tCLK_SRC_SCLK, 0, clk_freq, SND_SOC_CLOCK_IN);\n'
-            '\t\t}\n'
-            '\t}\n'
-            '#endif'
+        lambda m: (
+            'pr_info("%s: a73xq tdm dai=0x%x stream=%d ch=%d slots=%d mask=0x%x rate=%u clk=%u\\n",\n'
+            '\t\t__func__, cpu_dai->id, substream->stream, channels, slots, slot_mask, rate, clk_freq);\n\t'
+            + m.group(1) + (
+                '\n'
+                '#if IS_ENABLED(CONFIG_SND_SOC_CIRRUS_AMP)\n'
+                '\t{\n'
+                '\t\tstruct snd_soc_dai *a73_codec_dai;\n'
+                '\t\tint a73_i, a73_ret;\n'
+                '\t\tfor_each_rtd_codec_dais(rtd, a73_i, a73_codec_dai) {\n'
+                '\t\t\ta73_ret = snd_soc_dai_set_sysclk(a73_codec_dai, 0,\n'
+                '\t\t\t\t\tclk_freq, SND_SOC_CLOCK_IN);\n'
+                '\t\t\tif (a73_ret < 0 && a73_ret != -ENOTSUPP) {\n'
+                '\t\t\t\tpr_err("%s: failed to set codec tdm clk, err:%d\\n",\n'
+                '\t\t\t\t\t__func__, a73_ret);\n'
+                '\t\t\t\tret = a73_ret;\n'
+                '\t\t\t}\n'
+                '\t\t\ta73_ret = snd_soc_component_set_sysclk(a73_codec_dai->component,\n'
+                '\t\t\t\t\tCLK_SRC_SCLK, 0, clk_freq, SND_SOC_CLOCK_IN);\n'
+                '\t\t\tif (a73_ret < 0 && a73_ret != -ENOTSUPP)\n'
+                '\t\t\t\tpr_err("%s: failed to set codec comp sysclk, err:%d\\n",\n'
+                '\t\t\t\t\t__func__, a73_ret);\n'
+                '\t\t}\n'
+                '\t}\n'
+                '#endif'
+            )
         ),
         "lahaina.c TDM codec sysclk",
     )

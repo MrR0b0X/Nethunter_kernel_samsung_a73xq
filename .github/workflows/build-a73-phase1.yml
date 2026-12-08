@@ -209,6 +209,14 @@ jobs:
           path: drivers612/gpu-video/video/out-a73
           key: a73-video-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/gpu-video/video/Kbuild', 'drivers612/gpu-video/video/build.sh', 'drivers612/gpu-video/video/config/**', 'drivers612/gpu-video/video/include/**', 'drivers612/gpu-video/video/msm/**') }}
 
+      - name: Restore cached A73 Fingerprint modules (Goodix GW9558X)
+        id: cache-fp-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/fingerprint/out-a73
+          key: a73-fp-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/fingerprint/src-a73/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -220,7 +228,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -244,7 +252,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -286,7 +294,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -804,6 +812,40 @@ jobs:
         with:
           path: drivers612/gpu-video/video/out-a73
           key: ${{ steps.cache-video-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 Fingerprint modules (Goodix GW9558X)
+        if: ${{ steps.cache-fp-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+          echo "== building fingerprint_sysfs.ko + fingerprint.ko (Goodix GW9558X)"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/fingerprint/src-a73" modules
+          OUT="$PWD/drivers612/fingerprint/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          for m in fingerprint_sysfs.ko fingerprint.ko; do
+            src="drivers612/fingerprint/src-a73/$m"
+            [ -s "$src" ] || { echo "Missing fingerprint module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/$m" "$src"
+          done
+          ls -lh "$OUT"
+
+      - name: Save A73 Fingerprint modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-fp-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/fingerprint/out-a73
+          key: ${{ steps.cache-fp-mods.outputs.cache-primary-key }}
 
       - name: Package A73 Phase 7 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |

@@ -41,6 +41,7 @@ PHASE5_OUT=${PHASE5_OUT:-$TOP/drivers612/busdcvs/out-a73}
 PHASE6_OUT=${PHASE6_OUT:-$TOP/drivers612/power/out-a73}
 PHASE7_OUT=${PHASE7_OUT:-$TOP/drivers612/audio/out-a73}
 VIDEO_OUT=${VIDEO_OUT:-$TOP/drivers612/gpu-video/video/out-a73}
+FP_OUT=${FP_OUT:-$TOP/drivers612/fingerprint/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -116,6 +117,7 @@ POWER_DIR=$TOP/drivers612/power
 AUDIO_DIR=$TOP/drivers612/audio
 FASTRPC_DIR=$TOP/drivers612/secure/adsprpc
 VIB_DIR=$TOP/drivers612/vibrator
+FP_DIR=$TOP/drivers612/fingerprint
 WIFIBT_DIR=$TOP/drivers612/wifibt
 CONN_DIR=$TOP/drivers612/conn
 
@@ -154,6 +156,7 @@ compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel
 compile_dtbo a73xq-touch "$TOUCH_DIR" "$TOUCH_DIR/a73xq-touch.dtsi"
 compile_dtbo a73xq-power "$POWER_DIR" "$POWER_DIR/a73xq-power.dtsi"
 compile_dtbo a73xq-vibrator "$VIB_DIR" "$VIB_DIR/a52sxq-vibrator.dtsi"
+compile_dtbo a73xq-fingerprint "$FP_DIR" "$FP_DIR/a73xq-fingerprint.dtsi"
 {
 	echo '/dts-v1/; /plugin/;'
 	echo "#include \"$WIFIBT_DIR/a73xq-wifibt.dtsi\""
@@ -178,7 +181,7 @@ fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
 	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-video.dtbo" "$ST/a73xq-display-sde.dtbo" \
 	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo"
 fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" \
-	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo" "$ST/a73xq-fastrpc.dtbo"
+	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo" "$ST/a73xq-fastrpc.dtbo" "$ST/a73xq-fingerprint.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
 
 # Disable Qualcomm dummy pmic_glink battery_charger so Samsung sec-battery owns power_supply/battery
@@ -242,6 +245,9 @@ done
 [ "$(fdtget "$K/vendor_boot.dtb" /samsung_mobile_device/fixed_regulator@0 compatible)" = "regulator-fixed" ] || die "missing touch AVDD fixed_regulator@0"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/ss_touch compatible)" = "samsung,ss_touch" ] || die "missing /soc/ss_touch"
 [ "$(fdtget "$K/vendor_boot.dtb" /dc_vibrator compatible)" = "samsung,dc_vibrator" ] || die "missing /dc_vibrator"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/gw9558 compatible)" = "goodix,gw9558x" ] || die "missing Goodix GW9558X /soc/gw9558"
+fdtget "$K/vendor_boot.dtb" /soc/pinctrl@f000000/gw9558x_rst/mux pins >/dev/null || die "missing gw9558x_rst pinctrl"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/spi@a98000 status)" = "disabled" ] || die "qupv3_se14_spi (TZ fingerprint SPI) MUST stay disabled"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/sdhci@8804000 status)" = "ok" ] || die "microSD sdhc_2 node not enabled"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,wcn6750 compatible)" = "qcom,wcn6750" ] || die "missing /soc/qcom,wcn6750 icnss2 node"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/remoteproc-wpss@8a00000 firmware-name)" = "wpss.mdt" ] || die "wpss_pas firmware-name must be wpss.mdt"
@@ -276,7 +282,7 @@ fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /so
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, video=venus, fastrpc=ok, touch=s3908, power=s2mu106+sm5451, audio=bolero+cs35l41x2, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, video=venus, fastrpc=ok, touch=s3908, fp=gw9558x, power=s2mu106+sm5451, audio=bolero+cs35l41x2, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -315,7 +321,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=7 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=7 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -332,10 +338,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$FP_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, top = sys.argv[1:14]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, fp_out, top = sys.argv[1:15]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -417,6 +423,7 @@ def find_oot_ko(fname):
         os.path.join(phase6_out, fname),
         os.path.join(phase7_out, fname),
         os.path.join(video_out, fname),
+        os.path.join(fp_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -551,6 +558,9 @@ EXTRA_STAGES = [
     # --- vibrator stage (COINDC motor, TLMM 62) ---
     ("oot",  "sec_vibrator.ko"),
     ("oot",  "dc_vibrator.ko"),
+    # --- fingerprint stage (Goodix GW9558X optical under-display, TZ SPI SE14) ---
+    ("oot",  "fingerprint_sysfs.ko"),
+    ("oot",  "fingerprint.ko"),
     # --- sdcard (SDHC2 microSD) stage ---
     ("dist", "cqhci.ko"),
     ("dist", "sdhci-msm.ko"),

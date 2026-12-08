@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A73 5G (SM-A736B, a73xq): optical under-display fingerprint sensor
+ * (Goodix GW9558X) for the Qualcomm 6.12 BSP.
+ *
+ * Verified from Nova-Kernel arch/arm64/boot/dts/samsung/a73/a73xq/a73xq_eur_open_w00_r02.dts
+ * (lines 5473-5516):
+ *   - Platform device (compatible = "goodix,gw9558x") with CONFIG_FINGERPRINT_SECURE=1.
+ *   - SPI bus QUP SE14 (TLMM 56..59) belongs to TrustZone and is already reserved via
+ *     qcom,gpios-reserved in bsp612/dts/a73xq-bringup-overlay.dts; qupv3_se14_spi stays disabled.
+ *   - Power rail: PM8350C L3 ("VDD_BTP_3P3", 3.300 V fixed, HPM init-mode 4).
+ *   - Reset GPIO: TLMM 35 (0x23), pinctrl gw9558x_rst (output-low, pull-down, 2 mA).
+ */
+
+&tlmm {
+	gw9558x_rst: gw9558x_rst {
+		mux {
+			pins = "gpio35";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio35";
+			drive-strength = <2>;
+			output-low;
+			bias-pull-down;
+		};
+	};
+};
+
+&pm8350c_l3 {
+	regulator-name = "VDD_BTP_3P3";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	qcom,init-voltage = <3300000>;
+	qcom,init-mode = <4>;
+};
+
+&soc {
+	gw9558: gw9558 {
+		compatible = "goodix,gw9558x";
+		reg = <0x0>;
+		spi-max-frequency = <25000000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&gw9558x_rst>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		goodix,btp-regulator = "VDD_BTP_3P3";
+		VDD_BTP_3P3-supply = <&pm8350c_l3>;
+		goodix,gpio_reset = <&tlmm 35 0>;
+		goodix,chip_id = "GW9558";
+		goodix,position = "10.38,0.00,9.10,9.10,14.80,14.80,12.00,12.00,5.00";
+		goodix,modelinfo = "A736";
+		goodix,rb = "800,235,-1,EFEFEF,999999";
+	};
+};
