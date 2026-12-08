@@ -198,22 +198,24 @@ def patch_lahaina(s):
         r'if \(ret < 0\)\s*'
         r'pr_err\("%s: failed to set tdm clk, err:%d\\n",\s*'
         r'__func__, ret\);)',
-        r'\1\n'
-        '#if IS_ENABLED(CONFIG_SND_SOC_CIRRUS_AMP)\n'
-        '\t{\n'
-        '\t\tstruct snd_soc_dai *a73_codec_dai;\n'
-        '\t\tint a73_i;\n'
-        '\t\tfor_each_rtd_codec_dais(rtd, a73_i, a73_codec_dai) {\n'
-        '\t\t\tret = snd_soc_dai_set_sysclk(a73_codec_dai, 0,\n'
-        '\t\t\t\t\tclk_freq, SND_SOC_CLOCK_IN);\n'
-        '\t\t\tif (ret < 0)\n'
-        '\t\t\t\tpr_err("%s: failed to set codec tdm clk, err:%d\\n",\n'
-        '\t\t\t\t\t__func__, ret);\n'
-        '\t\t\tret = snd_soc_component_set_sysclk(a73_codec_dai->component,\n'
-        '\t\t\t\t\tCLK_SRC_SCLK, 0, clk_freq, SND_SOC_CLOCK_IN);\n'
-        '\t\t}\n'
-        '\t}\n'
-        '#endif',
+        lambda m: m.group(1) + (
+            '\n'
+            '#if IS_ENABLED(CONFIG_SND_SOC_CIRRUS_AMP)\n'
+            '\t{\n'
+            '\t\tstruct snd_soc_dai *a73_codec_dai;\n'
+            '\t\tint a73_i;\n'
+            '\t\tfor_each_rtd_codec_dais(rtd, a73_i, a73_codec_dai) {\n'
+            '\t\t\tret = snd_soc_dai_set_sysclk(a73_codec_dai, 0,\n'
+            '\t\t\t\t\tclk_freq, SND_SOC_CLOCK_IN);\n'
+            '\t\t\tif (ret < 0)\n'
+            '\t\t\t\tpr_err("%s: failed to set codec tdm clk, err:%d\\n",\n'
+            '\t\t\t\t\t__func__, ret);\n'
+            '\t\t\tret = snd_soc_component_set_sysclk(a73_codec_dai->component,\n'
+            '\t\t\t\t\tCLK_SRC_SCLK, 0, clk_freq, SND_SOC_CLOCK_IN);\n'
+            '\t\t}\n'
+            '\t}\n'
+            '#endif'
+        ),
         "lahaina.c TDM codec sysclk",
     )
 
