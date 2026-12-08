@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase2, p2-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase3, p3-r1)"
         required: false
-        default: "phase2"
+        default: "phase3"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -161,6 +161,14 @@ jobs:
           path: drivers612/display/out-a73
           key: a73-phase2-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/display/build.sh', 'drivers612/display/lcd_class/**', 'drivers612/display/sec_panel_notifier_v2/**', 'drivers612/display/techpack/display-drivers/**', 'drivers612/display/techpack/display-drivers.upstream/**', 'drivers612/display/techpack/mm-drivers.upstream/**', 'drivers612/qfprom-sys/**', 'drivers612/gpu-video/gpu/build.sh', 'drivers612/gpu-video/gpu/prepare.sh', 'drivers612/gpu-video/gpu/patches/**') }}
 
+      - name: Restore cached A73 Phase 3 modules (sec_core + Synaptics S3908 touch + dc_vibrator)
+        id: cache-phase3-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/touch/out-a73
+          key: a73-phase3-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/touch/src/**', 'drivers612/vibrator/src-a73/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -172,7 +180,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -196,7 +204,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -238,7 +246,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -357,25 +365,75 @@ jobs:
           path: drivers612/display/out-a73
           key: ${{ steps.cache-phase2-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 2 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 3 out-of-tree modules (sec_core + Synaptics S3908 touch + dc_vibrator)
+        if: ${{ steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+
+          echo "== building sec_core.ko"
+          make "${MK_COMMON[@]}" M="$PWD/samsung612/modules/sec_core" modules
+
+          echo "== building Samsung sec_input + Synaptics S3908 (VBUS=0)"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/touch/src" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/samsung612/modules/sec_core/Module.symvers" \
+            SEC_INPUT_VBUS=0 modules
+
+          echo "== building sec_vibrator.ko + dc_vibrator.ko"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/vibrator/src-a73" modules
+
+          OUT="$PWD/drivers612/touch/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing built module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage samsung612/modules/sec_core/sec_core.ko sec_core.ko
+          for m in sec_tsp_log.ko sec_input_notifier.ko sec_cmd.ko sec_secure_touch.ko \
+                   sec_common_fn.ko sec_tclm_v2.ko sec_tsp_dumpkey.ko synaptics_ts.ko; do
+            strip_stage "drivers612/touch/src/$m" "$m"
+          done
+          strip_stage drivers612/vibrator/src-a73/sec_vibrator.ko sec_vibrator.ko
+          strip_stage drivers612/vibrator/src-a73/dc_vibrator.ko dc_vibrator.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 3 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase3-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/touch/out-a73
+          key: ${{ steps.cache-phase3-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 3 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase2}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase2"
+          BUILD_NAME="${BUILD_NAME:-phase3}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase3"
 
-      - name: Upload A73 Phase 2 artifacts
+      - name: Upload A73 Phase 3 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase2' }}
-          path: out-a73-phase2/
+          name: a73xq-k612-${{ inputs.build_name || 'phase3' }}
+          path: out-a73-phase3/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase2-logs
+          name: a73xq-k612-phase3-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log

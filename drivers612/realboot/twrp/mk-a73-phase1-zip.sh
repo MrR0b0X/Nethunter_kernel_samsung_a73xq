@@ -35,6 +35,7 @@ BSP=$TOP/bsp612
 DIST=${DIST:-$BSP/out/dist}
 SECURE_OUT=${SECURE_OUT:-$TOP/drivers612/secure/out-a73}
 PHASE2_OUT=${PHASE2_OUT:-$TOP/drivers612/display/out-a73}
+PHASE3_OUT=${PHASE3_OUT:-$TOP/drivers612/touch/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -42,7 +43,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase2}
+NAME=${1:-phase3}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -100,10 +101,12 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 2 DTB (base + GPU + Display 4 panels)
-echo "== building vendor_boot.dtb (yupik.dtb + bringup + GPU + A73 display)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 3 DTB (base + GPU + Display 4 panels + Touch + Vibrator + SDHC2)
+echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + A73 display + Synaptics touch + vibrator)"
 DISP_DIR=$TOP/drivers612/display
 GPU_DIR=$TOP/drivers612/gpu-video/gpu
+TOUCH_DIR=$TOP/drivers612/touch
+VIB_DIR=$TOP/drivers612/vibrator
 
 # Resolve dt-bindings include roots (prefer cached SDK/dist headers so cached builds need no kernel tree)
 DT_INC_FLAGS=()
@@ -135,10 +138,13 @@ compile_dtbo a73xq-gpu "$GPU_DIR" "$GPU_DIR/a52sxq-gpu.dtsi" \
 compile_dtbo a73xq-display-sde "$DISP_DIR" "$DISP_DIR/a73xq-display-sde.dtsi"
 compile_dtbo a73xq-display-panels "$DISP_DIR" "$DISP_DIR/a73xq-display-panels.dtsi"
 compile_dtbo a73xq-display-panel-clks "$DISP_DIR" "$DISP_DIR/a73xq-display-panel-clks.dtsi"
+compile_dtbo a73xq-touch "$TOUCH_DIR" "$TOUCH_DIR/a73xq-touch.dtsi"
+compile_dtbo a73xq-vibrator "$VIB_DIR" "$VIB_DIR/a52sxq-vibrator.dtsi"
 
 # Apply in 3 passes so each pass resolves against /__symbols__ produced by the previous pass
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
-	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo"
+	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-display-sde.dtbo" \
+	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo"
 fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" "$ST/a73xq-display-panels.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
 
@@ -173,12 +179,17 @@ for pnl in ss_dsi_panel_SW83109_WM6676Z21_FHD ss_dsi_panel_SW83109_BF067XMM_A73_
 	[ "$(fdtget "$K/vendor_boot.dtb" "/soc/qcom,mdss_mdp@ae00000/$pnl" qcom,dsi-select-clocks)" = "pll_byte_clk0 pll_dsi_clk0" ] || die "panel $pnl missing 6.12 pll clocks"
 done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,kgsl-3d0@3d00000 status)" = "ok" ] || die "GPU node not enabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a94000/touchscreen@4b compatible)" = "synaptics,synaptics_ts" ] || die "missing Synaptics S3908 touchscreen@4b node"
+[ "$(fdtget "$K/vendor_boot.dtb" /samsung_mobile_device/fixed_regulator@0 compatible)" = "regulator-fixed" ] || die "missing touch AVDD fixed_regulator@0"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/ss_touch compatible)" = "samsung,ss_touch" ] || die "missing /soc/ss_touch"
+[ "$(fdtget "$K/vendor_boot.dtb" /dc_vibrator compatible)" = "samsung,dc_vibrator" ] || die "missing /dc_vibrator"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/sdhci@8804000 status)" = "ok" ] || die "microSD sdhc_2 node not enabled"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -217,7 +228,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=2 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=3 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -234,10 +245,11 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$TOP/drivers612" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, d612 = sys.argv[1:8]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, top = sys.argv[1:9]
+d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
 # Read full depmap from dist
@@ -262,8 +274,6 @@ BLOCK = {
     "qrng_dlkm.ko",
     "qcrypto-msm_dlkm.ko",
     "smmu_proxy_dlkm.ko",
-    "sdhci-msm.ko",
-    "cqhci.ko",
     "phy-msm-ssusb-qmp.ko",
     "msm_sharedmem.ko",
     "qcom_edac.ko",
@@ -307,6 +317,7 @@ def find_oot_ko(fname):
     candidates = [
         os.path.join(secure_out, fname),
         os.path.join(phase2_out, fname),
+        os.path.join(phase3_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -315,6 +326,9 @@ def find_oot_ko(fname):
         os.path.join(d612, "display", "techpack", "display-drivers", "msm", fname),
         os.path.join(d612, "qfprom-sys", fname),
         os.path.join(d612, "gpu-video", "gpu", "src", fname),
+        os.path.join(top, "samsung612", "modules", "sec_core", fname),
+        os.path.join(d612, "touch", "src", fname),
+        os.path.join(d612, "vibrator", "src-a73", fname),
     ]
     for p in candidates:
         if os.path.isfile(p) and os.path.getsize(p) > 0:
@@ -375,6 +389,25 @@ EXTRA_STAGES = [
     ("dist", "governor_msm_adreno_tz.ko"),
     ("dist", "governor_gpubw_mon.ko"),
     ("oot",  "msm_kgsl.ko"),
+    # --- i2c stage ---
+    ("dist", "msm_gpi.ko"),
+    ("dist", "i2c-msm-geni.ko"),
+    # --- touch stage (Synaptics S3908 + Samsung sec_input + sec_core) ---
+    ("oot",  "sec_core.ko"),
+    ("oot",  "sec_tsp_log.ko"),
+    ("oot",  "sec_input_notifier.ko"),
+    ("oot",  "sec_cmd.ko"),
+    ("oot",  "sec_secure_touch.ko"),
+    ("oot",  "sec_common_fn.ko"),
+    ("oot",  "sec_tclm_v2.ko"),
+    ("oot",  "sec_tsp_dumpkey.ko"),
+    ("oot",  "synaptics_ts.ko"),
+    # --- vibrator stage (COINDC motor, TLMM 62) ---
+    ("oot",  "sec_vibrator.ko"),
+    ("oot",  "dc_vibrator.ko"),
+    # --- sdcard (SDHC2 microSD) stage ---
+    ("dist", "cqhci.ko"),
+    ("dist", "sdhci-msm.ko"),
 ]
 
 oot_aliases = []
@@ -427,8 +460,13 @@ assert "qseecom_dlkm.ko" in seen, "FATAL: qseecom_dlkm.ko missing"
 assert "msm_drm.ko" in seen, "FATAL: msm_drm.ko missing"
 assert "qfprom-sys.ko" in seen, "FATAL: qfprom-sys.ko missing"
 assert "msm_kgsl.ko" in seen, "FATAL: msm_kgsl.ko missing"
+assert "synaptics_ts.ko" in seen, "FATAL: synaptics_ts.ko missing"
+assert "dc_vibrator.ko" in seen, "FATAL: dc_vibrator.ko missing"
+assert "sdhci-msm.ko" in seen, "FATAL: sdhci-msm.ko missing"
 assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
 assert order.index("governor_gpubw_mon.ko") < order.index("msm_kgsl.ko"), "governor_gpubw_mon must precede msm_kgsl"
+assert order.index("sec_core.ko") < order.index("sec_cmd.ko") < order.index("synaptics_ts.ko"), "touch load order invalid"
+assert order.index("sec_vibrator.ko") < order.index("dc_vibrator.ko"), "sec_vibrator must precede dc_vibrator"
 
 for m in order:
     shutil.copy2(srcpath[m], os.path.join(lm, m))
@@ -504,20 +542,22 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 2 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 3 bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
 - A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, DMA heaps, ramoops=1 MiB @ 0xf0b00000,
-  all 4 A73 display panels CSOT/BOE/SDC/SDC-4th + L8C/L13C + ESD2 gpio43, Adreno 642L GPU)
-- First-stage modules: core + TrustZone/ION secure + Display (lcd, sec_panel_notifier_v2,
-  msm_ext_display, msm_drm, qfprom-sys) + GPU (governor_msm_adreno_tz, governor_gpubw_mon, msm_kgsl)
+  all 4 A73 display panels CSOT/BOE/SDC/SDC-4th + L8C/L13C + ESD2 gpio43, Adreno 642L GPU,
+  Synaptics S3908 touch with all 4 panel FWs, DC vibrator gpio62, microSD sdhc_2 gpio91)
+- First-stage modules: core + TrustZone/ION secure + Display + GPU + I2C + Touch (sec_core,
+  sec_input, synaptics_ts) + Vibrator (sec_vibrator, dc_vibrator) + microSD (cqhci, sdhci-msm)
 - modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Display + GPU should bring up One UI 9 visually (touch comes in Phase 3).
+2. Reboot. Display + GPU + Touch + Vibrator + microSD should all work in One UI 9.
+   (Battery/charging IFPMIC S2MU106 comes next in Phase 4.)
    pstore/ramoops stays at 0xf0b00000 (1 MiB) for console-ramoops-0 / dmesg-ramoops-0.
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
@@ -540,7 +580,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 2 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 3 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2

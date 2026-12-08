@@ -341,7 +341,7 @@
 
 	a73xq_overlay_marker: samsung-overlay-marker {
 		samsung,overlay-applied;
-		samsung,stage = "bsp612-a73-phase2";
+		samsung,stage = "bsp612-a73-phase3";
 	};
 };
 
@@ -377,6 +377,27 @@
 
 	rpm-level = <3>;
 
+	status = "ok";
+};
+
+/* ------------------------------------------------------------------ microSD (SDHC2) */
+
+/*
+ * A73 microSD slot (a73xq_eur_open_w00_r02.dts:3731-3743 + override 6459-6461):
+ *   VDD    = L9C (2.96 V), VDD-IO = L6C (1.8..2.96 V)
+ *   CD pin = TLMM gpio91 (0x5b), active-high (0x0; A52s uses 0x1)
+ */
+&sdhc_2 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_on>;
+	pinctrl-1 = <&sdc2_off>;
+	vdd-supply = <&L9C>;
+	qcom,vdd-voltage-level = <0x2d2a80 0x2d2a80>;
+	qcom,vdd-current-level = <0x0 0xc3500>;
+	vdd-io-supply = <&L6C>;
+	qcom,vdd-io-voltage-level = <0x1b7740 0x2d2a80>;
+	qcom,vdd-io-current-level = <0x0 0x55f0>;
+	cd-gpios = <&tlmm 0x5b 0x0>;
 	status = "ok";
 };
 

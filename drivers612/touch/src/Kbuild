@@ -14,6 +14,7 @@ sec_cfg := \
 	-DCONFIG_INPUT_SEC_SECURE_TOUCH_MODULE=1 \
 	-DCONFIG_DRV_SAMSUNG_MODULE=1 \
 	-DCONFIG_TOUCHSCREEN_STM_MODULE=1 \
+	-DCONFIG_TOUCHSCREEN_SYNAPTICS_MODULE=1 \
 	-DCONFIG_SAMSUNG_PRODUCT_SHIP=1 \
 	-DCONFIG_QGKI=1
 
@@ -50,3 +51,8 @@ obj-m += sec_secure_touch.o
 
 obj-m += stm_ts.o
 stm_ts-y := stm/stm_i2c.o stm/stm_core.o stm/stm_fn.o stm/stm_fw.o stm/stm_dump.o stm/stm_cmd.o
+
+obj-m += synaptics_ts.o
+synaptics_ts-y := synaptics/synaptics_core.o synaptics/synaptics_interrupt.o \
+	synaptics/synaptics_fn.o synaptics/synaptics_fw.o \
+	synaptics/synaptics_dump.o synaptics/synaptics_cmd.o

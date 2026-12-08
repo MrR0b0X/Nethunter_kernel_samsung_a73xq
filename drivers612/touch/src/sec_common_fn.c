@@ -1494,7 +1494,7 @@ int sec_input_parse_dt(struct device *dev)
 				if (gpio_is_valid(pdata->gpio_spi_cs))
 					gpio_free(pdata->gpio_spi_cs);
 #endif
-				return -EINVAL;
+				return (ret == -EPROBE_DEFER) ? -EPROBE_DEFER : -EINVAL;
 			}
 		}
  
@@ -1507,7 +1507,7 @@ int sec_input_parse_dt(struct device *dev)
 			if (gpio_is_valid(pdata->gpio_spi_cs))
 				gpio_free(pdata->gpio_spi_cs);
 #endif
-			return -EINVAL;
+			return (ret == -EPROBE_DEFER) ? -EPROBE_DEFER : -EINVAL;
 		}
 	}
 
