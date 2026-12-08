@@ -30,6 +30,8 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
 #endif
@@ -98,6 +100,7 @@ struct gf_device {
 	struct cdev cdev;
 	struct device *dev;
 	struct device *fp_device;
+	struct device *sysfs_dev;
 	struct class *class;
 	struct spi_device *spi;
 	struct list_head device_entry;
@@ -150,10 +153,5 @@ int gw9558_ioctl_transfer_raw_cmd(struct gf_device *gf_dev,
 int gw9558_init_buffer(struct gf_device *gf_dev);
 int gw9558_free_buffer(struct gf_device *gf_dev);
 #endif
-
-extern int fingerprint_register(struct device *dev, void *drvdata,
-	struct device_attribute *attributes[], char *name);
-extern void fingerprint_unregister(struct device *dev,
-	struct device_attribute *attributes[]);
 
 #endif	/* __GF_SPI_DRIVER_H */

@@ -713,7 +713,7 @@ static int gw9558_probe_common(struct device *dev, struct gf_device *gf_dev)
 #endif
 
 	/* create sysfs */
-	retval = fingerprint_register(gf_dev->fp_device,
+	retval = fingerprint_register(&gf_dev->sysfs_dev,
 		gf_dev, fp_attrs, "fingerprint");
 	if (retval) {
 		pr_err("sysfs register failed\n");
@@ -755,7 +755,8 @@ static int gw9558_probe_common(struct device *dev, struct gf_device *gf_dev)
 gw9558_probe_debug_timer:
 	cdev_del(&gf_dev->cdev);
 gw9558_probe_cdev:
-	fingerprint_unregister(gf_dev->fp_device, fp_attrs);
+	fingerprint_unregister(gf_dev->sysfs_dev, fp_attrs);
+	gf_dev->sysfs_dev = NULL;
 gw9558_probe_sysfs:
 	device_destroy(gf_dev->class, gf_dev->devno);
 	list_del(&gf_dev->device_entry);
@@ -868,7 +869,8 @@ static int gw9558_remove_common(struct device *dev)
 	disable_fp_debug_timer(gf_dev->logger);
 	wakeup_source_unregister(gf_dev->clk_setting->spi_wake_lock);
 	gw9558_cleanup_info(gf_dev);
-	fingerprint_unregister(gf_dev->fp_device, fp_attrs);
+	fingerprint_unregister(gf_dev->sysfs_dev, fp_attrs);
+	gf_dev->sysfs_dev = NULL;
 	cdev_del(&gf_dev->cdev);
 	device_destroy(gf_dev->class, gf_dev->devno);
 	list_del(&gf_dev->device_entry);
