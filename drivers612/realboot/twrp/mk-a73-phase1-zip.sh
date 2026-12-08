@@ -42,6 +42,11 @@ PHASE6_OUT=${PHASE6_OUT:-$TOP/drivers612/power/out-a73}
 PHASE7_OUT=${PHASE7_OUT:-$TOP/drivers612/audio/out-a73}
 VIDEO_OUT=${VIDEO_OUT:-$TOP/drivers612/gpu-video/video/out-a73}
 FP_OUT=${FP_OUT:-$TOP/drivers612/fingerprint/out-a73}
+MODEM_OUT=${MODEM_OUT:-$TOP/drivers612/modem/out-a73}
+NFC_OUT=${NFC_OUT:-$TOP/drivers612/nfc/out-a73}
+SENSORS_OUT=${SENSORS_OUT:-$TOP/drivers612/sensors-factory/out-a73}
+ONEUI_OUT=${ONEUI_OUT:-$TOP/drivers612/samsung-oneui/out-a73}
+CAMERA_OUT=${CAMERA_OUT:-$TOP/drivers612/camera/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -49,7 +54,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase7}
+NAME=${1:-phase8}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -107,8 +112,8 @@ KREL=$(ls "$DIST/lib/modules" | head -n 1)
 KVER=${KREL%%-*}
 echo "== kernel release: $KREL (kver: $KVER)"
 
-# ---------------------------------------------------------------- 2. Merged A73 Phase 7 DTB (base + GPU + Video Venus + Display 4 panels + Touch + Power/Battery/USB-PD + Audio Bolero/CS35L41 + FastRPC + Vibrator + SDHC2 + Wi-Fi/BT)
-echo "== building vendor_boot.dtb (yupik.dtb + bringup/SDHC2 + GPU + Video Venus + A73 display + Synaptics touch + A73 power/S2MU106/SM5451 + A73 audio/Bolero/CS35L41 + FastRPC + vibrator + WCN6750 Wi-Fi/BT)"
+# ---------------------------------------------------------------- 2. Merged A73 Phase 8 DTB (all Phase 1-7.5 nodes + Modem/IPA + NFC PN547 + Argos + A73 Camera)
+echo "== building vendor_boot.dtb (yupik.dtb + full A73 Phase 8 hardware tree)"
 DISP_DIR=$TOP/drivers612/display
 GPU_DIR=$TOP/drivers612/gpu-video/gpu
 VIDEO_DIR=$TOP/drivers612/gpu-video/video
@@ -120,6 +125,9 @@ VIB_DIR=$TOP/drivers612/vibrator
 FP_DIR=$TOP/drivers612/fingerprint
 WIFIBT_DIR=$TOP/drivers612/wifibt
 CONN_DIR=$TOP/drivers612/conn
+NFC_DIR=$TOP/drivers612/nfc
+ONEUI_DIR=$TOP/drivers612/samsung-oneui
+CAMERA_DIR=$TOP/drivers612/camera
 
 # Resolve dt-bindings include roots (prefer cached SDK/dist headers so cached builds need no kernel tree)
 DT_INC_FLAGS=()
@@ -157,6 +165,10 @@ compile_dtbo a73xq-touch "$TOUCH_DIR" "$TOUCH_DIR/a73xq-touch.dtsi"
 compile_dtbo a73xq-power "$POWER_DIR" "$POWER_DIR/a73xq-power.dtsi"
 compile_dtbo a73xq-vibrator "$VIB_DIR" "$VIB_DIR/a52sxq-vibrator.dtsi"
 compile_dtbo a73xq-fingerprint "$FP_DIR" "$FP_DIR/a73xq-fingerprint.dtsi"
+compile_dtbo a73xq-ipa "$CONN_DIR/data" "$CONN_DIR/data/a52sxq-ipa.dtsi"
+compile_dtbo a73xq-nfc "$NFC_DIR" "$NFC_DIR/a73xq-nfc.dtsi"
+compile_dtbo a73xq-argos "$ONEUI_DIR/argos" "$ONEUI_DIR/argos/argos.dtsi"
+compile_dtbo a73xq-camera "$CAMERA_DIR" "$CAMERA_DIR/a73xq-camera.dtsi"
 {
 	echo '/dts-v1/; /plugin/;'
 	echo "#include \"$WIFIBT_DIR/a73xq-wifibt.dtsi\""
@@ -179,10 +191,22 @@ dtc -q -@ -I dts -O dtb -o "$ST/a73xq-audio.dtbo" "$ST/a73xq-audio.pp.dts"
 #  a73xq-audio.dtbo runs in Pass 2 so &qupv3_se1_i2c overrides Pass 1's status = "disabled")
 fdtoverlay -i "$DIST/dtb/yupik.dtb" -o "$ST/stage1.dtb" \
 	"$ST/a73xq-bringup.dtbo" "$ST/a73xq-gpu.dtbo" "$ST/a73xq-video.dtbo" "$ST/a73xq-display-sde.dtbo" \
-	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo"
+	"$ST/a73xq-touch.dtbo" "$ST/a73xq-vibrator.dtbo" "$ST/a73xq-wifibt.dtbo" \
+	"$ST/a73xq-ipa.dtbo" "$ST/a73xq-nfc.dtbo" "$ST/a73xq-argos.dtbo"
 fdtoverlay -i "$ST/stage1.dtb" -o "$ST/stage2.dtb" \
-	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo" "$ST/a73xq-fastrpc.dtbo" "$ST/a73xq-fingerprint.dtbo"
+	"$ST/a73xq-display-panels.dtbo" "$ST/a73xq-power.dtbo" "$ST/a73xq-audio.dtbo" \
+	"$ST/a73xq-fastrpc.dtbo" "$ST/a73xq-fingerprint.dtbo" "$ST/a73xq-camera.dtbo"
 fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-clks.dtbo"
+
+# Modem / IPA DT enablement (mirrors proven drivers612/modem/dt/mkmodemtree.sh):
+#  1) Enable &modem_pas (MPSS remoteproc)
+#  2) Disable memshare client_4 (id 3, CP RAM-log) so 6.12 memshare never triggers order-52 WARN
+#  3) Fix IPA SMMU IOVA partition #address-cells/#size-cells=2 and 2-entry iommu-addresses
+MSS_NODE=$(fdtget "$K/vendor_boot.dtb" /__symbols__ modem_pas)
+fdtput -t s "$K/vendor_boot.dtb" "$MSS_NODE" status okay
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 qcom,client-id 2>/dev/null)" = 3 ] || die "memshare client_4 missing or not client-id 3"
+fdtput -t s "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status disabled
+"$TOP/drivers612/modem/dt/ipa-iova-fix.sh" "$K/vendor_boot.dtb"
 
 # Disable Qualcomm dummy pmic_glink battery_charger so Samsung sec-battery owns power_supply/battery
 fdtput -t s "$K/vendor_boot.dtb" /soc/qcom,pmic_glink/qcom,battery_charger status disabled
@@ -282,9 +306,23 @@ fdtget "$K/vendor_boot.dtb" /soc/pinctrl@f000000/gw9558x_rst/mux pins >/dev/null
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
+[ "$(fdtget "$K/vendor_boot.dtb" "$MSS_NODE" status)" = "okay" ] || die "modem_pas must be okay"
+[ "$(fdtget "$K/vendor_boot.dtb" "$MSS_NODE" firmware-name)" = "modem.mdt" ] || die "modem_pas firmware-name must be modem.mdt"
+[ "$(fdtget -t x "$K/vendor_boot.dtb" "$(fdtget "$K/vendor_boot.dtb" /__symbols__ pil_mpss_mem)" reg)" = "0 8b800000 0 f600000" ] || die "unexpected pil_mpss_mem reg"
+[ "$(fdtget -t x "$K/vendor_boot.dtb" "$(fdtget "$K/vendor_boot.dtb" /__symbols__ pil_ipa_gsi_mem)" reg)" = "0 8b710000 0 a000" ] || die "unexpected pil_ipa_gsi_mem reg"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,ipa@1e00000 compatible)" = "qcom,ipa" ] || die "missing /soc/qcom,ipa@1e00000"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status)" = "disabled" ] || die "memshare client_4 must be disabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a84000/pn547@2b compatible)" = "pn547" ] || die "missing NFC pn547@2b"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/fixed_regulator@2 compatible)" = "regulator-fixed" ] || die "missing NFC fixed_regulator@2"
+[ "$(fdtget -l "$K/vendor_boot.dtb" /soc/argos | grep -c '^boot_device@')" = 7 ] || die "/soc/argos missing 7 boot_device@ children"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/i2c@30/s2mpb03_pmic@56 compatible)" = "samsung,s2mpb03pmic" ] || die "missing S2MPB03 camera PMIC on sw_i2c0"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_0_geni_se@9c0000/i2c@98c000/flash_led compatible)" = "qcom,s2mu106-fled" ] || die "missing S2MU106 camera flash_led"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_0_geni_se@9c0000/i2c@990000/qcom,ois@62 compatible)" = "qcom,ois" ] || die "missing OIS MCU on SE4 I2C"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,cam-req-mgr compatible)" = "qcom,cam-req-mgr" ] || die "missing /soc/qcom,cam-req-mgr"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,cci0/qcom,cam-sensor0 compatible)" = "qcom,cam-sensor" ] || die "missing rear 108MP cam-sensor0"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, video=venus, fastrpc=ok, touch=s3908, fp=gw9558x, power=s2mu106+sm5451, audio=bolero+cs35l41x2, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, full A73 Phase 8 DTB verified (modem/IPA + NFC PN547 + Argos + Camera S2MPB03/S2MU106-FLED/OIS/6-sensors + all Phase 1-7.5)"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -323,7 +361,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=7 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/vendor/firmware/cirrus,/vendor/firmware-modem/image iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=8 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -340,10 +378,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$FP_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$PHASE6_OUT" "$PHASE7_OUT" "$VIDEO_OUT" "$FP_OUT" "$MODEM_OUT" "$NFC_OUT" "$SENSORS_OUT" "$ONEUI_OUT" "$CAMERA_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, fp_out, top = sys.argv[1:15]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, phase6_out, phase7_out, video_out, fp_out, modem_out, nfc_out, sensors_out, oneui_out, camera_out, top = sys.argv[1:20]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -370,7 +408,6 @@ BLOCK = {
     "qcrypto-msm_dlkm.ko",
     "smmu_proxy_dlkm.ko",
     "phy-msm-ssusb-qmp.ko",
-    "msm_sharedmem.ko",
     "qcom_edac.ko",
 }
 
@@ -426,6 +463,11 @@ def find_oot_ko(fname):
         os.path.join(phase7_out, fname),
         os.path.join(video_out, fname),
         os.path.join(fp_out, fname),
+        os.path.join(modem_out, fname),
+        os.path.join(nfc_out, fname),
+        os.path.join(sensors_out, fname),
+        os.path.join(oneui_out, fname),
+        os.path.join(camera_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -520,6 +562,9 @@ EXTRA_STAGES = [
     # --- i2c stage ---
     ("dist", "msm_gpi.ko"),
     ("dist", "i2c-msm-geni.ko"),
+    ("dist", "i2c-gpio.ko"),
+    # --- nfc stage (NXP PN547 / SN100U on SE9 I2C @ 0x2b) ---
+    ("oot",  "nfc_sec.ko"),
     # --- touch stage (Synaptics S3908 + Samsung sec_input + sec_core) ---
     ("oot",  "sec_core.ko"),
     ("oot",  "sec_tsp_log.ko"),
@@ -552,11 +597,32 @@ EXTRA_STAGES = [
     ("oot",  "sec-battery.ko"),
     ("oot",  "s2mu106_fuelgauge.ko"),
     ("oot",  "s2mu106_charger.ko"),
+    ("oot",  "leds-s2mu106.ko"),
+    ("oot",  "s2mpb03.ko"),
     ("oot",  "sm5451-charger.ko"),
     ("oot",  "sec-direct-charger.ko"),
     ("oot",  "usb_notifier.ko"),
     ("oot",  "s2mu106-usbpd.ko"),
     ("oot",  "sec_thermistor.ko"),
+    # --- sensors factory stage (ICM4X6XX accel/gyro + AK09918 mag + STK3A9X light/prox) ---
+    ("oot",  "adsp_factory_dlkm.ko"),
+    # --- Samsung One UI 9 extras (argos, cpufreq_limit, input_booster, freecess, sdp, ufs/sd/mm/lpm/vrr/sdfat/hid) ---
+    ("oot",  "cpufreq_limit.ko"),
+    ("oot",  "sec_argos.ko"),
+    ("oot",  "input_booster.ko"),
+    ("oot",  "freecess.ko"),
+    ("oot",  "blk_sec_stats.ko"),
+    ("oot",  "ufs_sec_sysfs.ko"),
+    ("oot",  "a52sxq_sd_ioerror.ko"),
+    ("oot",  "a52sxq_mm_boost.ko"),
+    ("oot",  "a52sxq_lpm_nodes.ko"),
+    ("oot",  "a52sxq_vrr_state.ko"),
+    ("oot",  "sdp_dek.ko"),
+    ("oot",  "sdfat.ko"),
+    ("oot",  "hid-samsung.ko"),
+    # --- camera stage (camcc + Spectra ISP/CSIPHY/CCI/ICP/OIS/6 A73 sensors) ---
+    ("dist", "camcc-sc7280.ko"),
+    ("oot",  "camera.ko"),
     # --- vibrator stage (COINDC motor, TLMM 62) ---
     ("oot",  "sec_vibrator.ko"),
     ("oot",  "dc_vibrator.ko"),
@@ -630,6 +696,22 @@ EXTRA_STAGES = [
     ("oot",  "snd-soc-cirrus-amp.ko"),
     ("oot",  "snd-soc-cs35l41-i2c.ko"),
     ("oot",  "machine_dlkm.ko"),
+    # --- modem / RIL / IPA / RMTFS stage (a52_modem_guard FIRST so SSR never panics kernel) ---
+    ("oot",  "a52_modem_guard.ko"),
+    ("dist", "msm_sharedmem.ko"),
+    ("dist", "heap_mem_ext_v01.ko"),
+    ("dist", "msm_memshare.ko"),
+    ("dist", "glink_pkt.ko"),
+    ("oot",  "rmnet_mem.ko"),
+    ("oot",  "gsim.ko"),
+    ("dist", "usb_f_gsi.ko"),
+    ("oot",  "ipam.ko"),
+    ("oot",  "ipanetm.ko"),
+    ("oot",  "rmnet_ctl.ko"),
+    ("oot",  "rmnet_core.ko"),
+    ("oot",  "rmnet_offload.ko"),
+    ("oot",  "rmnet_shs.ko"),
+    ("oot",  "dev_ril_bridge.ko"),
     # --- wlan driver (LAST in first stage; icnss2 probes it on WPSS FW ready after macloader) ---
     ("oot",  "wlan.ko"),
 ]
@@ -713,7 +795,21 @@ assert "snd-soc-wm-adsp.ko" in seen, "FATAL: snd-soc-wm-adsp.ko missing"
 assert "snd-soc-cirrus-amp.ko" in seen, "FATAL: snd-soc-cirrus-amp.ko missing"
 assert "snd-soc-cs35l41-i2c.ko" in seen, "FATAL: snd-soc-cs35l41-i2c.ko missing"
 assert "machine_dlkm.ko" in seen, "FATAL: machine_dlkm.ko missing"
+assert "a52_modem_guard.ko" in seen, "FATAL: a52_modem_guard.ko missing"
+assert "msm_sharedmem.ko" in seen, "FATAL: msm_sharedmem.ko missing"
+assert "ipam.ko" in seen, "FATAL: ipam.ko missing"
+assert "dev_ril_bridge.ko" in seen, "FATAL: dev_ril_bridge.ko missing"
+assert "nfc_sec.ko" in seen, "FATAL: nfc_sec.ko missing"
+assert "adsp_factory_dlkm.ko" in seen, "FATAL: adsp_factory_dlkm.ko missing"
+assert "sec_argos.ko" in seen, "FATAL: sec_argos.ko missing"
+assert "leds-s2mu106.ko" in seen, "FATAL: leds-s2mu106.ko missing"
+assert "s2mpb03.ko" in seen, "FATAL: s2mpb03.ko missing"
+assert "camera.ko" in seen, "FATAL: camera.ko missing"
 assert order[-1] == "wlan.ko", f"wlan.ko must be last in modules.load, got {order[-1]}"
+assert order.index("i2c-gpio.ko") < order.index("s2mpb03.ko") < order.index("camera.ko"), "camera PMIC load order invalid"
+assert order.index("leds-s2mu106.ko") < order.index("camera.ko"), "leds-s2mu106 must precede camera"
+assert order.index("a52_modem_guard.ko") < order.index("ipam.ko"), "a52_modem_guard must precede ipam"
+assert order.index("cpufreq_limit.ko") < order.index("sec_argos.ko"), "cpufreq_limit must precede sec_argos"
 assert order.index("sec_audio_sysfs.ko") < order.index("snd-soc-cirrus-amp.ko") < order.index("snd-soc-cs35l41-i2c.ko") < order.index("machine_dlkm.ko"), "audio amp load order invalid"
 assert order.index("qcom-cpufreq-hw.ko") < order.index("sched-walt.ko"), "qcom-cpufreq-hw must precede sched-walt"
 assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
@@ -798,26 +894,18 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 7 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 8 Full Bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
-- A73 6.12 DTB (all Phase 1-6 nodes + A73 Audio: Bolero TX/RX/VA macros, DMIC0..3,
-  2x Cirrus Logic CS35L41 stereo smart amps on QUP SE1 I2C @ 0x40/0x41 over QUATERNARY TDM,
-  BT SLIMBUS_7 audio, Samsung q6audio-adaptation + sec-audio-sysfs, wcd93xx_rst_gpio disabled,
-  Venus/iris2 hardware video codec msm-vidc, and FastRPC ADSP/CDSP 16 context banks)
-- First-stage modules: full A73 audio stack (34 modules: APR/Q6/Bolero/LPI/SWR + sec_audio_sysfs +
-  snd-soc-wm-adsp + snd-soc-cirrus-amp + snd-soc-cs35l41-i2c + machine_dlkm with ADSP rescan),
-  Venus hardware video codecs (videocc-sc7280 + msm-vidc),
-  full A73 battery & charging stack (S2MU106 + SM5451 + sec-battery + USB-PD + thermistors),
-  CPU scaling/WALT/LPM/Bus DCVS/thermal/ADSP/CDSP, Display, GPU, Touch, Vibrator, microSD,
-  WCN6750 Wi-Fi 6 + Bluetooth
+- Full A73 6.12 DTB: Modem/MPSS + IPA v4.11 + RMTFS, NFC (NXP PN547/SN100U), Camera (108MP HM6 + UW + Macro + Depth + Front, S2MPB03 on sw_i2c0, S2MU106 Flash LED, STM32 OIS), Argos, Audio (Bolero + 2x CS35L41), Venus V4L2 video, Display (4 A73 panels), Adreno 642L GPU, Touch S3908, Goodix GW9558X Fingerprint, Battery/Charging (S2MU106 + SM5451 25W PPS), WCN6750 Wi-Fi 6 + BT, Vibrator, microSD, FastRPC ADSP/CDSP
+- First-stage modules: complete hardware stack + One UI 9 extras (argos, cpufreq_limit, input_booster, freecess, sdp_dek, ufs_sec, sd_ioerror, mm_boost, lpm_nodes, vrr_state, sdfat, hid-samsung) + adsp_factory_dlkm (ICM4X6XX/AK09918/STK3A9X) + a52_modem_guard safety net
 - modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP + ADSP audio rescan
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Stereo speakers/earpiece (CS35L41), microphones (Bolero DMIC), BT & USB-C audio active!
+2. Reboot.
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
 	{
@@ -839,7 +927,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 7 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 8 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2

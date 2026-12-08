@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase7, p7-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase8, p8-r1)"
         required: false
-        default: "phase7"
+        default: "phase8"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -217,6 +217,46 @@ jobs:
           path: drivers612/fingerprint/out-a73
           key: a73-fp-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/fingerprint/src-a73/**') }}
 
+      - name: Restore cached A73 Modem and IPA modules
+        id: cache-modem-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/modem/out-a73
+          key: a73-modem-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/modem/guard/**', 'drivers612/conn/rild/drb/**', 'drivers612/conn/data/build.sh', 'drivers612/conn/data/abi-check.py', 'drivers612/conn/data/src/**') }}
+
+      - name: Restore cached A73 NFC modules (NXP PN547)
+        id: cache-nfc-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/nfc/out-a73
+          key: a73-nfc-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/nfc/src-a73/**') }}
+
+      - name: Restore cached A73 Sensors Factory module (adsp_factory_dlkm)
+        id: cache-sensors-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/sensors-factory/out-a73
+          key: a73-sensors-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/sensors-factory/src-a73/**') }}
+
+      - name: Restore cached A73 One UI 9 extra modules
+        id: cache-oneui-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/samsung-oneui/out-a73
+          key: a73-oneui-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'samsung612/modules/sec_core/**', 'drivers612/samsung-oneui/build.sh', 'drivers612/samsung-oneui/argos/**', 'drivers612/samsung-oneui/cpufreq_limit/**', 'drivers612/samsung-oneui/input_booster/**', 'drivers612/samsung-oneui/freecess/**', 'drivers612/samsung-oneui/blk_sec_stats/**', 'drivers612/samsung-oneui/ufs_sec/**', 'drivers612/samsung-oneui/sd_ioerror/**', 'drivers612/samsung-oneui/mm_boost/**', 'drivers612/samsung-oneui/lpm/**', 'drivers612/samsung-oneui/vrr_state/**', 'drivers612/samsung-oneui/sdp/**', 'drivers612/samsung-oneui/sdfat-alias/**', 'drivers612/samsung-oneui/hid_samsung/**') }}
+
+      - name: Restore cached A73 Camera module (Spectra 6.12)
+        id: cache-camera-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/camera/out-a73
+          key: a73-camera-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/camera/Kbuild.tail', 'drivers612/camera/work/**', 'drivers612/camera/work.upstream/**', 'drivers612/power/src-a73/leds/**') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -228,7 +268,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -252,7 +292,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -294,7 +334,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' || steps.cache-phase6-mods.outputs.cache-hit != 'true' || steps.cache-phase7-mods.outputs.cache-hit != 'true' || steps.cache-video-mods.outputs.cache-hit != 'true' || steps.cache-fp-mods.outputs.cache-hit != 'true' || steps.cache-modem-mods.outputs.cache-hit != 'true' || steps.cache-nfc-mods.outputs.cache-hit != 'true' || steps.cache-sensors-mods.outputs.cache-hit != 'true' || steps.cache-oneui-mods.outputs.cache-hit != 'true' || steps.cache-camera-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -673,6 +713,9 @@ jobs:
           strip_stage drivers612/power/sm5451-charger.ko sm5451-charger.ko
           strip_stage drivers612/power/s2m_pdic_notifier_module.ko s2m_pdic_notifier_module.ko
           strip_stage drivers612/power/src-a73/usb/typec/slsi/s2mu106/s2mu106-usbpd.ko s2mu106-usbpd.ko
+          strip_stage drivers612/power/src-a73/leds/leds-s2mu106.ko leds-s2mu106.ko
+          strip_stage drivers612/power/src/regulator/s2mpb03/s2mpb03.ko s2mpb03.ko
+          cp drivers612/power/Module.symvers "$OUT/Module.symvers"
           ls -lh "$OUT"
 
       - name: Save A73 Phase 6 modules cache immediately
@@ -847,25 +890,277 @@ jobs:
           path: drivers612/fingerprint/out-a73
           key: ${{ steps.cache-fp-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 7 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build A73 Modem and IPA modules (guard + drb + dataipa + datarmnet)
+        if: ${{ steps.cache-modem-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          fetch_commit() {
+            local dir=$1 url=$2 sha=$3
+            mkdir -p "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" remote add origin "$url"
+            git -C "$dir" fetch --depth 1 origin "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+            echo "fetched $dir @ $(git -C "$dir" rev-parse --short HEAD)"
+          }
+
+          fetch_commit donors/dataipa \
+            https://git.codelinaro.org/clo/la/platform/vendor/opensource/dataipa.git \
+            392a1090bab90f85356d709e475b17ae9ad6e14d
+          fetch_commit donors/datarmnet \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/datarmnet.git \
+            e9edf2a3cdbd0635085cdc97f610b411d6604005
+          fetch_commit donors/datarmnet-ext \
+            https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/datarmnet-ext.git \
+            3c4c40e6dfa50e50ddcac245836766e0da2ef93f
+
+          ./tools/prepare-vendored.sh \
+            drivers612/conn/data/src/dataipa \
+            drivers612/conn/data/src/datarmnet \
+            drivers612/conn/data/src/datarmnet-ext
+
+          mkdir -p bsp612/out/gki
+          [ -f bsp612/out/gki/System.map ] || ln -sfn "$PWD/bsp612/out/dist/System.map" bsp612/out/gki/System.map
+
+          echo "== building dataipa + datarmnet + datarmnet-ext"
+          if ! ./drivers612/conn/data/build.sh; then
+            echo "=== tail drivers612/conn/data/build.log ==="
+            tail -n 100 drivers612/conn/data/build.log || true
+            exit 1
+          fi
+
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_EXTRA_SYMBOLS="$PWD/bsp612/soc-repo-staging/build/Module.symvers"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+
+          echo "== building a52_modem_guard.ko"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/modem/guard" modules
+
+          echo "== building dev_ril_bridge.ko"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/conn/rild/drb" modules
+
+          OUT="$PWD/drivers612/modem/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing modem module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage drivers612/modem/guard/a52_modem_guard.ko a52_modem_guard.ko
+          strip_stage drivers612/conn/rild/drb/dev_ril_bridge.ko dev_ril_bridge.ko
+          for m in rmnet_mem.ko gsim.ko ipam.ko ipanetm.ko rmnet_ctl.ko rmnet_core.ko rmnet_offload.ko rmnet_shs.ko; do
+            src=$(find drivers612/conn/data/src -name "$m" | head -n 1)
+            [ -n "$src" ] || { echo "Missing dataipa/rmnet module: $m"; exit 1; }
+            strip_stage "$src" "$m"
+          done
+          ls -lh "$OUT"
+
+      - name: Save A73 Modem and IPA modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-modem-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/modem/out-a73
+          key: ${{ steps.cache-modem-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 NFC module (NXP PN547 / SN100U)
+        if: ${{ steps.cache-nfc-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+          echo "== building nfc_sec.ko (NXP PN547 / SN100U)"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/nfc/src-a73" modules
+          OUT="$PWD/drivers612/nfc/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          [ -s drivers612/nfc/src-a73/nfc_sec.ko ] || { echo "Missing nfc_sec.ko"; exit 1; }
+          "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/nfc_sec.ko" drivers612/nfc/src-a73/nfc_sec.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 NFC module cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-nfc-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/nfc/out-a73
+          key: ${{ steps.cache-nfc-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 Sensors Factory module (adsp_factory_dlkm)
+        if: ${{ steps.cache-sensors-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+          echo "== building adsp_factory_dlkm.ko (ICM4X6XX + AK09918 + STK3A9X)"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/sensors-factory/src-a73" modules
+          OUT="$PWD/drivers612/sensors-factory/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          [ -s drivers612/sensors-factory/src-a73/adsp_factory_dlkm.ko ] || { echo "Missing adsp_factory_dlkm.ko"; exit 1; }
+          "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/adsp_factory_dlkm.ko" drivers612/sensors-factory/src-a73/adsp_factory_dlkm.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Sensors Factory module cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-sensors-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/sensors-factory/out-a73
+          key: ${{ steps.cache-sensors-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 One UI 9 extra modules
+        if: ${{ steps.cache-oneui-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+          if [ ! -s samsung612/modules/sec_core/Module.symvers ]; then
+            echo "== building sec_core.ko for Module.symvers (Phase 3 was cached)"
+            make "${MK_COMMON[@]}" M="$PWD/samsung612/modules/sec_core" modules
+          fi
+
+          SOC_SYM="$PWD/bsp612/soc-repo-staging/build/Module.symvers"
+          SEC_SYM="$PWD/samsung612/modules/sec_core/Module.symvers"
+          python3 drivers612/samsung-oneui/ko2symvers.py /tmp/lcd.symvers drivers612/display/out-a73/lcd.ko
+
+          # cpufreq_limit first (argos and input_booster depend on its Module.symvers)
+          EXTRA_SYMVERS="$SOC_SYM $SEC_SYM" ./drivers612/samsung-oneui/build.sh drivers612/samsung-oneui/cpufreq_limit
+          CPU_SYM="$PWD/drivers612/samsung-oneui/cpufreq_limit/Module.symvers"
+
+          for d in argos input_booster freecess blk_sec_stats ufs_sec sd_ioerror mm_boost lpm vrr_state sdp sdfat-alias hid_samsung; do
+            echo "== building One UI module: $d"
+            EXTRA_SYMVERS="$SOC_SYM $SEC_SYM $CPU_SYM /tmp/lcd.symvers" \
+              ./drivers612/samsung-oneui/build.sh "drivers612/samsung-oneui/$d"
+          done
+
+          OUT="$PWD/drivers612/samsung-oneui/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          for d in cpufreq_limit argos input_booster freecess blk_sec_stats ufs_sec sd_ioerror mm_boost lpm vrr_state sdp sdfat-alias hid_samsung; do
+            cp "drivers612/samsung-oneui/$d/out/"*.ko "$OUT/"
+          done
+          ls -lh "$OUT"
+
+      - name: Save A73 One UI 9 extra modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-oneui-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/samsung-oneui/out-a73
+          key: ${{ steps.cache-oneui-mods.outputs.cache-primary-key }}
+
+      - name: Build A73 Camera module (Spectra 6.12 + S2MU106 flash)
+        if: ${{ steps.cache-camera-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          mkdir -p donors/camera-kernel
+          git -C donors/camera-kernel init -q
+          git -C donors/camera-kernel remote add origin https://git.codelinaro.org/clo/la/platform/vendor/opensource/camera-kernel.git
+          git -C donors/camera-kernel fetch --depth 1 origin fe903075e4ff8f3cb41ec1b03cdcc29c144b415e
+          git -C donors/camera-kernel checkout -q FETCH_HEAD
+          echo "fetched donors/camera-kernel @ $(git -C donors/camera-kernel rev-parse --short HEAD)"
+
+          ./tools/prepare-vendored.sh drivers612/camera/work
+
+          if [ ! -s drivers612/secure/ioncompat/Module.symvers ]; then
+            echo "== building ioncompat.ko for Module.symvers (exact ion_alloc CRC)"
+            ./drivers612/secure/ioncompat/build.sh
+          fi
+
+          if [ ! -s drivers612/power/out-a73/Module.symvers ]; then
+            echo "== extracting leds-s2mu106.ko symvers"
+            python3 drivers612/samsung-oneui/ko2symvers.py /tmp/fled.symvers drivers612/power/out-a73/leds-s2mu106.ko
+            FLED_SYM=/tmp/fled.symvers
+          else
+            FLED_SYM="$PWD/drivers612/power/out-a73/Module.symvers"
+          fi
+
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          echo "== building A73 camera.ko (CAM_CONF=a73xq_camera_conf.h)"
+          if ! KBUILD_BUILD_USER=android-build KBUILD_BUILD_HOST=localhost make \
+            -C "$PWD/bsp612/kernel" ARCH=arm64 LLVM="$CLANG_BIN/" \
+            O="$PWD/bsp612/out/lahaina" M="$PWD/drivers612/camera/work/drivers" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/bsp612/soc-repo-staging/build/Module.symvers $PWD/drivers612/secure/ioncompat/Module.symvers $FLED_SYM" \
+            CAM_CONF=a73xq_camera_conf.h \
+            CONFIG_SPECTRA_CAMERA=m CONFIG_SPECTRA_ISP=y CONFIG_SPECTRA_SENSOR=y CONFIG_SPECTRA_ICP=y \
+            CONFIG_SPECTRA_JPEG=y CONFIG_SPECTRA_LRME=y \
+            CONFIG_CAMERA_FRAME_CNT_DBG=y CONFIG_SAMSUNG_OIS_MCU_STM32=y \
+            CONFIG_QCOM_CX_IPEAK= CONFIG_QCOM_BUS_SCALING= CONFIG_MSM_GLOBAL_SYNX= CONFIG_LEDS_QPNP_FLASH_V2= \
+            -j"$(nproc)" modules > drivers612/camera/build.log 2>&1; then
+            echo "=== Camera build errors ==="
+            grep -nE '(^| )error:|ERROR: modpost|undefined!' drivers612/camera/build.log | head -n 100
+            echo "=== tail drivers612/camera/build.log ==="
+            tail -n 80 drivers612/camera/build.log || true
+            exit 1
+          fi
+
+          OUT="$PWD/drivers612/camera/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          [ -s drivers612/camera/work/drivers/camera.ko ] || { echo "Missing camera.ko"; exit 1; }
+          "$CLANG_BIN/llvm-strip" --strip-debug -o "$OUT/camera.ko" drivers612/camera/work/drivers/camera.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Camera module cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-camera-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/camera/out-a73
+          key: ${{ steps.cache-camera-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 8 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase7}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase7"
+          BUILD_NAME="${BUILD_NAME:-phase8}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase8"
 
-      - name: Upload A73 Phase 7 artifacts
+      - name: Upload A73 Phase 8 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase7' }}
-          path: out-a73-phase7/
+          name: a73xq-k612-${{ inputs.build_name || 'phase8' }}
+          path: out-a73-phase8/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase7-logs
+          name: a73xq-k612-phase8-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
@@ -874,5 +1169,7 @@ jobs:
             drivers612/gpu-video/gpu/build.log
             drivers612/gpu-video/video/build.log
             drivers612/conn/wlan/out-*.log
+            drivers612/conn/data/build.log
             drivers612/audio/build.log
+            drivers612/camera/build.log
           retention-days: 7

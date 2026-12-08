@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Galaxy A73 5G (SM-A736B, a73xq) NFC Device Tree Overlay (NXP PN547 / SN100U @ SE9 I2C 0x2b).
+ * Exact hardware definitions from Nova-Kernel a73xq_eur_open_w00_r02.dts.
+ */
+
+&tlmm {
+	ldo_gpio2: ldo_gpio2 {
+		mux {
+			pins = "gpio42";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio42";
+			output-high;
+			bias-disable;
+		};
+	};
+
+	nfc_i2c_sda_sleep: nfc_i2c_sda_sleep {
+		mux {
+			pins = "gpio36";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio36";
+			drive-strength = <2>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	nfc_i2c_scl_sleep: nfc_i2c_scl_sleep {
+		mux {
+			pins = "gpio37";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio37";
+			drive-strength = <2>;
+			input-enable;
+			bias-disable;
+		};
+	};
+};
+
+&soc {
+	fixed_regulator2: fixed_regulator@2 {
+		compatible = "regulator-fixed";
+		regulator-name = "fixed_regulator2";
+		gpio = <&tlmm 42 0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ldo_gpio2>;
+		enable-active-high;
+	};
+};
+
+&qupv3_se9_spi {
+	status = "disabled";
+};
+
+&qupv3_se9_i2c {
+	status = "okay";
+	qcom,clk-freq-out = <400000>;
+	pinctrl-1 = <&nfc_i2c_sda_sleep &nfc_i2c_scl_sleep>;
+
+	nfc: pn547@2b {
+		compatible = "pn547";
+		reg = <0x2b>;
+		pn547,irq-gpio = <&tlmm 41 0>;
+		pn547,ven-gpio = <&tlmm 38 0>;
+		pn547,firm-gpio = <&tlmm 40 0>;
+		pn547,clk_req-gpio = <&tlmm 39 0>;
+		pn547,ap_vendor = "qct";
+		pn547,clk_req_wake;
+		pn547,ldo_control;
+		nfc_pvdd-supply = <&fixed_regulator2>;
+	};
+};

@@ -13,7 +13,8 @@ A73_PWR_M := \
 	PDIC_NOTIFIER PDIC_SLSI_NON_MCU PDIC_S2MU106 \
 	USB_TYPEC_MANAGER_NOTIFIER IF_CB_MANAGER \
 	USB_NOTIFY_LAYER USB_NOTIFIER \
-	SENSORS_SEC_THERMISTOR
+	SENSORS_SEC_THERMISTOR \
+	LEDS_S2MU106_FLASH REGULATOR_S2MPB03
 
 A73_PWR_Y := \
 	BATTERY_GKI SB_PQUEUE SB_NOTIFY SB_SYSFS SB_VOTE \
@@ -106,6 +107,11 @@ obj-m += src-a73/battery/charger/s2mu106_charger/s2mu106_pmeter.o
 obj-m += src-a73/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.o
 obj-m += src-a73/battery/charger/s2mu106_charger/s2mu106_charger.o
 
+CFLAGS_src-a73/battery/charger/s2mu106_charger/s2mu106_pmeter.o += -include $(src)/include-a73/a73_psy_compat.h
+CFLAGS_src-a73/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.o += -include $(src)/include-a73/a73_psy_compat.h
+CFLAGS_src-a73/battery/charger/s2mu106_charger/s2mu106_charger.o += -include $(src)/include-a73/a73_psy_compat.h
+CFLAGS_src-a73/usb/typec/slsi/s2mu106/s2mu106-usbpd.o += -include $(src)/include-a73/a73_psy_compat.h
+
 obj-m += muic_s2mu106.o
 muic_s2mu106-y := src-a73/muic/slsi/s2mu106/s2mu106-muic.o \
 	src-a73/muic/slsi/s2mu106/s2mu106-muic-afc.o
@@ -121,3 +127,8 @@ s2m_pdic_notifier_module-y := $(addprefix src-a73/usb/typec/slsi/common/, \
 	s2m_pdic_notifier.o usbpd.o usbpd_cc.o usbpd_policy.o usbpd_manager.o)
 
 obj-m += src-a73/usb/typec/slsi/s2mu106/s2mu106-usbpd.o
+
+# ---- A73 Camera Flash LED (S2MU106 FLED) + Camera PMIC (S2MPB03) ----
+obj-m += src-a73/leds/leds-s2mu106.o
+CFLAGS_src-a73/leds/leds-s2mu106.o += -include $(src)/include-a73/a73_psy_compat.h
+obj-m += src/regulator/s2mpb03/s2mpb03.o
