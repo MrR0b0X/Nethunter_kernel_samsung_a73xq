@@ -529,11 +529,69 @@ static ssize_t a52_attr_io(struct kernfs_node *root, const char *path, const cha
 	return n;
 }
 
-/* direct /proc/sys read/write via ctl_table->proc_handler (no VFS, no SELinux check) */
+/*
+ * Pre-SELinux sysctl entry cache: a52sxq_dsp_boot.ko loads in first-stage init BEFORE the
+ * SELinux policy is loaded. Caching PROC_I(ino)->sysctl_entry once at module_init() lets
+ * tunables_write() and walt_guard_fn() read/write /proc/sys/walt/*, /proc/sys/vm/* and
+ * /proc/sys/net/* later directly via entry->proc_handler() without EVER calling kern_path()
+ * after boot -> ZERO VFS lookup and ZERO SELinux avc denials on proc_sched!
+ */
+static struct path a52_sc_path[ARRAY_SIZE(a52_tunables)];
+static struct ctl_table *a52_sc_entry[ARRAY_SIZE(a52_tunables)];
+
+static void a52_sysctl_cache_init(void)
+{
+	unsigned int i, ok = 0, total = 0;
+
+	for (i = 0; i < ARRAY_SIZE(a52_tunables); i++) {
+		struct inode *ino;
+		struct ctl_table *entry;
+
+		if (strncmp(a52_tunables[i].path, "/proc/sys/", 10))
+			continue;
+		total++;
+		if (kern_path(a52_tunables[i].path, 0, &a52_sc_path[i]))
+			continue;
+		ino = d_inode(a52_sc_path[i].dentry);
+		entry = ino ? PROC_I(ino)->sysctl_entry : NULL;
+		if (!entry || !entry->proc_handler) {
+			path_put(&a52_sc_path[i]);
+			memset(&a52_sc_path[i], 0, sizeof(a52_sc_path[i]));
+			continue;
+		}
+		a52_sc_entry[i] = entry;
+		ok++;
+	}
+	pr_info("a52sxq_dsp_boot: cached %u/%u sysctl entries in first-stage init (pre-SELinux)\n",
+		ok, total);
+}
+
+static void a52_sysctl_cache_exit(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(a52_tunables); i++) {
+		if (a52_sc_entry[i]) {
+			a52_sc_entry[i] = NULL;
+			path_put(&a52_sc_path[i]);
+			memset(&a52_sc_path[i], 0, sizeof(a52_sc_path[i]));
+		}
+	}
+}
+
+static struct ctl_table *a52_sysctl_find_cached(const char *path)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(a52_tunables); i++)
+		if (a52_sc_entry[i] && !strcmp(a52_tunables[i].path, path))
+			return a52_sc_entry[i];
+	return NULL;
+}
+
+/* direct /proc/sys read/write via pre-cached ctl_table->proc_handler (no kern_path, no VFS, no SELinux) */
 static ssize_t a52_sysctl_read(const char *path, char *out, size_t outlen)
 {
-	struct path p;
-	struct inode *ino;
 	struct ctl_table *entry;
 	char *buf;
 	size_t len;
@@ -542,20 +600,12 @@ static ssize_t a52_sysctl_read(const char *path, char *out, size_t outlen)
 
 	if (!out || !outlen)
 		return -EINVAL;
-	ret = kern_path(path, 0, &p);
-	if (ret)
-		return ret;
-	ino = d_inode(p.dentry);
-	entry = ino ? PROC_I(ino)->sysctl_entry : NULL;
-	if (!entry || !entry->proc_handler) {
-		path_put(&p);
+	entry = a52_sysctl_find_cached(path);
+	if (!entry || !entry->proc_handler)
 		return -ENOENT;
-	}
 	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!buf) {
-		path_put(&p);
+	if (!buf)
 		return -ENOMEM;
-	}
 	len = PAGE_SIZE - 1;
 	ret = entry->proc_handler(entry, 0, buf, &len, &pos);
 	if (ret == 0) {
@@ -566,38 +616,26 @@ static ssize_t a52_sysctl_read(const char *path, char *out, size_t outlen)
 		ret = (int)len;
 	}
 	kfree(buf);
-	path_put(&p);
 	return ret;
 }
 
 static int a52_sysctl_write(const char *path, const char *val)
 {
-	struct path p;
-	struct inode *ino;
 	struct ctl_table *entry;
 	char *buf;
 	size_t len;
 	loff_t pos = 0;
 	int ret;
 
-	ret = kern_path(path, 0, &p);
-	if (ret)
-		return ret;
-	ino = d_inode(p.dentry);
-	entry = ino ? PROC_I(ino)->sysctl_entry : NULL;
-	if (!entry || !entry->proc_handler) {
-		path_put(&p);
+	entry = a52_sysctl_find_cached(path);
+	if (!entry || !entry->proc_handler)
 		return -ENOENT;
-	}
 	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!buf) {
-		path_put(&p);
+	if (!buf)
 		return -ENOMEM;
-	}
 	len = snprintf(buf, PAGE_SIZE, "%s\n", val);
 	ret = entry->proc_handler(entry, 1, buf, &len, &pos);
 	kfree(buf);
-	path_put(&p);
 	return ret;
 }
 
@@ -909,8 +947,15 @@ static bool a52kmsg_made;
 
 static int __init dspboot_init(void)
 {
-	int ret = platform_driver_register(&dspboot_driver);
-	struct device *root = bus_get_dev_root(&cpu_subsys);
+	int ret;
+	struct device *root;
+
+#ifdef A52_TUNABLES
+	/* Cache /proc/sys/* ctl_table pointers now in first-stage init, BEFORE SELinux loads */
+	a52_sysctl_cache_init();
+#endif
+	ret = platform_driver_register(&dspboot_driver);
+	root = bus_get_dev_root(&cpu_subsys);
 
 	if (!ret && root && (kmsg_sysfs || a52_debug_cmdline())) {
 		a52kmsg_made = !sysfs_create_bin_file(&root->kobj, &a52kmsg_attr);
@@ -932,6 +977,9 @@ static void __exit dspboot_exit(void)
 		put_device(root);
 	kvfree(a52kmsg_snap);
 	platform_driver_unregister(&dspboot_driver);
+#ifdef A52_TUNABLES
+	a52_sysctl_cache_exit();
+#endif
 }
 module_init(dspboot_init);
 module_exit(dspboot_exit);
