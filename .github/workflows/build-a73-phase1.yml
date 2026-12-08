@@ -1,4 +1,4 @@
-name: Build A73 (a73xq) 6.12 Bring-up
+name: Aurora Kernel GKI — Galaxy A73 5G (a73xq)
 
 on:
   push:

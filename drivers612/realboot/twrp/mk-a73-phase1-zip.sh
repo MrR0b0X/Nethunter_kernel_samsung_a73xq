@@ -972,6 +972,7 @@ ui_print " "
 ui_print "********************************************"
 ui_print "    $TITLE_INSTALL"
 ui_print "          Galaxy A73 5G (a73xq)             "
+ui_print "             by @eversonsouzz               "
 ui_print "********************************************"
 ui_print " "
 
@@ -1019,12 +1020,14 @@ set_progress 100
 rm -rf "\$TMPDIR"
 ui_print " "
 ui_print "$TITLE_INSTALL installed successfully!"
+ui_print "Aurora Kernel GKI — by @eversonsouzz"
 ui_print "********************************************"
 UBEOF
 chmod 0755 "$ZIMG/META-INF/com/google/android/update-binary"
 
 cat > "$ZIMG/README-AURORA-A73.txt" <<EOF
 $TITLE_INSTALL - Galaxy A73 5G (SM-A736B, a73xq)
+by @eversonsouzz (https://github.com/eversonsouzz/galaxy-a73-kernel)
 
 Direct prebuilt images zip (MCK-style — NO AnyKernel repacking):
 - images/boot.img         ($KREL + clean UN1CA ramdisk, ready to flash or patch with KSU)
