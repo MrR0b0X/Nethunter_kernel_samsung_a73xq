@@ -40,7 +40,7 @@
 #include <linux/spi/spi.h>
 
 #include "wm_adsp.h"
-#include <sound/cs35l41.h>
+#include "../include/sound/cs35l41.h"
 #include "cs35l41.h"
 
 #include <sound/cirrus/core.h>
