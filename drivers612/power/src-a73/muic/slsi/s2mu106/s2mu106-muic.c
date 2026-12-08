@@ -2342,11 +2342,11 @@ static int of_s2mu106_muic_dt(struct device *dev,
 
 /* FIXME */
 #if !IS_ENABLED(CONFIG_MUIC_UART_SWITCH)
-	if (of_gpio_count(np_muic) < 1) {
+	if (of_count_phandle_with_args(np_muic, "gpios", "#gpio-cells") < 1) {
 		pr_err("%s : could not find muic gpio\n", __func__);
 		muic_data->pdata->gpio_uart_sel = 0;
 	} else
-		muic_data->pdata->gpio_uart_sel = of_get_gpio(np_muic, 0);
+		muic_data->pdata->gpio_uart_sel = of_get_named_gpio(np_muic, "gpios", 0);
 #else
 	muic_data->pdata->uart_addr =
 	    (const char *)of_get_property(np_muic, "muic,uart_addr", NULL);
