@@ -229,7 +229,7 @@ done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_0_geni_se@9c0000/i2c@98c000/sm5451@63 compatible)" = "siliconmitus,sm5451" ] || die "missing SM5451 direct charger @ 0x63"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a80000/s2mu106-fuelgauge@3b compatible)" = "samsung,s2mu106-fuelgauge" ] || die "missing S2MU106 fuelgauge @ 0x3b"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a80000/usbpd-s2mu106@3c compatible)" = "s2mu106-usbpd" ] || die "missing S2MU106 USB-PD @ 0x3c"
-[ "$(fdtget "$K/vendor_boot.dtb" /soc/spmi@c440000/qcom,pmk8350@0/vadc@3100 compatible)" = "qcom,spmi-adc7" ] || die "missing PMK8350 VADC"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,spmi@c440000/qcom,pmk8350@0/vadc@3100 compatible)" = "qcom,spmi-adc7" ] || die "missing PMK8350 VADC"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/a52sxq-usb-extcon compatible)" = "samsung,a52sxq-usb-extcon" ] || die "missing /soc/a52sxq-usb-extcon"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,pmic_glink/qcom,battery_charger status)" = "disabled" ] || die "pmic_glink battery_charger must be disabled"
 [ "$(fdtget -t x "$K/vendor_boot.dtb" /soc/qcom,dcvs/l3/sp qcom,shared-offset)" = "90" ] || die "L3 shared-offset not fixed to 0x90"
