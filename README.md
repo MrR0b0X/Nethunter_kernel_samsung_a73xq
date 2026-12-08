@@ -105,10 +105,10 @@ No proprietary firmware is included in this repository; firmware is loaded at ru
 
 This project would not exist without the work of the upstream open-source community:
 
-- **[@kusti420](https://github.com/kusti420) ([galaxy-a52s-kernel](https://github.com/kusti420/galaxy-a52s-kernel)):** Author of the upstream Qualcomm SM7325 Linux 6.12 BSP bring-up, forward-ported driver stack, and build/boot tooling that this A73 port is built directly upon.
+- **[@kusti420](https://github.com/kusti420) ([galaxy-a52s-kernel](https://github.com/kusti420/galaxy-a52s-kernel)):** Author of the upstream Qualcomm SM7325 Linux 6.12 BSP bring-up, forward-ported driver stack, build/boot tooling, and the K4_UN1CA One UI 9 ROM fork.
 - **[@OmarAlsme7an](https://github.com/OmarAlsme7an) (Nova-Kernel):** Galaxy A73 5G (`a73xq`) 5.4 reference kernel, drivers, panel/camera/audio definitions, and board device tree.
 - **[@Frax3r](https://github.com/Frax3r) (MCK Kernel):** Direct prebuilt-image TWRP packaging structure and clean ramdisk reference.
-- **[@salvogiangri](https://github.com/salvogiangri) (UN1CA):** One UI 9 ROM / vendor ecosystem and Samsung Galaxy A73 5G support.
+- **[@salvogiangri](https://github.com/salvogiangri) (UN1CA):** Creator of the UN1CA project, which K4_UN1CA One UI 9 is forked from.
 - **Qualcomm / CodeLinaro** (`KERNEL.PLATFORM.5.0` BSP & techpacks), **Android Common Kernel** (`android16-6.12`), and **Samsung Open Source**.
 - **[@eversonsouzz](https://github.com/eversonsouzz):** Galaxy A73 5G (`a73xq`) hardware port, audio/camera/modem fixes, and Aurora Kernel 6.12 tuning.
 
