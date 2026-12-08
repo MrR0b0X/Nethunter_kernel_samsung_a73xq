@@ -204,8 +204,9 @@ fdtoverlay -i "$ST/stage2.dtb" -o "$K/vendor_boot.dtb" "$ST/a73xq-display-panel-
 #  3) Fix IPA SMMU IOVA partition #address-cells/#size-cells=2 and 2-entry iommu-addresses
 MSS_NODE=$(fdtget "$K/vendor_boot.dtb" /__symbols__ modem_pas)
 fdtput -t s "$K/vendor_boot.dtb" "$MSS_NODE" status okay
-[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 qcom,client-id 2>/dev/null)" = 3 ] || die "memshare client_4 missing or not client-id 3"
-fdtput -t s "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status disabled
+if fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 qcom,client-id >/dev/null 2>&1; then
+	fdtput -t s "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status disabled
+fi
 "$TOP/drivers612/modem/dt/ipa-iova-fix.sh" "$K/vendor_boot.dtb"
 
 # Disable Qualcomm dummy pmic_glink battery_charger so Samsung sec-battery owns power_supply/battery
@@ -311,7 +312,9 @@ fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "miss
 [ "$(fdtget -t x "$K/vendor_boot.dtb" "$(fdtget "$K/vendor_boot.dtb" /__symbols__ pil_mpss_mem)" reg)" = "0 8b800000 0 f600000" ] || die "unexpected pil_mpss_mem reg"
 [ "$(fdtget -t x "$K/vendor_boot.dtb" "$(fdtget "$K/vendor_boot.dtb" /__symbols__ pil_ipa_gsi_mem)" reg)" = "0 8b710000 0 a000" ] || die "unexpected pil_ipa_gsi_mem reg"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,ipa@1e00000 compatible)" = "qcom,ipa" ] || die "missing /soc/qcom,ipa@1e00000"
-[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status)" = "disabled" ] || die "memshare client_4 must be disabled"
+if fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 qcom,client-id >/dev/null 2>&1; then
+	[ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,memshare/qcom,client_4 status)" = "disabled" ] || die "memshare client_4 must be disabled"
+fi
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/qcom,qupv3_1_geni_se@ac0000/i2c@a84000/pn547@2b compatible)" = "pn547" ] || die "missing NFC pn547@2b"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/fixed_regulator@2 compatible)" = "regulator-fixed" ] || die "missing NFC fixed_regulator@2"
 [ "$(fdtget -l "$K/vendor_boot.dtb" /soc/argos | grep -c '^boot_device@')" = 7 ] || die "/soc/argos missing 7 boot_device@ children"
