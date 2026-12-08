@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       build_name:
-        description: "Tag/name suffix for the output TWRP zip (e.g. phase4, p4-r1)"
+        description: "Tag/name suffix for the output TWRP zip (e.g. phase5, p5-r1)"
         required: false
-        default: "phase4"
+        default: "phase5"
         type: string
       force_rebuild_bsp:
         description: "Ignore cached bsp612/out/dist + SDK + OOT modules and rebuild from scratch"
@@ -177,6 +177,14 @@ jobs:
           path: drivers612/wifibt/out-a73
           key: a73-phase4-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/conn/subsys_compat/**', 'drivers612/conn/bt/btpower/**', 'drivers612/conn/bt/btfmslim/**', 'drivers612/conn/bt/build.sh', 'drivers612/conn/wlan/build.sh', 'drivers612/conn/wlan/patches/**', 'drivers612/conn/wlan/work/fw-api.upstream/**', 'drivers612/conn/wlan/work/platform.upstream/**', 'drivers612/conn/wlan/work/qca-wifi-host-cmn.upstream/**', 'drivers612/conn/wlan/work/qcacld-3.0.upstream/**', 'drivers612/conn/wlan/work/platform/**', 'drivers612/conn/wlan/work/qcacld-3.0/**') }}
 
+      - name: Restore cached A73 Phase 5 modules (frpc-adsprpc + a52sxq_bwcompat + a52sxq_dsp_boot)
+        id: cache-phase5-mods
+        if: ${{ !inputs.force_rebuild_bsp }}
+        uses: actions/cache/restore@v4
+        with:
+          path: drivers612/busdcvs/out-a73
+          key: a73-phase5-mods-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/secure/adsprpc/**', 'drivers612/realboot/modules/bwcompat/**', 'drivers612/realboot/modules/dspboot/**', 'drivers612/busdcvs/busdcvs.conf', 'drivers612/realboot/vendor-addon/a52sxq-walt.conf') }}
+
       - name: Fetch ABL libufdt source (for offline ABL overlay slack check)
         run: |
           set -euo pipefail
@@ -188,7 +196,7 @@ jobs:
           echo "fetched donors/abl-edk2 @ $(git -C donors/abl-edk2 rev-parse --short HEAD)"
 
       - name: Fetch kernel/BSP upstream sources (when BSP or any OOT module needs building)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           fetch_commit() {
@@ -212,7 +220,7 @@ jobs:
             d6e4067ef0794f213ddbb39682048171111d8b89
 
       - name: Assemble 6.12 BSP and apply COMMAND_LINE_SIZE=4096 patch
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' || steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           ./bsp612/assemble.sh
@@ -254,7 +262,7 @@ jobs:
           key: ${{ steps.cache-bsp-sdk.outputs.cache-primary-key }}
 
       - name: Hydrate bsp612/out/lahaina + symvers from cached OOT SDK (fast path)
-        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache-bsp-dist.outputs.cache-hit == 'true' && steps.cache-bsp-sdk.outputs.cache-hit == 'true' && (steps.cache-secure-mods.outputs.cache-hit != 'true' || steps.cache-phase2-mods.outputs.cache-hit != 'true' || steps.cache-phase3-mods.outputs.cache-hit != 'true' || steps.cache-phase4-mods.outputs.cache-hit != 'true' || steps.cache-phase5-mods.outputs.cache-hit != 'true') }}
         run: |
           set -euo pipefail
           SDK="$PWD/bsp612/out/sdk-a73"
@@ -383,6 +391,7 @@ jobs:
             O="$PWD/bsp612/out/lahaina"
             ARCH=arm64
             LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
             KBUILD_BUILD_USER=android-build
             KBUILD_BUILD_HOST=localhost
             -j"$(nproc)"
@@ -506,28 +515,98 @@ jobs:
           path: drivers612/wifibt/out-a73
           key: ${{ steps.cache-phase4-mods.outputs.cache-primary-key }}
 
-      - name: Package A73 Phase 4 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
+      - name: Build Phase 5 out-of-tree modules (frpc-adsprpc + a52sxq_bwcompat + a52sxq_dsp_boot WALT/LPM/DCVS)
+        if: ${{ steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          CLANG_BIN="$ANDROID_TREE/prebuilts/clang/host/linux-x86/clang-r547379/bin"
+          MK_COMMON=(
+            -C "$PWD/bsp612/kernel"
+            O="$PWD/bsp612/out/lahaina"
+            ARCH=arm64
+            LLVM="$CLANG_BIN/"
+            KCONFIG_EXT_PREFIX="$PWD/bsp612/soc-repo/"
+            KBUILD_BUILD_USER=android-build
+            KBUILD_BUILD_HOST=localhost
+            -j"$(nproc)"
+          )
+
+          echo "== building frpc-adsprpc.ko"
+          ./drivers612/secure/adsprpc/build.sh
+
+          echo "== building a52sxq_bwcompat.ko"
+          make "${MK_COMMON[@]}" M="$PWD/drivers612/realboot/modules/bwcompat" modules
+
+          echo "== building a52sxq_dsp_boot.ko (with busdcvs + LPM + WALT tunables & 300s guard)"
+          W=/tmp/a73-dspboot
+          rm -rf "$W" && mkdir -p "$W"
+          cp drivers612/realboot/modules/dspboot/a52sxq_dsp_boot.c "$W/"
+          cp drivers612/realboot/modules/dspboot/Kbuild "$W/Kbuild"
+          {
+            printf '%s\n' \
+              'devices/system/cpu/cpuidle/current_governor qcom-cpu-lpm' \
+              'devices/system/cpu/qcom_lpm/parameters/sleep_disabled 0'
+            grep -vE '^[[:space:]]*(#|$)' drivers612/realboot/vendor-addon/a52sxq-walt.conf
+          } > "$W/extra.conf"
+          python3 -I - "$W/a52sxq_tunables.h" drivers612/busdcvs/busdcvs.conf "$W/extra.conf" <<'PYEOF'
+          import sys
+          rows = []
+          for l in [x for f in sys.argv[2:] for x in open(f)]:
+              l = l.strip()
+              if not l or l.startswith('#'): continue
+              p, _, v = l.partition(' '); v = v.strip()
+              assert p and v and '"' not in v and '\\' not in v, l
+              rows.append('\t{ "/sys/%s", "%s" },' % (p, v))
+          open(sys.argv[1], 'w').write('/* generated from busdcvs.conf + LPM + WALT */\nstatic const struct a52_tunable a52_tunables[] = {\n' + '\n'.join(rows) + '\n};\n')
+          PYEOF
+          echo 'ccflags-y += -DA52_TUNABLES' >> "$W/Kbuild"
+          python3 -I drivers612/realboot/modules/dspboot/mk-walt-source.py \
+            "$W/a52sxq_dsp_boot.c" drivers612/realboot/modules/dspboot/a52sxq_walt_guard.inc
+          make "${MK_COMMON[@]}" M="$W" modules
+
+          OUT="$PWD/drivers612/busdcvs/out-a73"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          strip_stage() {
+            local src=$1 dst="$OUT/$2"
+            [ -s "$src" ] || { echo "Missing built module: $src"; exit 1; }
+            "$CLANG_BIN/llvm-strip" --strip-debug -o "$dst" "$src"
+          }
+          strip_stage drivers612/secure/adsprpc/frpc-adsprpc.ko frpc-adsprpc.ko
+          strip_stage drivers612/realboot/modules/bwcompat/a52sxq_bwcompat.ko a52sxq_bwcompat.ko
+          strip_stage "$W/a52sxq_dsp_boot.ko" a52sxq_dsp_boot.ko
+          ls -lh "$OUT"
+
+      - name: Save A73 Phase 5 modules cache immediately
+        if: ${{ !inputs.force_rebuild_bsp && steps.cache-phase5-mods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: drivers612/busdcvs/out-a73
+          key: ${{ steps.cache-phase5-mods.outputs.cache-primary-key }}
+
+      - name: Package A73 Phase 5 AnyKernel TWRP zip + restore zip (with ABL ufdt check)
         run: |
           set -euo pipefail
           BUILD_NAME="${{ inputs.build_name }}"
-          BUILD_NAME="${BUILD_NAME:-phase4}"
-          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase4"
+          BUILD_NAME="${BUILD_NAME:-phase5}"
+          ./drivers612/realboot/twrp/mk-a73-phase1-zip.sh "$BUILD_NAME" "$PWD/out-a73-phase5"
 
-      - name: Upload A73 Phase 4 artifacts
+      - name: Upload A73 Phase 5 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-${{ inputs.build_name || 'phase4' }}
-          path: out-a73-phase4/
+          name: a73xq-k612-${{ inputs.build_name || 'phase5' }}
+          path: out-a73-phase5/
           retention-days: 14
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: a73xq-k612-phase4-logs
+          name: a73xq-k612-phase5-logs
           path: |
             bsp612/out/*.log
             drivers612/secure/securemsm/*.log
+            drivers612/secure/adsprpc/*.log
             drivers612/display/logs/*.log
             drivers612/gpu-video/gpu/build.log
             drivers612/conn/wlan/out-*.log

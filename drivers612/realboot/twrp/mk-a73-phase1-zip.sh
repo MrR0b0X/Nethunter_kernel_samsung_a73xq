@@ -37,6 +37,7 @@ SECURE_OUT=${SECURE_OUT:-$TOP/drivers612/secure/out-a73}
 PHASE2_OUT=${PHASE2_OUT:-$TOP/drivers612/display/out-a73}
 PHASE3_OUT=${PHASE3_OUT:-$TOP/drivers612/touch/out-a73}
 PHASE4_OUT=${PHASE4_OUT:-$TOP/drivers612/wifibt/out-a73}
+PHASE5_OUT=${PHASE5_OUT:-$TOP/drivers612/busdcvs/out-a73}
 PROCA_MAGIC=${PROCA_MAGIC:-1}
 SHM_BRIDGE_OFF=${SHM_BRIDGE_OFF:-1}
 ICE_RAW=${ICE_RAW:-1}
@@ -44,7 +45,7 @@ GPU_BUSY_UP=${GPU_BUSY_UP:-75}
 AKD=$(cd "$HERE/../anykernel/a52boot" && pwd)
 UFDT_CHECK=$TOP/drivers612/realboot/tools/ufdt-host/check.sh
 
-NAME=${1:-phase4}
+NAME=${1:-phase5}
 OUT=${2:-$TOP/drivers612/realboot/out/a73-$NAME-ak}
 
 die() { printf "mk-a73-phase1-zip: %b\n" "$*" >&2; exit 1; }
@@ -163,6 +164,15 @@ BT_RX_PIN=/soc/pinctrl@f000000/qupv3_se7_4uart_pins/qupv3_se7_default_rx/config
 fdtput -d "$K/vendor_boot.dtb" "$BT_RX_PIN" bias-pull-up 2>/dev/null || true
 fdtput "$K/vendor_boot.dtb" "$BT_RX_PIN" bias-pull-down
 
+# Bus-DCVS / L3 EPSS / SCMI AP-mode / SE8 GPIO 32-33 / thermal trip order / SD-CD bias / cooling-max fixups
+A52_L3_FLOOR=1 "$TOP/drivers612/busdcvs/dt-fix.sh" "$K/vendor_boot.dtb"
+
+# In-kernel ADSP + CDSP + WALT/LPM/bus_dcvs tunables helper (a52sxq_dsp_boot.ko)
+fdtput -c "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot
+fdtput -t s "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot compatible "a52sxq,dsp-boot"
+fdtput -t x "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot qcom,adsp-rproc "$(fdtget -t x "$K/vendor_boot.dtb" /soc/remoteproc-adsp@3700000 phandle)"
+fdtput -t x "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot qcom,cdsp-rproc "$(fdtget -t x "$K/vendor_boot.dtb" /soc/remoteproc-cdsp@a300000 phandle)"
+
 # Keep base yupik IDs on vendor_boot.dtb so ABL matches base (<0 0>) then applies dtbo (<0x22 2>).
 fdtput -t x "$K/vendor_boot.dtb" / qcom,msm-id 0x1db 0x10000 0x203 0x10000
 fdtput -t x "$K/vendor_boot.dtb" / qcom,board-id 0x0 0x0
@@ -204,12 +214,15 @@ done
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/bt_wcn6750 compatible)" = "qcom,wcn6750-bt" ] || die "missing /soc/bt_wcn6750"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/bt_wcn6750 status)" = "ok" ] || die "/soc/bt_wcn6750 not enabled"
 [ "$(fdtget "$K/vendor_boot.dtb" /soc/slim@3ac0000 status)" = "ok" ] || die "/soc/slim@3ac0000 not enabled"
+[ "$(fdtget "$K/vendor_boot.dtb" /soc/a52sxq-dsp-boot compatible)" = "a52sxq,dsp-boot" ] || die "missing /soc/a52sxq-dsp-boot"
+[ "$(fdtget -t x "$K/vendor_boot.dtb" /soc/qcom,dcvs/l3/sp qcom,shared-offset)" = "90" ] || die "L3 shared-offset not fixed to 0x90"
+! fdtget -l "$K/vendor_boot.dtb" /soc/qcom,scmi | grep -q '^protocol@8[01]$' || die "SCMI protocol@80/81 still present"
 fdtget "$K/vendor_boot.dtb" /soc/qcom,wdt@17c10000 compatible >/dev/null || die "missing /soc/qcom,wdt@17c10000"
 fdtget "$K/vendor_boot.dtb" /soc/timer compatible >/dev/null || die "missing /soc/timer"
 fdtget "$K/vendor_boot.dtb" /firmware/android compatible >/dev/null || die "missing /firmware/android"
 DTB_SZ=$(stat -c %s "$K/vendor_boot.dtb")
 [ "$DTB_SZ" -lt $((0x201000)) ] || die "vendor_boot.dtb too large ($DTB_SZ >= 0x201000)"
-echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok, wifibt=wcn6750"
+echo "  vendor_boot.dtb: $DTB_SZ bytes, ramoops=1M, removed_mem=0x7d00000, qseecom=28M/32M, display=4 A73 panels, GPU=ok, touch=s3908, vib=dc, sdhc2=ok, wifibt=wcn6750, dcvs/dspboot=ok"
 
 # ---------------------------------------------------------------- 3. Padded A73 DTBO + ABL libufdt check
 echo "== building dtbo.raw (dtc -@ -p 65536)"
@@ -248,7 +261,7 @@ echo "  dtbo.raw: $(stat -c %s "$K/dtbo.raw") bytes"
 
 # ---------------------------------------------------------------- 4. Vendor cmdline
 cat > "$K/vendor-cmdline.txt" <<'EOF'
-console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=4 androidboot.first_stage_console=2
+console=null androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 loop.max_part=7 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 printk.devkmsg=on log_buf_len=1M clk_ignore_unused pd_ignore_unused regulator_ignore_unused androidboot.a52sxq.k612vb=1 androidboot.a73xq.k612phase=5 androidboot.first_stage_console=2
 EOF
 
 # ---------------------------------------------------------------- 5. First-stage modules ramdisk fragment
@@ -265,10 +278,10 @@ printf 'a73xq-k612-%s\n' "$NAME" > "$RD/a52sxq-k612.fragment"
 : > "$RD/force_debuggable"
 printf '# a73xq 6.12 bringup: loaded by init after all build.prop files (unlocked bootloader only)\nro.bpf.kver_override=%s\n' "$KVER" > "$RD/adb_debug.prop"
 
-python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$TOP" <<'PY'
+python3 -I - "$DIST" "$KREL" "$LM" "$SECURE_OUT" "$TOP/drivers612/secure" "$PHASE2_OUT" "$PHASE3_OUT" "$PHASE4_OUT" "$PHASE5_OUT" "$TOP" <<'PY'
 import os, shutil, subprocess, sys
 
-dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, top = sys.argv[1:10]
+dist, krel, lm, secure_out, secure_root, phase2_out, phase3_out, phase4_out, phase5_out, top = sys.argv[1:11]
 d612 = os.path.join(top, "drivers612")
 modroot = os.path.join(dist, "lib", "modules", krel)
 
@@ -306,6 +319,13 @@ with open(os.path.join(dist, "first-stage.a52sxq.list")) as f:
         if s.endswith(".ko") and s not in BLOCK:
             seeds.append(s)
 
+# Qualcomm order: qcom-cpufreq-hw MUST load right before sched-walt (bsp612/mkramdisk-612.sh:63)
+if "qcom-cpufreq-hw.ko" not in seeds and "qcom-cpufreq-hw.ko" in relpath:
+    if "sched-walt.ko" in seeds:
+        seeds.insert(seeds.index("sched-walt.ko"), "qcom-cpufreq-hw.ko")
+    else:
+        seeds.append("qcom-cpufreq-hw.ko")
+
 # Proven A52s realboot tail of base first-stage (drivers612/suspend/audit-s68.tsv:90-91 + zram):
 #   eud.ko + phy-generic.ko (usb-nop-xceiv, fixes a600000.ssusb -517), reboot-reason, zram
 for extra in ("eud.ko", "phy-generic.ko", "qcom-reboot-reason.ko", "zsmalloc.ko", "zram.ko"):
@@ -339,6 +359,7 @@ def find_oot_ko(fname):
         os.path.join(phase2_out, fname),
         os.path.join(phase3_out, fname),
         os.path.join(phase4_out, fname),
+        os.path.join(phase5_out, fname),
         os.path.join(secure_root, "securemsm", "out", fname),
         os.path.join(secure_root, "ioncompat", fname),
         os.path.join(d612, "display", "lcd_class", fname),
@@ -410,6 +431,23 @@ EXTRA_STAGES = [
     ("dist", "governor_msm_adreno_tz.ko"),
     ("dist", "governor_gpubw_mon.ko"),
     ("oot",  "msm_kgsl.ko"),
+    # --- bus DCVS + Power HAL bwcompat + hardware thermal + LPM idle + sleep stats ---
+    ("dist", "qcom_llcc_pmu.ko"),
+    ("dist", "qcom_scmi_client.ko"),
+    ("dist", "qcom-pmu-lib.ko"),
+    ("dist", "bwmon.ko"),
+    ("dist", "memlat.ko"),
+    ("oot",  "a52sxq_bwcompat.ko"),
+    ("dist", "thermal_pause.ko"),
+    ("dist", "cpu_hotplug.ko"),
+    ("dist", "qti_cpufreq_cdev.ko"),
+    ("dist", "cpu_voltage_cooling.ko"),
+    ("dist", "qti_devfreq_cdev.ko"),
+    ("dist", "qcom-spmi-temp-alarm.ko"),
+    ("dist", "bcl_pmic5.ko"),
+    ("dist", "qti_qmi_cdev.ko"),
+    ("dist", "qcom_lpm.ko"),
+    ("dist", "qcom_stats.ko"),
     # --- i2c stage ---
     ("dist", "msm_gpi.ko"),
     ("dist", "i2c-msm-geni.ko"),
@@ -441,6 +479,8 @@ EXTRA_STAGES = [
     ("dist", "glink_probe.ko"),
     ("oot",  "subsys_compat.ko"),
     ("dist", "qcom_pd_mapper.ko"),
+    ("oot",  "frpc-adsprpc.ko"),
+    ("oot",  "a52sxq_dsp_boot.ko"),
     # --- wlanb + BT stage (WCN6750 icnss2 + btpower + SE7 UART) ---
     ("dist", "rfkill.ko"),
     ("dist", "cfg80211.ko"),
@@ -517,7 +557,15 @@ assert "icnss2.ko" in seen, "FATAL: icnss2.ko missing"
 assert "btpower.ko" in seen, "FATAL: btpower.ko missing"
 assert "bt_fm_slim.ko" in seen, "FATAL: bt_fm_slim.ko missing"
 assert "wlan.ko" in seen, "FATAL: wlan.ko missing"
+assert "qcom-cpufreq-hw.ko" in seen, "FATAL: qcom-cpufreq-hw.ko missing"
+assert "bwmon.ko" in seen, "FATAL: bwmon.ko missing"
+assert "memlat.ko" in seen, "FATAL: memlat.ko missing"
+assert "qcom_lpm.ko" in seen, "FATAL: qcom_lpm.ko missing"
+assert "a52sxq_bwcompat.ko" in seen, "FATAL: a52sxq_bwcompat.ko missing"
+assert "frpc-adsprpc.ko" in seen, "FATAL: frpc-adsprpc.ko missing"
+assert "a52sxq_dsp_boot.ko" in seen, "FATAL: a52sxq_dsp_boot.ko missing"
 assert order[-1] == "wlan.ko", f"wlan.ko must be last in modules.load, got {order[-1]}"
+assert order.index("qcom-cpufreq-hw.ko") < order.index("sched-walt.ko"), "qcom-cpufreq-hw must precede sched-walt"
 assert order.index("governor_msm_adreno_tz.ko") < order.index("msm_kgsl.ko"), "governor_msm_adreno_tz must precede msm_kgsl"
 assert order.index("governor_gpubw_mon.ko") < order.index("msm_kgsl.ko"), "governor_gpubw_mon must precede msm_kgsl"
 assert order.index("sec_core.ko") < order.index("sec_cmd.ko") < order.index("synaptics_ts.ko"), "touch load order invalid"
@@ -598,24 +646,24 @@ stage_meta() { # <dir> <mode> <title> <need tmp kb>
 	printf 'ota-type=BLOCK\npre-device=a73xq\n' > "$d/META-INF/com/android/metadata"
 	install -m 0644 "$AKA" "$d/bin/a52boot"
 	cat > "$d/README-A73-PHASE1.txt" <<EOF
-Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 4 bring-up ($NAME / $KREL)
+Galaxy A73 5G (SM-A736B, a73xq) - Linux 6.12 Phase 5 bring-up ($NAME / $KREL)
 
 What this zip contains:
 - GKI 6.12.81 Image (COMMAND_LINE_SIZE=4096 + PROCA header magic 0xecefecef)
-- A73 6.12 DTB (removed_mem=0x7d00000, qseecom 28M/32M, DMA heaps, ramoops=1 MiB @ 0xf0b00000,
-  all 4 A73 display panels + L8C/L13C + ESD2 gpio43, Adreno 642L GPU, Synaptics S3908 touch
-  with all 4 panel FWs, DC vibrator gpio62, microSD sdhc_2 gpio91, WCN6750 Wi-Fi/BT)
-- First-stage modules: core + secure + Display + GPU + I2C + Touch + Vibrator + microSD +
-  Remoteproc/WPSS (qcom_q6v5_pas, subsys_compat, qcom_pd_mapper) + WCN6750 Wi-Fi
-  (cnss_*, wlan_firmware_service, icnss2, wlan.ko) + Bluetooth (btpower, msm_geni_serial, bt_fm_slim)
+- A73 6.12 DTB (all Phase 1-4 nodes + bus_dcvs dt-fix: SCMI AP mode, L3 EPSS 0x90 + 300 MHz
+  floor, SE8 GPIO 32/33 freed, thermal trip order + cooling-max fix, a52sxq-dsp-boot node)
+- First-stage modules: full CPU scaling (qcom-cpufreq-hw + sched-walt + qcom_lpm + qcom_stats),
+  Bus DCVS (bwmon + memlat + a52sxq_bwcompat), hardware thermal (thermal_pause, qti_cpufreq_cdev,
+  qti_devfreq_cdev, qcom-spmi-temp-alarm, bcl_pmic5), ADSP/CDSP + FastRPC (frpc-adsprpc +
+  a52sxq_dsp_boot with built-in WALT/LPM/bus_dcvs tunables), Display, GPU, Touch, Vibrator,
+  microSD, WCN6750 Wi-Fi 6 + Bluetooth
 - modules.options: SHM_BRIDGE_OFF=$SHM_BRIDGE_OFF + ICE_RAW=$ICE_RAW + GPU_BUSY_UP=$GPU_BUSY_UP
 - Padded a73xq dtbo (dtc -@ -p 65536)
 
 Install (TWRP):
 1. Flash a73xq-k612-$NAME-twrp.zip (takes an automatic backup to /sdcard/a73-k612-backup or /cache).
-2. Reboot. Display + GPU + Touch + Vibrator + microSD + Wi-Fi + Bluetooth should work in One UI 9.
-   (Battery/charging IFPMIC S2MU106 comes next in Phase 5.)
-   pstore/ramoops stays at 0xf0b00000 (1 MiB) for console-ramoops-0 / dmesg-ramoops-0.
+2. Reboot. Full CPU/GPU/DDR speed, deep idle, thermal cooling, and ADSP/CDSP FastRPC active!
+   (Battery/charging IFPMIC S2MU106 + SM5451 comes next in Phase 6.)
 3. Rollback: flash a73xq-k612-restore-twrp.zip in TWRP.
 EOF
 	{
@@ -637,7 +685,7 @@ sums() {
 PARTS_KB=$(( (100663296 + 100663296 + 25165824) / 1024 ))
 chmod 0644 "$K"/*
 kb=$(du -sk --apparent-size "$Z1" | cut -f1)
-stage_meta "$Z1" ak "Linux 6.12 Phase 4 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
+stage_meta "$Z1" ak "Linux 6.12 Phase 5 ($NAME / $KREL) for Galaxy A73 5G (SM-A736B)" $((kb * 2 + PARTS_KB * 2 + 80000 + 16384))
 sums "$Z1"
 
 Z2=$ST/z2
