@@ -12,7 +12,6 @@
 
 #include <linux/platform_device.h>
 #include <linux/i2c.h>
-#include <linux/i2c-gpio.h>
 #include <linux/gpio.h>
 
 /* switch device header */

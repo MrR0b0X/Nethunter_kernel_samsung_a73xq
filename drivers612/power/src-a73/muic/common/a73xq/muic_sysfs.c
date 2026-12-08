@@ -31,13 +31,14 @@
 #include <linux/muic/common/muic_interface.h>
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-#include <linux/sec_batt.h>
 #include "sec_charging_common.h"
 #endif
+#if IS_BUILTIN(CONFIG_MUIC_NOTIFIER) && defined(CONFIG_SEC_PARAM)
 #if IS_ENABLED(CONFIG_ARCH_QCOM) && !defined(CONFIG_USB_ARCH_EXYNOS) && !defined(CONFIG_ARCH_EXYNOS)
 #include <linux/sec_param.h>
 #else
 #include <linux/sec_ext.h>
+#endif
 #endif
 static ssize_t muic_sysfs_show_uart_en(struct device *dev,
 	struct device_attribute *attr, char *buf)
