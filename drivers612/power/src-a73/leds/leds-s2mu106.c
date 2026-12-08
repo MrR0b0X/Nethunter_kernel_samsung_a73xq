@@ -828,6 +828,8 @@ ATTRIBUTE_GROUPS(s2mu106_fled);
 
 void s2mu106_fled_set_operation_mode(int mode)
 {
+	if (!g_fled_data)
+		return;
 	if(mode) {
 		s2mu106_fled_operating_mode(g_fled_data, TA_MODE);
 		g_fled_data->set_on_factory = 1;
@@ -839,6 +841,7 @@ void s2mu106_fled_set_operation_mode(int mode)
 		pr_info("%s: Auto control mode set\n", __func__);
 	}
 }
+EXPORT_SYMBOL(s2mu106_fled_set_operation_mode);
 
 static void s2mu106_fled_init(struct s2mu106_fled_data *fled)
 {
