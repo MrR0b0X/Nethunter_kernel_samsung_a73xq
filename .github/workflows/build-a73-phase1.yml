@@ -192,7 +192,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: bsp612/out/dist
-          key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch') }}
+          key: a73-bsp612-dist-v1-${{ hashFiles('SOURCES.lock', 'bsp612/assemble.sh', 'bsp612/build.sh', 'bsp612/patches/**', 'drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch', 'drivers612/realboot/patches/bsp612-kernel-0003-exfat-plug-dir-readahead.patch') }}
 
       - name: Restore cached bsp612 OOT SDK (lahaina + vmlinux BTF + symvers + dt-bindings)
         id: cache-bsp-sdk
@@ -362,8 +362,9 @@ jobs:
           set -euo pipefail
           ./bsp612/assemble.sh
           git -C bsp612/kernel apply "$PWD/drivers612/realboot/patches/bsp612-kernel-0001-arm64-COMMAND_LINE_SIZE-4096.patch"
+          git -C bsp612/kernel apply "$PWD/drivers612/realboot/patches/bsp612-kernel-0003-exfat-plug-dir-readahead.patch"
           # Keep kernel release string clean (no -dirty suffix) so vermagic stays 6.12.81-4k-g8a69376da734
-          git -C bsp612/kernel update-index --assume-unchanged arch/arm64/include/uapi/asm/setup.h
+          git -C bsp612/kernel update-index --assume-unchanged arch/arm64/include/uapi/asm/setup.h fs/exfat/dir.c
 
       - name: Build 6.12 GKI kernel, soc-repo modules, and yupik DTBs (skipped when dist + SDK caches hit)
         if: ${{ steps.cache-bsp-dist.outputs.cache-hit != 'true' || steps.cache-bsp-sdk.outputs.cache-hit != 'true' }}
