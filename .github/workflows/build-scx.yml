@@ -15,7 +15,7 @@ jobs:
           docker run --rm -v "$PWD/out:/out" alpine:edge sh -eu -c '
             apk add --no-cache \
               build-base clang clang-dev llvm llvm-dev lld bpftool pkgconf \
-              elfutils-dev elfutils-static zlib-dev zlib-static \
+              elfutils-dev zlib-dev zlib-static \
               zstd-dev zstd-static linux-headers git curl bash protobuf-dev
 
             curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | \
@@ -27,6 +27,8 @@ jobs:
             cd /tmp/scx
 
             export PKG_CONFIG_ALL_STATIC=1
+            export SCX_ALLOW_OLD_CLANG=1
+            export SCX_ALLOW_OLD_CLANG=1
             export RUSTFLAGS="-C target-feature=+crt-static"
 
             cargo build --release --target aarch64-unknown-linux-musl \
