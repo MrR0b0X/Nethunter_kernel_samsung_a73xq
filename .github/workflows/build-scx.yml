@@ -14,14 +14,12 @@ jobs:
         run: |
           docker run --rm -v "$PWD/out:/out" alpine:edge sh -eu -c '
             apk add --no-cache \
-              build-base clang clang-dev llvm llvm-dev lld bpftool pkgconf \
-              elfutils-dev zlib-dev zlib-static \
-              zstd-dev zstd-static linux-headers git curl bash protobuf-dev
+              rust cargo build-base clang clang-dev llvm llvm-dev lld bpftool pkgconf \
+              elfutils-dev libelf-static zlib-dev zlib-static \
+              zstd-dev zstd-static linux-headers git bash protobuf-dev
 
-            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | \
-              sh -s -- -y --default-toolchain stable --profile minimal
-            export PATH="$HOME/.cargo/bin:$PATH"
-            rustup target add aarch64-unknown-linux-musl
+            HOST_TARGET="$(rustc -vV | awk "/host:/ {print \$2}")"
+            echo "Target Alpine: $HOST_TARGET"
 
             git clone --depth 1 https://github.com/sched-ext/scx.git /tmp/scx
             cd /tmp/scx
@@ -42,10 +40,10 @@ jobs:
             done
 
             echo "Compilando:$BUILT"
-            cargo build --release --target aarch64-unknown-linux-musl $PKGS
+            cargo build --release --target "$HOST_TARGET" $PKGS
 
             for s in $BUILT; do
-              cp "target/aarch64-unknown-linux-musl/release/$s" /out/
+              cp "target/$HOST_TARGET/release/$s" /out/
             done
           '
 
