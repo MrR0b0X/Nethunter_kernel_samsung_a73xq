@@ -10,7 +10,7 @@ jobs:
       - name: Preparar pasta de saída
         run: mkdir -p "$PWD/out"
 
-      - name: Compilar scx_lavd, scx_cosmos e scx_flash estáticos (musl)
+      - name: Compilar escalonadores scx estáticos (musl)
         run: |
           docker run --rm -v "$PWD/out:/out" alpine:edge sh -eu -c '
             apk add --no-cache \
@@ -28,15 +28,25 @@ jobs:
 
             export PKG_CONFIG_ALL_STATIC=1
             export SCX_ALLOW_OLD_CLANG=1
-            export SCX_ALLOW_OLD_CLANG=1
             export RUSTFLAGS="-C target-feature=+crt-static"
 
-            cargo build --release --target aarch64-unknown-linux-musl \
-              -p scx_lavd -p scx_cosmos -p scx_flash
+            PKGS=""
+            BUILT=""
+            for s in scx_lavd scx_cosmos scx_p2dq; do
+              if cargo pkgid "$s" >/dev/null 2>&1; then
+                PKGS="$PKGS -p $s"
+                BUILT="$BUILT $s"
+              else
+                echo "Pulando $s (ausente neste commit do scx)"
+              fi
+            done
 
-            cp target/aarch64-unknown-linux-musl/release/scx_lavd /out/
-            cp target/aarch64-unknown-linux-musl/release/scx_cosmos /out/
-            cp target/aarch64-unknown-linux-musl/release/scx_flash /out/
+            echo "Compilando:$BUILT"
+            cargo build --release --target aarch64-unknown-linux-musl $PKGS
+
+            for s in $BUILT; do
+              cp "target/aarch64-unknown-linux-musl/release/$s" /out/
+            done
           '
 
       - name: Verificar se os binários são 100% estáticos
