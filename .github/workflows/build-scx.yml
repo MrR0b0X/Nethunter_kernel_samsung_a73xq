@@ -26,7 +26,7 @@ jobs:
 
             export PKG_CONFIG_ALL_STATIC=1
             export SCX_ALLOW_OLD_CLANG=1
-            export RUSTFLAGS="-C target-feature=+crt-static"
+            export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-Bstatic -C link-arg=-lzstd -C link-arg=-Wl,-Bdynamic"
 
             PKGS=""
             BUILT=""
