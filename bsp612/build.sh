@@ -36,9 +36,7 @@ gki() {
     --set-str CONFIG_LOCALVERSION "-Aurora" \
     --disable CONFIG_LOCALVERSION_AUTO \
     --disable CONFIG_ZRAM_DEF_COMP_LZORLE \
-    --enable CONFIG_ZRAM_DEF_COMP_LZ4 \
-    --enable CONFIG_FUNCTION_TRACER \
-    --enable CONFIG_DYNAMIC_FTRACE
+    --enable CONFIG_ZRAM_DEF_COMP_LZ4
   $K O="$GKI" olddefconfig >/dev/null
   $K O="$GKI" -j"$J" Image modules 2>&1 | tee "$BSP/out/gki.log" | grep -E 'error:|Error [0-9]|^make.*\*\*\*' || true
   [ -f "$GKI/arch/arm64/boot/Image" ] && [ -f "$GKI/Module.symvers" ]
@@ -50,9 +48,7 @@ config() {
       scripts/kconfig/merge_config.sh -m -O "$LAH" "$LAH/.config" "$BSP/lahaina_perf.fragment" >/dev/null )
   "$BSP/kernel/scripts/config" --file "$LAH/.config" \
     --set-str CONFIG_LOCALVERSION "-Aurora" \
-    --disable CONFIG_LOCALVERSION_AUTO \
-    --enable CONFIG_FUNCTION_TRACER \
-    --enable CONFIG_DYNAMIC_FTRACE
+    --disable CONFIG_LOCALVERSION_AUTO
   $K O="$LAH" $EXT olddefconfig >/dev/null
   # Symbols that did not take
   : > "$BSP/out/config-not-taken.txt"
