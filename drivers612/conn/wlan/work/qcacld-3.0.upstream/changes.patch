@@ -187,3 +187,33 @@
  	mac_addr = wlan_hdd_get_intf_addr(hdd_ctx, QDF_STA_MODE);
  	if (!mac_addr)
  		return QDF_STATUS_E_INVAL;
+
+From: Everson Raylan <eversonsouzz@users.noreply.github.com>
+Subject: [PATCH] qcacld: initialize default WoWLAN (magic_pkt) in wlan_hdd_main for 5.4 parity
+
+Port Samsung's 5.4 default wiphy->wowlan_config (.magic_pkt = true) into
+wlan_hdd_main.c right after wiphy->wowlan = &wowlan_support_reg_init, so
+cfg80211 keeps the Wi-Fi link up during s2idle without spurious wakeups.
+---
+--- a/core/hdd/src/wlan_hdd_main.c
++++ b/core/hdd/src/wlan_hdd_main.c
+@@ -10332,6 +10332,19 @@
+ 	if (ucfg_pmo_get_suspend_mode(hdd_ctx->psoc) == PMO_SUSPEND_WOW) {
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, 0))
+ 		wiphy->wowlan = &wowlan_support_reg_init;
++#ifdef CONFIG_SEC
++		if (!wiphy->wowlan_config) {
++			static const struct cfg80211_wowlan sec_wowlan_cfg = {
++				.magic_pkt = true,
++			};
++
++			wiphy->wowlan_config = kmemdup(&sec_wowlan_cfg,
++						       sizeof(sec_wowlan_cfg),
++						       GFP_KERNEL);
++			if (wiphy->wowlan_config)
++				hdd_info("SEC: default wowlan_config (magic_pkt) enabled");
++		}
++#endif
+ #else
+ 		wiphy->wowlan.flags = WIPHY_WOWLAN_ANY |
+ 				      WIPHY_WOWLAN_MAGIC_PKT |
