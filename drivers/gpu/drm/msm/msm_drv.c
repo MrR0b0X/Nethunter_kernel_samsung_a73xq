@@ -14,6 +14,7 @@
 
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
+#include <drm/drm_framebuffer.h>
 #include <drm/drm_ioctl.h>
 #include <drm/drm_of.h>
 
@@ -868,24 +869,48 @@ static const struct drm_driver msm_driver = {
 	.patchlevel         = MSM_VERSION_PATCHLEVEL,
 };
 
+#define MSM_KMS_DRIVER_OPS						\
+	.driver_features    = DRIVER_FEATURES_KMS,			\
+	.open               = msm_open,				\
+	.postclose          = msm_postclose,				\
+	.dumb_create        = msm_gem_dumb_create,			\
+	.dumb_map_offset    = drm_gem_dumb_map_offset,			\
+	.gem_prime_import_sg_table = msm_gem_prime_import_sg_table,	\
+	MSM_FBDEV_DRIVER_OPS,						\
+	.show_fdinfo        = msm_show_fdinfo,				\
+	.fops               = &fops,					\
+	.desc               = "MSM Snapdragon DRM",			\
+	.major              = MSM_VERSION_MAJOR,			\
+	.minor              = MSM_VERSION_MINOR,			\
+	.patchlevel         = MSM_VERSION_PATCHLEVEL
+
 static const struct drm_driver msm_kms_driver = {
-	.driver_features    = DRIVER_FEATURES_KMS,
-	.open               = msm_open,
-	.postclose          = msm_postclose,
-	.dumb_create        = msm_gem_dumb_create,
-	.dumb_map_offset    = drm_gem_dumb_map_offset,
-	.gem_prime_import_sg_table = msm_gem_prime_import_sg_table,
+	MSM_KMS_DRIVER_OPS,
 #ifdef CONFIG_DEBUG_FS
 	.debugfs_init       = msm_debugfs_init,
 #endif
-	MSM_FBDEV_DRIVER_OPS,
-	.show_fdinfo        = msm_show_fdinfo,
-	.fops               = &fops,
 	.name               = "msm-kms",
-	.desc               = "MSM Snapdragon DRM",
-	.major              = MSM_VERSION_MAJOR,
-	.minor              = MSM_VERSION_MINOR,
-	.patchlevel         = MSM_VERSION_PATCHLEVEL,
+};
+
+static int msm_ioctl_rmfb2(struct drm_device *dev, void *data,
+			   struct drm_file *file)
+{
+	return drm_framebuffer_close(dev, file, *(u32 *)data);
+}
+
+static const struct drm_ioctl_desc msm_samsung_ioctls[] = {
+	DRM_IOCTL_DEF_DRV(MSM_RMFB2, msm_ioctl_rmfb2, 0),
+};
+
+static const struct drm_driver msm_samsung_kms_driver = {
+	MSM_KMS_DRIVER_OPS,
+	.gem_prime_import   = msm_gem_prime_import,
+#ifdef CONFIG_DEBUG_FS
+	.debugfs_init       = msm_debugfs_init,
+#endif
+	.ioctls             = msm_samsung_ioctls,
+	.num_ioctls         = ARRAY_SIZE(msm_samsung_ioctls),
+	.name               = "msm_drm",
 };
 
 static const struct drm_driver msm_gpu_driver = {
@@ -1041,6 +1066,9 @@ static int add_gpu_components(struct device *dev,
 
 static int msm_drm_bind(struct device *dev)
 {
+	if (qcom_kgsl_enabled_for_board())
+		return msm_drm_init(dev, &msm_samsung_kms_driver, NULL);
+
 	return msm_drm_init(dev,
 			    msm_gpu_no_components() ?
 				    &msm_kms_driver :
