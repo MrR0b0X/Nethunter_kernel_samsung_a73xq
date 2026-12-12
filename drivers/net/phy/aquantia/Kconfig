@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
 config AQUANTIA_PHY
 	tristate "Aquantia PHYs"
 	select CRC_ITU_T

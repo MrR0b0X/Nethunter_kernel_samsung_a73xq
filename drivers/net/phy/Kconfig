@@ -405,11 +405,6 @@ config DP83848_PHY
 	help
 	  Supports the DP83848 PHY.
 
-config DP83867_PHY
-	tristate "Texas Instruments DP83867 Gigabit PHY"
-	help
-	  Currently supports the DP83867 PHY.
-
 config DP83869_PHY
 	tristate "Texas Instruments DP83869 Gigabit PHY"
 	help
@@ -453,3 +448,16 @@ endif # PHYLIB
 config MICREL_KS8995MA
 	tristate "Micrel KS8995MA 5-ports 10/100 managed Ethernet switch"
 	depends on SPI
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# PHY Layer Configuration
+#
+
+
+
+config DP83867_PHY
+	tristate "Texas Instruments DP83867 Gigabit PHY"
+	help
+	  Currently supports the DP83867 PHY.
