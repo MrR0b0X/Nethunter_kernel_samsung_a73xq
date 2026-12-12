@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Camera feature set of the Galaxy A73 5G (SM-A736B, a73xq), copied from
+ * Nova-Kernel/arch/arm64/configs/vendor/a73xq_eur_open_defconfig.
+ * Force-included by Kbuild when CAM_CONF=a73xq_camera_conf.h.
+ */
+#ifndef A73XQ_CAMERA_CONF_H
+#define A73XQ_CAMERA_CONF_H
+
+#define CONFIG_SPECTRA_CAMERA 1
+#define CONFIG_SPECTRA_ISP    1
+#define CONFIG_SPECTRA_SENSOR 1
+#define CONFIG_SPECTRA_ICP    1
+#define CONFIG_SPECTRA_JPEG   1
+#define CONFIG_SPECTRA_LRME   1
+
+#define CONFIG_SEC_A73XQ_PROJECT 1
+#define CONFIG_CAMERA_SYSFS_V2 1
+#define CONFIG_CAMERA_FRAME_CNT_DBG 1
+#define CONFIG_CAMERA_FRAME_CNT_CHECK 1
+#define CONFIG_CAMERA_SSM_I2C_ENV 1
+#define CONFIG_CAMERA_MCLK_DELAY 1
+#define CONFIG_SAMSUNG_FRONT_EEPROM 1
+#define CONFIG_SAMSUNG_CAMERA_OTP 1
+#define CONFIG_GC5035_MACRO_OTP_DD_AUTOLOAD 1
+#define CONFIG_SAMSUNG_OIS_MCU_STM32 1
+#define CONFIG_SAMSUNG_OIS_Z_AXIS_CAL 1
+#define CONFIG_SAMSUNG_REAR_DUAL 1
+#define CONFIG_SAMSUNG_REAR_TRIPLE 1
+#define CONFIG_SAMSUNG_REAR_QUADRA 1
+#define CONFIG_USE_CAMERA_HW_BIG_DATA 1
+
+/* A73 flash LED is S2MU106 IFPMIC (leds-s2mu106.ko), NOT SM5714 */
+#define CONFIG_LEDS_S2MU106_FLASH 1
+#define CONFIG_LEDS_S2MU106_FLASH_MODULE 1
+
+#endif /* A73XQ_CAMERA_CONF_H */
