@@ -53,7 +53,6 @@ obj-$(CONFIG_CHARGER_DA9150)	+= da9150-charger.o
 obj-$(CONFIG_BATTERY_DA9150)	+= da9150-fg.o
 obj-$(CONFIG_BATTERY_MAX17040)	+= max17040_battery.o
 obj-$(CONFIG_BATTERY_MAX17042)	+= max17042_battery.o
-obj-$(CONFIG_BATTERY_MAX1720X)	+= max1720x_battery.o
 obj-$(CONFIG_BATTERY_MAX1721X)	+= max1721x_battery.o
 obj-$(CONFIG_BATTERY_RT5033)	+= rt5033_battery.o
 obj-$(CONFIG_CHARGER_RT5033)	+= rt5033_charger.o
@@ -117,3 +116,17 @@ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
 obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
 obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_pmi8998_charger.o
 obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+ccflags-y += -I$(src)
+
+# Subdirectories
+obj-y += qcom/
+
+obj-$(CONFIG_QTI_BATTERY_CHARGER) += qti-battery-charger.o
+qti-battery-charger-objs += qti_battery_charger.o qti_charger_boost_lib.o qti_typec_class.o
+
+obj-$(CONFIG_BATTERY_MAX1720X) += max1720x_battery.o
+
