@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig SAMSUNG_SM7325
+	bool "Samsung SM7325 devices"
+	depends on ARCH_QCOM && ARCH_YUPIK
+	default y
+
+if SAMSUNG_SM7325
+choice
+	prompt "Samsung device"
+	default MACH_A73XQ
+config MACH_A73XQ
+	bool "Galaxy A73 5G (a73xq)"
+config MACH_A52SXQ
+	bool "Galaxy A52s 5G (a52sxq)"
+config MACH_M52XQ
+	bool "Galaxy M52 5G (m52xq)"
+endchoice
+config DEV_RIL_BRIDGE
+	def_bool y
+config SEC_VIBRATOR
+	def_bool y
+config SEC_VIB_NOTIFIER
+	def_bool y
+config VIBRATOR_S2MU106
+	def_bool MACH_A73XQ
+config SAMSUNG_SM5714
+	def_bool MACH_A52SXQ || MACH_M52XQ
+config SEC_A73XQ_PROJECT
+	def_bool MACH_A73XQ
+config SEC_A52SXQ_PROJECT
+	def_bool MACH_A52SXQ
+config SEC_M52XQ_PROJECT
+	def_bool MACH_M52XQ
+config MACH_A73XQ_EUR_OPEN
+	def_bool MACH_A73XQ
+config MACH_A52SXQ_EUR_OPEN
+	def_bool MACH_A52SXQ
+config MACH_M52XQ_EUR_OPEN
+	def_bool MACH_M52XQ
+source "drivers/gpu/msm/Kconfig"
+config SPECTRA_CAMERA
+	tristate "Qualcomm Spectra camera"
+	default m
+
+config SPECTRA_ISP
+	def_bool SPECTRA_CAMERA
+config SPECTRA_SENSOR
+	def_bool SPECTRA_CAMERA
+config SPECTRA_ICP
+	def_bool SPECTRA_CAMERA
+config SPECTRA_JPEG
+	def_bool SPECTRA_CAMERA
+config SPECTRA_LRME
+	def_bool SPECTRA_CAMERA
+
+source "techpack/camera/drivers/Kconfig"
+config QSEECOM
+	bool "Legacy Qualcomm QSEECOM interface"
+	default y
+config DISPLAY_SAMSUNG
+	bool "Samsung display integration"
+	default y
+endif
