@@ -18,7 +18,7 @@ on:
       use_telegram:
         description: 'Use telegram (requires TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID secrets)'
         type: boolean
-        default: false  
+        default: false
       dependencies_command:
         description: 'install/update dependencies'
         default: 'sudo apt-get update -y && sudo apt-get install -y dialog bash sed wget git curl zip tar jq expect make cmake automake autoconf llvm lld lldb clang gcc g++ binutils apt-utils bison perl gperf gawk flex bc python3 zstd openssl unzip cpio build-essential ccache lz4 libsdl2-dev libstdc++6 libxml2 libxml2-utils lzop pngcrush schedtool squashfs-tools xsltproc zlib1g-dev libncurses-dev bzip2 libssl-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf gcc-arm-linux-gnueabi g++-aarch64-linux-gnu g++-arm-linux-gnueabi g++-arm-linux-gnueabihf dwarves libelf-dev dos2unix kmod && sudo apt-get autoremove -y'
@@ -35,7 +35,7 @@ on:
         default: false
       release_description:
         description: 'Release description (can include name=ReleaseName tag=v1.0 des=commit in the text)'
-        required: false 
+        required: false
 env:
   CODENAME: ${{ inputs.device || 'a73xq' }}
   TGI: ${{ inputs.use_telegram && '1' || '0' }}
@@ -307,16 +307,16 @@ jobs:
         id: release_info
         run: |
           DESCRIPTION="${{ github.event.inputs.release_description }}"
-          
+
           # Clean up the description first - fix common formatting issues
           # Remove spaces around equals signs and fix double equals
           DESCRIPTION=$(echo "$DESCRIPTION" | sed 's/ =/= /g' | sed 's/==/=/g' | sed 's/ = /=/g')
-          
+
           # Simple and reliable parsing without complex regex
           RELEASE_NAME=""
           RELEASE_TAG=""
           RELEASE_BODY=""
-          
+
           # Extract name (everything after name= until tag= or end)
           if [[ "$DESCRIPTION" == *"name="* ]]; then
             TEMP="${DESCRIPTION#*name=}"
@@ -328,7 +328,7 @@ jobs:
               RELEASE_NAME="$TEMP"
             fi
           fi
-          
+
           # Extract tag (everything after tag= until des= or end)
           if [[ "$DESCRIPTION" == *"tag="* ]]; then
             TEMP="${DESCRIPTION#*tag=}"
@@ -338,12 +338,12 @@ jobs:
               RELEASE_TAG="$TEMP"
             fi
           fi
-          
+
           # Extract description (everything after des=)
           if [[ "$DESCRIPTION" == *"des="* ]]; then
             RELEASE_BODY="${DESCRIPTION#*des=}"
           fi
-          
+
           # Enhanced description handling
           if [[ "$RELEASE_BODY" == commit* ]]; then
             # Handle commit-based descriptions
@@ -388,11 +388,11 @@ jobs:
               # Replace the first occurrence
               RELEASE_BODY="${RELEASE_BODY/\{newline=$count\}/$replacement}"
             done
-            
+
             # Replace other common markdown-friendly placeholders
             RELEASE_BODY=$(echo "$RELEASE_BODY" | sed 's/{tab}/    /g')
             RELEASE_BODY=$(echo "$RELEASE_BODY" | sed 's/{bullet}/• /g')
-            
+
             echo "Using custom description with formatting"
           fi
 
@@ -406,31 +406,31 @@ jobs:
           if [ -z "$RELEASE_BODY" ]; then
             RELEASE_BODY="Automated kernel build completed on $(date)"
           fi
-          
+
           # Clean up any extra spaces (but preserve newlines)
           RELEASE_NAME=$(echo "$RELEASE_NAME" | xargs)
           RELEASE_TAG=$(echo "$RELEASE_TAG" | xargs)
-          
+
           # Debug: Show the body with visible newline markers
           echo "=== Debug: Body content ==="
           echo "Body length: ${#RELEASE_BODY} characters"
           echo "Body with visible newlines:"
           printf "%s" "$RELEASE_BODY" | od -c
           echo "=== End debug ==="
-          
+
           # Use proper multi-line output for GitHub Actions
           {
             echo "name=$RELEASE_NAME"
-            echo "tag=$RELEASE_TAG" 
+            echo "tag=$RELEASE_TAG"
             echo "body<<RELEASE_BODY_EOF"
             printf "%s" "$RELEASE_BODY"
             echo ""
             echo "RELEASE_BODY_EOF"
           } >> $GITHUB_OUTPUT
-          
+
           echo "Parsed release info:"
           echo "Name: $RELEASE_NAME"
-          echo "Tag: $RELEASE_TAG" 
+          echo "Tag: $RELEASE_TAG"
           echo "Body preview (first 200 chars):"
           echo "${RELEASE_BODY:0:200}"
 
@@ -467,7 +467,7 @@ jobs:
           echo "files<<EOF" >> $GITHUB_OUTPUT
           echo "$RELEASE_FILES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
-          
+
           echo "Release files to include:"
           echo "$RELEASE_FILES"
 
@@ -486,7 +486,7 @@ jobs:
         id: check_artifact_files
         run: |
           ARTIFACT_FILES=""
-          
+
           # Check for anykernel3 zip files
           if compgen -G "anykernel3/*.zip" > /dev/null; then
             echo "Found anykernel3 zip files for artifact"
@@ -508,13 +508,13 @@ jobs:
           else
             echo "No linux headers deb files found"
           fi
-          
+
           # Remove trailing newline and set output using proper GitHub Actions format
           ARTIFACT_FILES="${ARTIFACT_FILES%$'\n'}"
           echo "files<<EOF" >> $GITHUB_OUTPUT
           echo "$ARTIFACT_FILES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
-          
+
           echo "Artifact files to include:"
           echo "$ARTIFACT_FILES"
 
@@ -524,4 +524,3 @@ jobs:
         with:
           name: kernel-build
           path: ${{ steps.check_artifact_files.outputs.files }}
-

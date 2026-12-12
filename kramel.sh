@@ -327,7 +327,7 @@ _repack_vendor_boot() {
 
     # -----------------------------------------------------------------
     # 4. Replace DTB with the one we just built
-    # ----------------------------------------------------------------- 
+    # -----------------------------------------------------------------
     DTB_SRC="${KDIR}/out/arch/arm64/boot/dts/vendor/qcom/yupik.dtb"
     if [ -f "$DTB_SRC" ]; then
         rm dtb && cp "$DTB_SRC" dtb
@@ -696,7 +696,7 @@ CONTROL_EOF
     if [[ "${HEADERS}" == "1" && "${TGI}" != "0" ]]; then
         tgs linux-headers-*.deb "*#${kver} ${KBUILD_COMPILER_STRING}*"
     fi
-} 
+}
 
 # A function to build an AnyKernel3 zip.
 mkzip() {
@@ -1006,4 +1006,3 @@ for arg in "$@"; do
         ;;
     esac
 done
-
