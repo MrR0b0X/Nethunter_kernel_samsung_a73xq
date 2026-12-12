@@ -182,3 +182,12 @@ sphinx_*/
 
 # bc language scripts (not LLVM bitcode)
 !kernel/time/timeconst.bc
+
+/clang/
+/anykernel3/
+/toolz/
+/out*/
+/log.txt
+/clang.tar.zst
+/arm64-sysroot/
+/deb-pkg/

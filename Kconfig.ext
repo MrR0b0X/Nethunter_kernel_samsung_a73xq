@@ -1,3 +1,6 @@
-# SPDX-License-Identifier: GPL-2.0
-# This file is intentionally empty. It's used as a placeholder for when
-# KCONFIG_EXT_PREFIX isn't defined.
+# SPDX-License-Identifier: GPL-2.0-only
+source "drivers/bus/mhi/controllers/Kconfig"
+source "drivers/eom/Kconfig"
+source "drivers/eom/pcie/Kconfig"
+source "drivers/powercap/qcom/Kconfig"
+source "kernel/sched/walt/Kconfig"
