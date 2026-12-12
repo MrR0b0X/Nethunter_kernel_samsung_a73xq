@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "Qualcomm WLAN platform support"
+config CNSS_OUT_OF_TREE
+	bool
+	default y
+config SEC_SS_CNSS_FEATURE_SYSFS
+	bool "Samsung Wi-Fi MAC loader interface"
+	depends on ICNSS2
+source "drivers/staging/platform/icnss2/Kconfig"
+source "drivers/staging/platform/cnss_utils/Kconfig"
+source "drivers/staging/platform/cnss_genl/Kconfig"
+source "drivers/staging/platform/cnss_prealloc/Kconfig"
+endmenu
