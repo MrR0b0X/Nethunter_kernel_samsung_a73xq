@@ -14,17 +14,23 @@
 
 # Default defconfig to use for builds.
 export CONFIG=nethunter_defconfig
-export FRAG=a73xq.config
+export FRAG="${CODENAME:-a73xq}.config"
 
 # Default directory where kernel is located in.
 KDIR=$(pwd)
 export KDIR
 
 # Device name.
-export DEVICE="Samsung A73 5G"
+case "${CODENAME:-a73xq}" in
+    a73xq) export DEVICE="Samsung A73 5G"; DTS_FAMILY=a73 ;;
+    a52sxq) export DEVICE="Samsung A52s 5G"; DTS_FAMILY=a52 ;;
+    m52xq) export DEVICE="Samsung M52 5G"; DTS_FAMILY=m52 ;;
+    *) echo "Unsupported CODENAME: ${CODENAME}" >&2; exit 1 ;;
+esac
+export DTS_FAMILY
 
 # Device codename.
-export CODENAME="a73xq"
+export CODENAME="${CODENAME:-a73xq}"
 
 # Builder name.
 export BUILDER="Robin"
@@ -37,7 +43,7 @@ COMMIT_HASH=$(git rev-parse --short HEAD)
 export COMMIT_HASH
 
 # Telegram Information. Set 1 to enable. | Set 0 to disable.
-export TGI=1
+export TGI="${TGI:-1}"
 export CHATID=6010949455
 
 # Necessary variables to be exported.
@@ -80,6 +86,7 @@ if [[ "${COMPILER}" = gcc ]]; then
     export PATH="${KDIR}"/gcc64/bin:/usr/bin/:${PATH}
     MAKE+=(
         ARCH=arm64
+        LOCALVERSION=
         O=out
         CROSS_COMPILE=aarch64-linux-gnu-
     )
@@ -100,15 +107,20 @@ elif [[ "${COMPILER}" = clang ]]; then
     export PATH=$CLANG_PREBUILT_BIN/:/usr/bin/:${PATH}
     MAKE+=(
         ARCH=arm64
+        LOCALVERSION=
 	    O=out
 	    LLVM=1
 	    LLVM_IAS=1
     )
 fi
 
-if [ ! -d "${KDIR}/anykernel3/" ]; then
-    git clone --depth=1 https://github.com/MrR0b0X/anykernel3 -b a73xq anykernel3
-fi
+
+# Linux 6.12 tool overrides must reach make as arguments.
+MAKE+=(
+    RUSTC="${RUSTC:-rustc}"
+    HOSTRUSTC="${HOSTRUSTC:-${RUSTC:-rustc}}"
+    BINDGEN="${BINDGEN:-bindgen}"
+)
 
 if [ "${ci}" != 1 ]; then
     if [ -z "${kver}" ]; then
@@ -129,7 +141,7 @@ else
     export KBUILD_BUILD_USER="MrR0b0X"
     export VERSION=$version
     kver=$KBUILD_BUILD_VERSION
-    zipn=Nethunter-a73q-${VERSION}
+    zipn=NetHunter-${CODENAME}-${VERSION}
 fi
 
 # A function to exit on SIGINT.
@@ -167,14 +179,13 @@ clean() {
 # A function to regenerate defconfig.
 rgn() {
     echo -e "\n\e[1;93m[*] Regenerating defconfig! \e[0m"
-    make "${MAKE[@]}" $CONFIG $FRAG
-    cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG
+    make "${MAKE[@]}" "$CONFIG" "$FRAG" || return 1
     echo -e "\n\e[1;32m[✓] Defconfig regenerated! \e[0m"
 }
 
 # A function to open a menu based program to update current config.
 mcfg() {
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;93m[*] Making Menuconfig! \e[0m"
     make "${MAKE[@]}" menuconfig
     cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG
@@ -197,14 +208,18 @@ img() {
 *Last Commit*: [${COMMIT_HASH}](${REPO_URL}/commit/${COMMIT_HASH})
 "
     fi
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;93m[*] Building Kernel! \e[0m"
     BUILD_START=$(date +"%s")
-    time make -j"$PROCS" "${MAKE[@]}" 2>&1 | tee log.txt
+    set -o pipefail
+    if ! time make -j"$PROCS" "${MAKE[@]}" Image 2>&1 | tee log.txt; then
+        echo "Kernel compilation failed; see log.txt" >&2
+        return 1
+    fi
     BUILD_END=$(date +"%s")
     DIFF=$((BUILD_END - BUILD_START))
     if [ -f "${KDIR}/out/arch/arm64/boot/Image" ]; then
-        if [[ "${SILENT}" != "1" ]]; then
+        if [[ "${SILENT}" != "1" && "${TGI}" != "0" ]]; then
             tg "*Kernel Built after $((DIFF / 60)) minute(s) and $((DIFF % 60)) second(s)*"
         fi
         echo -e "\n\e[1;32m[✓] Kernel built after $((DIFF / 60)) minute(s) and $((DIFF % 60)) second(s)! \e[0m"
@@ -219,9 +234,23 @@ img() {
 
 # A function to build DTBs.
 dtb() {
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;93m[*] Building DTBS! \e[0m"
-    time make -j"$PROCS" "${MAKE[@]}" dtbs dtbo.img
+    local dts_dir="samsung/${DTS_FAMILY}/${CODENAME}"
+    local overlays=() source
+    local region="${DTS_REGION:-eur_open}"
+    for source in "${KDIR}/arch/arm64/boot/dts/${dts_dir}/${CODENAME}_${region}_w00_"*.dts; do
+        [[ -f "$source" ]] || { echo "No DTS files for $CODENAME / $region" >&2; return 1; }
+        overlays+=("${dts_dir}/$(basename "${source%.dts}").dtbo")
+    done
+    time make -j"$PROCS" "${MAKE[@]}" DTC_FLAGS=-@ \
+        DTC_INCLUDE="${KDIR}/include" vendor/qcom/yupik.dtb "${overlays[@]}" || return 1
+    local images=() overlay
+    for overlay in "${overlays[@]}"; do
+        images+=("${KDIR}/out/arch/arm64/boot/dts/${overlay}")
+    done
+    python3 "${KDIR}/scripts/mkdtboimg.py" create \
+        "${KDIR}/out/arch/arm64/boot/dtbo.img" --page_size=2048 "${images[@]}" || return 1
     echo -e "\n\e[1;32m[✓] Built DTBS! \e[0m"
 }
 
@@ -259,7 +288,15 @@ _repack_vendor_boot() {
     # -----------------------------------------------------------------
     VENDOR_ZIP_URL="https://github.com/nicodotgit/proprietary_vendor_samsung_a73xq/releases/download/A736BXXSAGZA1_OJM/A736BXXSAGZA1_kernel.tar"
     VENDOR_IMG_LZ4="vendor_boot.img.lz4"
-    VENDOR_IMG="$TOOLSDIR/vendor_boot.img"
+    VENDOR_IMG="${VENDOR_BOOT_IMG:-$TOOLSDIR/vendor_boot.img}"
+    if [[ "$CODENAME" != a73xq && -z "${VENDOR_BOOT_IMG:-}" ]]; then
+        echo "VENDOR_BOOT_IMG must name this device's stock vendor_boot.img." >&2
+        return 1
+    fi
+    if [[ -n "${VENDOR_BOOT_IMG:-}" && ! -f "$VENDOR_IMG" ]]; then
+        echo "VENDOR_BOOT_IMG does not exist: $VENDOR_IMG" >&2
+        return 1
+    fi
     if [[ ! -f "$VENDOR_IMG" ]]; then
         echo "  -> Downloading stock vendor_boot.img for A73..."
         wget -O "$TOOLSDIR/kernel.tar" "$VENDOR_ZIP_URL"
@@ -318,18 +355,24 @@ _repack_vendor_boot() {
         cpio_cmds+=("add 0644 first_stage_ramdisk/fstab.qcom fstab.qcom.new")
     fi
 
-    # Add firmware (for A73)
-    FW_SRC_DIR="${KDIR}/firmware/tsp_synaptics"
-    if [ -d "$FW_SRC_DIR" ]; then
+    # Include only the selected device's firmware, matching the built-in list.
+    local firmware_files=() firmware parent
+    local -A firmware_dirs=()
+    read -r -a firmware_files <<< "$(sed -n 's/^CONFIG_EXTRA_FIRMWARE="\(.*\)"/\1/p' "${KDIR}/out/.config")"
+    if (( ${#firmware_files[@]} )); then
         cpio_cmds+=("mkdir 0755 lib/firmware")
-        cpio_cmds+=("mkdir 0755 lib/firmware/tsp_synaptics")
-        for f in s3908_a73xq_boe.bin s3908_a73xq_csot.bin s3908_a73xq_sdc.bin s3908_a73xq_sdc_4th.bin; do
-            if [ -f "$FW_SRC_DIR/$f" ]; then
-                cpio_cmds+=("add 0644 lib/firmware/tsp_synaptics/$f $FW_SRC_DIR/$f")
+        for firmware in "${firmware_files[@]}"; do
+            [[ -f "${KDIR}/firmware/${firmware}" ]] || {
+                echo "Missing device firmware: ${firmware}" >&2
+                return 1
+            }
+            parent=$(dirname "$firmware")
+            if [[ "$parent" != . && -z "${firmware_dirs[$parent]:-}" ]]; then
+                cpio_cmds+=("mkdir 0755 lib/firmware/${parent}")
+                firmware_dirs[$parent]=1
             fi
+            cpio_cmds+=("add 0644 lib/firmware/${firmware} ${KDIR}/firmware/${firmware}")
         done
-    else
-        echo -e "\e[1;33m[!] Firmware directory not found, skipping firmware\e[0m"
     fi
 
     # Remove old modules and add newly built ones (only if modules were built this run)
@@ -395,13 +438,13 @@ mod() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building Modules*"
     fi
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;93m[*] Building Modules! \e[0m"
     mkdir -p "${KDIR}"/out/modules
     make "${MAKE[@]}" modules_prepare
     make -j"$PROCS" "${MAKE[@]}" modules INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
     make "${MAKE[@]}" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
-    _repack_vendor_boot
+    _repack_vendor_boot || return 1
 }
 
 # A function to build kernel headers
@@ -409,7 +452,7 @@ hdr() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building Kernel Headers!*"
     fi
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;94m[*] Building Kernel Headers \e[0m"
 
     local arch
@@ -650,7 +693,7 @@ CONTROL_EOF
     fakeroot dpkg-deb --build "${pkgdir}" "${KDIR}/${pkgname}"
 
     echo -e "\n\e[1;32m[✓] Kernel Headers built: ${pkgname} \e[0m"
-    if [[ "${HEADERS}" == "1" ]]; then
+    if [[ "${HEADERS}" == "1" && "${TGI}" != "0" ]]; then
         tgs linux-headers-*.deb "*#${kver} ${KBUILD_COMPILER_STRING}*"
     fi
 } 
@@ -660,11 +703,23 @@ mkzip() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building zip!*"
     fi
+    if [[ "$CODENAME" == m52xq && -z "${ANYKERNEL_BRANCH:-}" ]]; then
+        echo "Set ANYKERNEL_BRANCH to a recovery template verified for m52xq." >&2
+        return 1
+    fi
+    local template_branch="${ANYKERNEL_BRANCH:-$CODENAME}"
+    if [ ! -d "${KDIR}/anykernel3/" ]; then
+        git clone --depth=1 "${ANYKERNEL_URL:-https://github.com/MrR0b0X/anykernel3}" -b "$template_branch" anykernel3 || return 1
+    elif [[ "$(git -C "${KDIR}/anykernel3" branch --show-current)" != "$template_branch" ]]; then
+        echo "anykernel3 must use the $template_branch branch for $CODENAME." >&2
+        return 1
+    fi
+
     echo -e "\n\e[1;93m[*] Building zip! \e[0m"
     # If modules were not built this run, still repack vendor_boot (DTB + fstab, no new .ko files).
     if [[ "${BUILD_MODULES}" != "1" ]]; then
         echo -e "\n\e[1;93m[*] Repacking vendor_boot without modules (pass 'mod' to include modules)! \e[0m"
-        _repack_vendor_boot
+        _repack_vendor_boot || return 1
     fi
     mv "${KDIR}"/out/arch/arm64/boot/Image "${KDIR}"/anykernel3
     mv "${KDIR}"/out/arch/arm64/boot/dtbo.img "${KDIR}"/anykernel3
@@ -681,7 +736,7 @@ mkzip() {
 
 # A function to build specific objects.
 obj() {
-    rgn
+    rgn || return 1
     echo -e "\n\e[1;93m[*] Building ${1}! \e[0m"
     time make -j"$PROCS" "${MAKE[@]}" "$1"
     echo -e "\n\e[1;32m[✓] Built ${1}! \e[0m"
@@ -903,19 +958,19 @@ for arg in "$@"; do
         mcfg
         ;;
     "img")
-        img
+        img || exit 1
         ;;
     "dtb")
-        dtb
+        dtb || exit 1
         ;;
     "mod")
-        mod
+        mod || exit 1
         ;;
     "hdr")
-	hdr
+	hdr || exit 1
 	;;
     "mkzip")
-        mkzip
+        mkzip || exit 1
         ;;
     "--obj="*)
         object="${arg#*=}"
@@ -923,11 +978,11 @@ for arg in "$@"; do
             echo "Use --obj=filename.o"
             exit 1
         else
-            obj "$object"
+            obj "$object" || exit 1
         fi
         ;;
     "rgn")
-        rgn
+        rgn || exit 1
         ;;
     "--upr="*)
         vers="${arg#*=}"
@@ -951,3 +1006,4 @@ for arg in "$@"; do
         ;;
     esac
 done
+

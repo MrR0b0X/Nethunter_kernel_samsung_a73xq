@@ -3,9 +3,17 @@ name: Automate Kernel Builder
 on:
   workflow_dispatch:
     inputs:
+      device:
+        description: 'Samsung device'
+        type: choice
+        options:
+          - a73xq
+          - a52sxq
+          - m52xq
+        default: a73xq
       run_command:
         description: 'Build flags'
-        default: 'kver=1 zipn=Nethunter-a73xq-5.4.302 bash kramel.sh img hdr mkzip'
+        default: 'kver=1 zipn=Nethunter-6.12 bash kramel.sh img dtb mkzip'
         required: true
       use_telegram:
         description: 'Use telegram (requires TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID secrets)'
@@ -13,7 +21,7 @@ on:
         default: false  
       dependencies_command:
         description: 'install/update dependencies'
-        default: 'sudo apt-get update -y && sudo apt-get install -y dialog bash sed wget git curl zip tar jq expect make cmake automake autoconf llvm lld lldb clang gcc g++ binutils apt-utils bison perl gperf gawk flex bc python3 zstd openssl unzip cpio build-essential ccache lz4 libsdl1.2-dev libstdc++6 libxml2-16 libxml2-utils lzop pngcrush schedtool squashfs-tools xsltproc zlib1g-dev libncurses5-dev bzip2 libssl-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf gcc-arm-linux-gnueabi g++-aarch64-linux-gnu g++-arm-linux-gnueabi g++-arm-linux-gnueabihf dwarves libelf-dev dos2unix kmod && sudo apt-get autoremove -y'
+        default: 'sudo apt-get update -y && sudo apt-get install -y dialog bash sed wget git curl zip tar jq expect make cmake automake autoconf llvm lld lldb clang gcc g++ binutils apt-utils bison perl gperf gawk flex bc python3 zstd openssl unzip cpio build-essential ccache lz4 libsdl2-dev libstdc++6 libxml2 libxml2-utils lzop pngcrush schedtool squashfs-tools xsltproc zlib1g-dev libncurses-dev bzip2 libssl-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf gcc-arm-linux-gnueabi g++-aarch64-linux-gnu g++-arm-linux-gnueabi g++-arm-linux-gnueabihf dwarves libelf-dev dos2unix kmod && sudo apt-get autoremove -y'
         required: false
       builder_name:
         description: 'Builder name'
@@ -29,6 +37,8 @@ on:
         description: 'Release description (can include name=ReleaseName tag=v1.0 des=commit in the text)'
         required: false 
 env:
+  CODENAME: ${{ inputs.device || 'a73xq' }}
+  TGI: ${{ inputs.use_telegram && '1' || '0' }}
   HAS_TELEGRAM_BOT: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
   HAS_TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT_ID != '' }}
   HAS_TELEGRAM: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
@@ -51,6 +61,15 @@ jobs:
         if: ${{ github.event.inputs.dependencies_command != '' }}
         run: |
           eval "${{ github.event.inputs.dependencies_command }}"
+
+      - name: Install Linux 6.12 Rust build dependencies
+        run: |
+          sudo apt-get install -y libclang-dev
+          rustup toolchain install 1.82.0 --profile minimal --component rust-src
+          cargo +1.82.0 install bindgen-cli --version 0.69.4 --locked
+          echo "RUSTC=$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" >> "$GITHUB_ENV"
+          echo "HOSTRUSTC=$HOME/.rustup/toolchains/1.82.0-x86_64-unknown-linux-gnu/bin/rustc" >> "$GITHUB_ENV"
+          echo "BINDGEN=$HOME/.cargo/bin/bindgen" >> "$GITHUB_ENV"
 
       - name: Set Defconfig Name
         if: ${{ github.event.inputs.defconfig_name != '' }}
@@ -505,3 +524,4 @@ jobs:
         with:
           name: kernel-build
           path: ${{ steps.check_artifact_files.outputs.files }}
+
