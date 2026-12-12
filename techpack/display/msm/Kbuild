@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+#TODO: check with Techteam PoC on why we need it here
+#KDIR := $(TOP)/kernel_platform/soc-repo
+
+ifeq ($(CONFIG_ARCH_QCOM), y)
+	include $(DISPLAY_ROOT)/config/qcomdisp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/qcomdispconf.h
+endif
+
+# a52sxq-mainline: lahaina/yupik on the 6.12 BSP. Qualcomm selects this file from the bazel
+# target (targets/lahaina.bzl); the plain-make path had no branch for it, so the module was
+# built with qcomdisp.conf only and lacked the display RSC driver (qcom,sde-rsc), without which
+# mdss_mdp never probes ("qcom,sde_rscc not probed yet", seen on the phone 2026-11-12).
+ifneq ($(filter y,$(CONFIG_ARCH_LAHAINA) $(CONFIG_ARCH_YUPIK)),)
+	include $(DISPLAY_ROOT)/config/gki_lahainadisp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_lahainadispconf.h
+endif
+
+ifeq ($(CONFIG_ARCH_WAIPIO), y)
+ifeq ($(CONFIG_ARCH_QTI_VM), y)
+	include $(DISPLAY_ROOT)/config/gki_waipiodisptui.conf
+	LINUX_INC +=	-include $(DISPLAY_ROOT)/config/gki_waipiodisptuiconf.h
+else
+	include $(DISPLAY_ROOT)/config/gki_waipiodisp.conf
+	LINUX_INC +=	-include $(DISPLAY_ROOT)/config/gki_waipiodispconf.h
+endif
+endif
+
+ifeq ($(CONFIG_ARCH_NEO), y)
+	include $(DISPLAY_ROOT)/config/gki_neodisp.conf
+	LINUX_INC +=	-include $(DISPLAY_ROOT)/config/gki_neodispconf.h
+endif
+
+ifeq ($(CONFIG_ARCH_PARROT), y)
+	include $(DISPLAY_ROOT)/config/gki_parrotdisp.conf
+	LINUX_INC +=	-include $(DISPLAY_ROOT)/config/gki_parrotdispconf.h
+endif
+
+ifeq ($(CONFIG_ARCH_PITTI), y)
+	include $(DISPLAY_ROOT)/config/gki_pittidisp.conf
+	LINUX_INC +=	-include $(DISPLAY_ROOT)/config/gki_pittidispconf.h
+endif
+
+ifeq ($(CONFIG_ARCH_PINEAPPLE), y)
+ifeq ($(CONFIG_ARCH_QTI_VM), y)
+    include $(DISPLAY_ROOT)/config/gki_pineappledisptui.conf
+    LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_pineappledisptuiconf.h
+else
+	include $(DISPLAY_ROOT)/config/gki_pineappledisp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_pineappledispconf.h
+endif
+endif
+
+ifeq ($(CONFIG_ARCH_SM6150), y)
+	include $(DISPLAY_ROOT)/config/sm6150disp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/sm6150dispconf.h
+	subdir-ccflags-y += $(LE_EXTRA_CFLAGS)
+endif
+
+ifeq ($(CONFIG_ARCH_KALAMA), y)
+ifeq ($(CONFIG_ARCH_QTI_VM), y)
+        include $(DISPLAY_ROOT)/config/gki_kalamadisptui.conf
+        LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_kalamadisptuiconf.h
+else
+	include $(DISPLAY_ROOT)/config/gki_kalamadisp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_kalamadispconf.h
+endif
+endif
+
+ifeq (y, $(findstring y, $(CONFIG_ARCH_SA8155) $(CONFIG_ARCH_SA6155) $(CONFIG_ARCH_SA8195)))
+	include $(DISPLAY_ROOT)/config/augen3disp.conf
+	LINUX_INC += -include $(DISPLAY_ROOT)/config/augen3dispconf.h
+endif
+
+LINUX_INC +=	-I$(srctree)/include/linux \
+		-I$(srctree)/include/linux/drm
+
+LINUX_INC +=	-I$(DISPLAY_ROOT) \
+	-I$(DISPLAY_ROOT)/include \
+	-I$(KERNEL_ROOT)/drivers/clk/qcom \
+	-I$(srctree)/drivers/clk/qcom \
+	-I$(DISPLAY_ROOT)/include/linux \
+	-I$(DISPLAY_ROOT)/rotator \
+	-I$(DISPLAY_ROOT)/msm \
+	-I$(DISPLAY_ROOT)/msm/dp \
+	-I$(DISPLAY_ROOT)/msm/dsi \
+	-I$(DISPLAY_ROOT)/msm/sde \
+	-I$(DISPLAY_ROOT)/../mm-drivers/hw_fence/include \
+	-I$(DISPLAY_ROOT)/../mm-drivers/sync_fence/include \
+	-I$(DISPLAY_ROOT)/../mm-drivers/msm_ext_display/include \
+	-I$(DISPLAY_ROOT)/include/uapi/display \
+
+CDEFINES +=	-DANI_LITTLE_BYTE_ENDIAN \
+	-DANI_LITTLE_BIT_ENDIAN \
+	-DDOT11F_LITTLE_ENDIAN_HOST \
+	-DANI_COMPILER_TYPE_GCC \
+	-DANI_OS_TYPE_ANDROID=6 \
+	-DPTT_SOCK_SVC_ENABLE \
+	-Wall\
+	-Werror\
+	-D__linux__
+
+KBUILD_CPPFLAGS += $(CDEFINES)
+
+ccflags-y += $(LINUX_INC)
+
+ifeq ($(call cc-option-yn, -Wmaybe-uninitialized),y)
+EXTRA_CFLAGS += -Wmaybe-uninitialized
+endif
+
+ifeq ($(CONFIG_HDCP_QSEECOM), y)
+KBUILD_EXTRA_SYMBOLS +=$(OUT)/obj/vendor/qcom/opensource/display-drivers/hdcp/Module.symvers
+endif
+ifeq ($(CONFIG_DRM_MSM), y)
+KBUILD_EXTRA_SYMBOLS +=$(OUT)/obj/vendor/qcom/opensource/display-drivers/msm/Module.symvers
+endif
+
+ifeq ($(call cc-option-yn, -Wheader-guard),y)
+EXTRA_CFLAGS += -Wheader-guard
+endif
+
+ccflags-y +=  -Wno-attribute-warning -Wno-int-conversion \
+			-Wno-sequence-point -Wnonnull -Wno-unused -Wno-format \
+			-Wno-implicit-function-declaration -Wmissing-prototypes
+
+ifneq ($(MODNAME), qdsp6v2)
+CHIP_NAME ?= $(MODNAME)
+CDEFINES += -DMULTI_IF_NAME=\"$(CHIP_NAME)\"
+endif
+
+######### CONFIG_DRM_MSM ########
+obj-y += msm_drm.o
+
+msm_drm-$(CONFIG_HDCP_QSEECOM) := ../hdcp/msm_hdcp.o \
+				  dp/dp_hdcp2p2.o \
+				  sde_hdcp_1x.o \
+				  sde_hdcp_2x.o
+
+msm_drm-$(CONFIG_MSM_SDE_ROTATOR) += ../rotator/sde_rotator_dev.o \
+				     ../rotator/sde_rotator_dev.o \
+				     ../rotator/sde_rotator_core.o \
+				     ../rotator/sde_rotator_base.o \
+				     ../rotator/sde_rotator_formats.o \
+				     ../rotator/sde_rotator_util.o \
+				     ../rotator/sde_rotator_io_util.o \
+				     ../rotator/sde_rotator_smmu.o \
+				     ../rotator/sde_rotator_r1_wb.o \
+				     ../rotator/sde_rotator_r1_pipe.o \
+				     ../rotator/sde_rotator_r1_ctl.o \
+				     ../rotator/sde_rotator_r1.o \
+				     ../rotator/sde_rotator_r3.o
+
+ifeq ($(CONFIG_MSM_SDE_ROTATOR), y)
+msm_drm-$(CONFIG_SYNC_FILE) += ../rotator/sde_rotator_sync.o
+
+msm_drm-$(CONFIG_DEBUG_FS) += ../rotator/sde_rotator_debug.o \
+			      ../rotator/sde_rotator_r1_debug.o \
+			      ../rotator/sde_rotator_r3_debug.o
+endif
+
+msm_drm-$(CONFIG_DRM_SDE_VM) += sde/sde_vm_common.o \
+				sde/sde_vm_primary.o \
+				sde/sde_vm_trusted.o \
+				sde/sde_vm_msgq.o
+
+msm_drm-$(CONFIG_DRM_MSM_DP) += dp/dp_altmode.o \
+				dp/dp_parser.o \
+				dp/dp_power.o \
+				dp/dp_catalog.o \
+				dp/dp_catalog_v420.o \
+				dp/dp_catalog_v200.o \
+				dp/dp_catalog_v500.o \
+				dp/dp_aux.o \
+				dp/dp_panel.o \
+				dp/dp_link.o \
+				dp/dp_ctrl.o \
+				dp/dp_audio.o \
+				dp/dp_debug.o \
+				dp/dp_hpd.o \
+				dp/dp_aux_bridge.o \
+				dp/dp_bridge_hpd.o \
+				dp/dp_mst_sim.o \
+				dp/dp_mst_sim_helper.o \
+				dp/dp_gpio_hpd.o \
+				dp/dp_lphw_hpd.o \
+				dp/dp_display.o \
+				dp/dp_drm.o \
+				dp/dp_pll.o \
+				dp/dp_pll_5nm.o \
+				dp/dp_pll_4nm.o \
+				dp/edp_pll_5nm.o \
+				dp/edp_pll_7nm.o \
+				dp/dp_pll_14nm.o
+
+msm_drm-$(CONFIG_DRM_MSM_DP_MST) += dp/dp_mst_drm.o
+
+msm_drm-$(CONFIG_DRM_MSM_DP_USBPD_LEGACY) += dp/dp_usbpd.o
+
+msm_drm-$(CONFIG_DRM_MSM_SDE) += sde/sde_crtc.o \
+				 sde/sde_encoder.o \
+				 sde/sde_encoder_dce.o \
+				 sde/sde_encoder_phys_vid.o \
+				 sde/sde_encoder_phys_cmd.o \
+				 sde/sde_irq.o sde/sde_core_irq.o \
+				 sde/sde_core_perf.o \
+				 sde/sde_rm.o \
+				 sde/sde_kms_utils.o \
+				 sde/sde_kms.o \
+				 sde/sde_plane.o \
+				 sde/sde_connector.o \
+				 sde/sde_color_processing.o \
+				 sde/sde_vbif.o \
+				 sde_dbg.o \
+				 sde_dbg_evtlog.o \
+				 sde_io_util.o \
+				 sde_vm_event.o \
+				 sde/sde_hw_reg_dma_v1_color_proc.o \
+				 sde/sde_hw_color_proc_v4.o \
+				 sde/sde_hw_ad4.o \
+				 sde/sde_hw_uidle.o \
+				 sde_edid_parser.o \
+				 sde/sde_hw_catalog.o \
+				 sde/sde_hw_cdm.o \
+				 sde/sde_hw_dspp.o \
+				 sde/sde_hw_intf.o \
+				 sde/sde_hw_lm.o \
+				 sde/sde_hw_ctl.o \
+				 sde/sde_hw_util.o \
+				 sde/sde_hw_sspp.o \
+				 sde/sde_hw_wb.o \
+				 sde/sde_hw_pingpong.o \
+				 sde/sde_hw_top.o \
+				 sde/sde_hw_interrupts.o \
+				 sde/sde_hw_vbif.o \
+				 sde/sde_formats.o \
+				 sde_power_handle.o \
+				 sde/sde_hw_color_processing_v1_7.o \
+				 sde/sde_reg_dma.o \
+				 sde/sde_hw_reg_dma_v1.o \
+				 sde/sde_hw_dsc.o \
+				 sde/sde_hw_dsc_1_2.o \
+				 sde/sde_hw_vdc.o \
+				 sde/sde_hw_ds.o \
+				 sde/sde_fence.o \
+				 sde/sde_hw_qdss.o \
+				 sde_dsc_helper.o \
+				 sde_vdc_helper.o \
+				 sde/sde_hw_dnsc_blur.o \
+				 sde/sde_hw_rc.o
+
+msm_drm-$(CONFIG_DRM_SDE_WB) += sde/sde_wb.o \
+				sde/sde_encoder_phys_wb.o
+
+msm_drm-$(CONFIG_DRM_SDE_RSC) += sde_rsc.o \
+				 sde_rsc_hw.o \
+				 sde_rsc_hw_v3.o
+
+msm_drm-$(CONFIG_DRM_MSM_DSI) += dsi/dsi_phy.o \
+				 dsi/dsi_pwr.o \
+				 dsi/dsi_phy_hw_v2_0.o \
+				 dsi/dsi_phy_hw_v3_0.o \
+				 dsi/dsi_phy_hw_v4_0.o \
+				 dsi/dsi_phy_hw_v5_0.o \
+				 dsi/dsi_phy_timing_calc.o \
+				 dsi/dsi_phy_timing_v2_0.o \
+				 dsi/dsi_phy_timing_v3_0.o \
+				 dsi/dsi_phy_timing_v4_0.o \
+				 dsi/dsi_pll.o \
+				 dsi/dsi_pll_5nm.o \
+				 dsi/dsi_pll_4nm.o \
+				 dsi/dsi_pll_14nm.o \
+				 dsi/dsi_ctrl_hw_cmn.o \
+				 dsi/dsi_ctrl_hw_2_2.o \
+				 dsi/dsi_ctrl.o \
+				 dsi/dsi_catalog.o \
+				 dsi/dsi_drm.o \
+				 dsi/dsi_display.o \
+				 dsi/dsi_panel.o \
+				 dsi/dsi_clk_manager.o \
+				 dsi/dsi_display_test.o
+
+msm_drm-$(CONFIG_DSI_PARSER) += dsi/dsi_parser.o
+
+msm_drm-$(CONFIG_THERMAL_OF) += msm_cooling_device.o
+
+msm_drm-$(CONFIG_DRM_MSM) += msm_atomic.o \
+			     msm_fb.o \
+			     msm_drv.o \
+			     msm_gem.o \
+			     msm_gem_prime.o \
+			     msm_gem_vma.o \
+			     msm_smmu.o \
+			     msm_prop.o
+
+CDEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+
+
+# ---- Samsung ss_dsi_panel framework (S23/sm8550 copy) + A52s/A73 panels (5.4 directories) ----
+# Samsung display support builds through the normal kernel configuration.
+ifeq ($(CONFIG_DISPLAY_SAMSUNG), y)
+ccflags-y += -I$(DISPLAY_ROOT)/msm/samsung
+ccflags-y += -include $(DISPLAY_ROOT)/msm/samsung/panel_common_conf.h
+ccflags-y += -include $(DISPLAY_ROOT)/msm/samsung/a52sxq_conf.h
+# Dynamic MIPI clock updates use the shared built-in RIL bridge.
+ccflags-y += -DCONFIG_DEV_RIL_BRIDGE=1
+# Samsung's code (5.4/5.15 era) defines many non-static functions without prototypes; 6.12
+# turns that warning on by default. Not fixed one by one: silenced for this module only.
+ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations
+# Qualcomm's Kbuild turns implicit declarations into silence; Samsung's code relied on that
+# (vmalloc without the header would return a truncated int). Make them errors again.
+ccflags-y += -Werror=implicit-function-declaration
+
+msm_drm-y += samsung/PBA_BOOTING/ss_dsi_panel_PBA_BOOTING_fhd.o \
+	samsung/ss_dsi_panel_sysfs.o \
+	samsung/ss_dsi_panel_debug.o \
+	samsung/ss_dsi_panel_common.o \
+	samsung/ss_dsi_mdnie_lite_common.o \
+	samsung/ss_dsi_smart_dimming_common.o \
+	samsung/ss_interpolation_common.o \
+	samsung/ss_flash_table_data_common.o \
+	samsung/ss_dpui_common.o \
+	samsung/ss_ddi_poc_common.o \
+	samsung/ss_ddi_spi_common.o \
+	samsung/ss_copr_common.o \
+	samsung/ss_wrapper_common.o
+endif
+
+ifeq ($(CONFIG_DISPLAY_SAMSUNG),y)
+ifeq ($(CONFIG_MACH_M52XQ),y)
+msm_drm-y += samsung/S6E3HAB_AMB667AN01/ss_dsi_panel_S6E3HAB_AMB667AN01.o \
+ samsung/S6E3FA9_AMB667UM36/ss_dsi_panel_S6E3FA9_AMB667UM36.o \
+ samsung/SELF_DISPLAY/self_display_HAB_AMB667AN01.o
+endif
+endif
+
+ifeq ($(CONFIG_DISPLAY_SAMSUNG)$(CONFIG_MACH_A52SXQ),yy)
+msm_drm-y += samsung/S6E3FC3_AMS646YD01_LO/ss_dsi_panel_S6E3FC3_AMS646YD01_LO.o \
+ samsung/SW83109_WM6676Z21/ss_dsi_panel_SW83109_WM6676Z21.o \
+ samsung/SELF_DISPLAY/self_display_FC3.o \
+ samsung/SELF_DISPLAY/self_display_SW83109_WM6676Z21.o
+endif
+
+ifeq ($(CONFIG_DISPLAY_SAMSUNG)$(CONFIG_MACH_A73XQ),yy)
+msm_drm-y += samsung/SW83109_BF067XMM_A73/ss_dsi_panel_SW83109_BF067XMM_A73.o \
+ samsung/S6E3HAB_AMB667AN01_A73/ss_dsi_panel_S6E3HAB_AMB667AN01_A73.o \
+ samsung/A73_S6E3FC3_AMB667BV01/A73_S6E3FC3_AMB667BV01_panel.o \
+ samsung/SELF_DISPLAY/self_display_SW83109_A73.o \
+ samsung/SELF_DISPLAY/self_display_HAB_AMB667AN01_A73.o \
+ samsung/SELF_DISPLAY/self_display_A73_S6E3FC3_AMB667BV01.o
+endif
+
+ifeq ($(CONFIG_DISPLAY_SAMSUNG)$(CONFIG_MACH_M52XQ),yy)
+msm_drm-y += samsung/S6E3FC3_AMS646YD01_LO/ss_dsi_panel_S6E3FC3_AMS646YD01_LO.o samsung/SELF_DISPLAY/self_display_FC3.o
+endif
