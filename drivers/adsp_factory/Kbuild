@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src) -I$(src)/include -I$(srctree)/include
+ccflags-y += -I$(srctree)/drivers/input/sec_input/include
+ccflags-y += -include $(src)/compat612.h
+ccflags-y += -DCONFIG_ADSP_FACTORY -DCONFIG_VBUS_NOTIFIER -DCONFIG_SEC_VIB_NOTIFIER
+ccflags-y += -Wno-error -Wno-unused-function -Wno-missing-prototypes -Wno-unused-variable -Wno-format
+obj-y += sensors_core.o adsp_factory.o ssc_core.o ak09918_mag.o
+ifeq ($(CONFIG_MACH_A73XQ),y)
+ccflags-y += -DCONFIG_SEC_A73XQ_PROJECT -DCONFIG_ICM4X6XX_FACTORY
+ccflags-y += -DCONFIG_AK09918_FACTORY -DCONFIG_STK3A9X_FACTORY
+ccflags-y += -DCONFIG_SUPPORT_LIGHT_CALIBRATION -DCONFIG_SUPPORT_PROX_CALIBRATION
+ccflags-y += -DCONFIG_SUPPORT_BHL_COMPENSATION_FOR_LIGHT_SENSOR
+ccflags-y += -DCONFIG_SUPPORT_LIGHT_LCD_VERSION_DUALIZAION
+ccflags-y += -DCONFIG_SUPPORT_UNDER_PANEL_WITH_LIGHT_SENSOR
+obj-y += icm4x6xx_accel.o icm4x6xx_gyro.o stk3a9x_prox.o stk3a9x_light.o
+endif
+ifeq ($(CONFIG_MACH_A52SXQ),y)
+ccflags-y += -DCONFIG_SEC_A52SXQ_PROJECT -DCONFIG_LSM6DSO_FACTORY
+ccflags-y += -DCONFIG_STK31610_FACTORY -DCONFIG_AK09918_FACTORY -DCONFIG_FLIP_COVER_DETECTOR_FACTORY
+obj-y += lsm6dso_accel.o lsm6dso_gyro.o stk31610_light.o flip_cover_detector.o
+endif
+ifeq ($(CONFIG_MACH_M52XQ),y)
+ccflags-y += -DCONFIG_SEC_M52XQ_PROJECT -DCONFIG_LSM6DSL_FACTORY
+ccflags-y += -DCONFIG_SUPPORT_LIGHT_CALIBRATION -DCONFIG_SUPPORT_PROX_CALIBRATION
+ccflags-y += -DCONFIG_SUPPORT_BRIGHT_SYSFS_COMPENSATION_LUX
+ccflags-y += -DCONFIG_SUPPORT_BHL_COMPENSATION_FOR_LIGHT_SENSOR
+ccflags-y += -DCONFIG_SUPPORT_LIGHT_LCD_VERSION_DUALIZAION
+ccflags-y += -DCONFIG_SUPPORT_UNDER_PANEL_WITH_LIGHT_SENSOR
+ccflags-y += -DCONFIG_STK3A9X_FACTORY -DCONFIG_AK09918_FACTORY
+obj-y += lsm6dsl_accel.o lsm6dsl_gyro.o stk3a9x_prox.o stk3a9x_light.o
+endif
