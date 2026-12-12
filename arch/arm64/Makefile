@@ -46,6 +46,7 @@ CC_FLAGS_NO_FPU	:= -mgeneral-regs-only
 KBUILD_CFLAGS	+= $(CC_FLAGS_NO_FPU) \
 		   $(compat_vdso) $(cc_has_k_constraint)
 KBUILD_CFLAGS	+= $(call cc-disable-warning, psabi)
+
 KBUILD_AFLAGS	+= $(compat_vdso)
 
 ifeq ($(call rustc-min-version, 108500),y)
@@ -256,3 +257,5 @@ define archhelp
   echo  '                  (distribution) /sbin/installkernel or'
   echo  '                  install to $$(INSTALL_PATH) and run lilo'
 endef
+
+core-y += arch/arm64/gunyah/
