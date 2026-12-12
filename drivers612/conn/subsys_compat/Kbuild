@@ -1,1 +1,0 @@
-obj-m += subsys_compat.o
