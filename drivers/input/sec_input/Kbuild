@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Shared Samsung touch framework and STM/Synaptics device drivers.
+sec_cfg := \
+	-DCONFIG_INPUT_SEC_INPUT=1 \
+	-DCONFIG_SEC_DEBUG_TSP_LOG=1 \
+	-DCONFIG_INPUT_TOUCHSCREEN_TCLMV2=1 \
+	-DCONFIG_TOUCHSCREEN_DUMP_MODE=1 \
+	-DCONFIG_INPUT_SEC_NOTIFIER=1 \
+	-DCONFIG_INPUT_SEC_SECURE_TOUCH=1 \
+	-DCONFIG_DRV_SAMSUNG=1 \
+	-DCONFIG_TOUCHSCREEN_STM=1 \
+	-DCONFIG_TOUCHSCREEN_SYNAPTICS=1 \
+	-DCONFIG_SAMSUNG_PRODUCT_SHIP=1 \
+	-DCONFIG_QGKI=1
+
+# Deliver charger notifications to the STM touch controller.
+SEC_INPUT_VBUS ?= 1
+SEC_INPUT_VBUS_INC ?= $(srctree)/include
+ifeq ($(SEC_INPUT_VBUS),1)
+stm_vbus_cfg := -DCONFIG_VBUS_NOTIFIER=1 -I$(SEC_INPUT_VBUS_INC)
+CFLAGS_stm/stm_i2c.o += $(stm_vbus_cfg)
+CFLAGS_stm/stm_core.o += $(stm_vbus_cfg)
+CFLAGS_stm/stm_fn.o += $(stm_vbus_cfg)
+CFLAGS_stm/stm_fw.o += $(stm_vbus_cfg)
+CFLAGS_stm/stm_dump.o += $(stm_vbus_cfg)
+CFLAGS_stm/stm_cmd.o += $(stm_vbus_cfg)
+endif
+
+ccflags-y += $(sec_cfg) -I$(src)/include -I$(src) -Wformat
+
+obj-y += sec_tsp_log.o
+obj-y += sec_input_notifier.o
+obj-y += sec_cmd.o
+obj-y += sec_common_fn.o
+obj-y += sec_tclm_v2.o
+obj-y += sec_tsp_dumpkey.o
+obj-y += sec_secure_touch.o
+
+obj-y += stm_ts.o
+stm_ts-y := stm/stm_i2c.o stm/stm_core.o stm/stm_fn.o stm/stm_fw.o stm/stm_dump.o stm/stm_cmd.o
+
+obj-y += synaptics_ts.o
+synaptics_ts-y := synaptics/synaptics_core.o synaptics/synaptics_interrupt.o \
+	synaptics/synaptics_fn.o synaptics/synaptics_fw.o \
+	synaptics/synaptics_dump.o synaptics/synaptics_cmd.o
