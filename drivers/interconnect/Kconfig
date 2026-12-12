@@ -23,3 +23,11 @@ config INTERCONNECT_CLK
 	  Support for wrapping clocks into the interconnect nodes.
 
 endif
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+if INTERCONNECT
+
+
+
+endif

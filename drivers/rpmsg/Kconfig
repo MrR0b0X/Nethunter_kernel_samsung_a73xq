@@ -40,6 +40,21 @@ config RPMSG_MTK_SCP
 	  remote processors in MediaTek platforms.
 	  This use IPI and IPC to communicate with remote processors.
 
+config RPMSG_VIRTIO
+	tristate "Virtio RPMSG bus driver"
+	depends on HAS_DMA
+	select RPMSG
+	select RPMSG_NS
+	select VIRTIO
+
+endmenu
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+menu "Rpmsg drivers"
+
+# RPMSG always gets selected by whoever wants it
 config RPMSG_QCOM_GLINK
 	tristate
 	select RPMSG
@@ -64,6 +79,36 @@ config RPMSG_QCOM_GLINK_SMEM
 	  which provides support for using the GLINK communication protocol
 	  over SMEM.
 
+config RPMSG_QCOM_GLINK_SPSS
+	tristate "QTI SPSS Glink driver"
+	select RPMSG_QCOM_GLINK_NATIVE
+	depends on MAILBOX
+	depends on QCOM_SMEM
+	help
+	  Say y here to enable support for the GLINK SPSS communication driver,
+	  which provides support for using the GLINK communication protocol
+	  over SMEM. This protocol maps the smem and then shares the mapped
+	  region with the remote proc by writing the smem descriptor location
+	  and size into shared registers.
+
+config QCOM_GLINK_PKT
+	tristate "Enable device interface for GLINK packet channels"
+	depends on RPMSG_QCOM_GLINK_SMEM || RPMSG_QCOM_GLINK_SLATECOM
+	help
+	  G-link packet driver provides the interface for the userspace
+	  clients to communicate over G-Link via device nodes.
+	  This enable the userspace clients to read and write to
+	  some glink packets channel.
+
+config RPMSG_QCOM_GLINK_SLATECOM
+	tristate "Qualcomm Technologies, Inc. SLATECOM Glink driver"
+	help
+	  Say y here to enable support for the GLINK SLATECOM driver,
+	  which provides support for using the GLINK communication protocol
+	  over SLATECOM. This transport performs marshaling of GLINK commands and
+	  data to the appropriate SLATECOM format and allows for GLINK
+	  communication with remote subsystems that are external to the SoC.
+
 config RPMSG_QCOM_SMD
 	tristate "Qualcomm Shared Memory Driver (SMD)"
 	depends on MAILBOX
@@ -74,11 +119,31 @@ config RPMSG_QCOM_SMD
 	  providing communication channels to remote processors in Qualcomm
 	  platforms.
 
-config RPMSG_VIRTIO
-	tristate "Virtio RPMSG bus driver"
-	depends on HAS_DMA
-	select RPMSG
-	select RPMSG_NS
-	select VIRTIO
+config RPMSG_QCOM_GLINK_CMA
+        tristate "Qualcomm Technologies, Inc. CMA Glink driver"
+        select RPMSG_QCOM_GLINK
+        depends on MAILBOX
+        help
+          Say y here to enable support for the GLINK CMA communication driver.
+          This provides support for using the GLINK communication protocol over
+          share CMA region and IPC signaling. Enables communication channels
+          to remote processors.
 
+config MSM_RPM_SMD
+	tristate "RPM driver using SMD protocol"
+	select RPMSG
+	help
+	  RPM is the dedicated hardware engine for managing shared SoC
+	  resources. This config adds driver support for using SMD as a
+	  transport layer communication with RPM hardware. It also selects
+	  the MSM_MPM config that programs the MPM module to monitor interrupts
+	  during sleep modes.
+
+config RPMSG_GLINK_DS_QB
+	tristate "DS QB handling enablement"
+	depends on RPMSG_QCOM_GLINK_CMA
+	help
+	  Say y here to enable DS/QB handling logic in virtio glink driver which
+	  is used in glink passthrough feature. This will register driver's pm
+	  ops for suspend/resume callbacks to be triggered during DS/QB.
 endmenu

@@ -180,13 +180,6 @@ config EXTCON_SM5502
 	  Silicon Mitus SM5502. The SM5502 is a USB port accessory
 	  detector and switch.
 
-config EXTCON_USB_GPIO
-	tristate "USB GPIO extcon support"
-	depends on GPIOLIB || COMPILE_TEST
-	help
-	  Say Y here to enable GPIO based USB cable detection extcon support.
-	  Used typically if GPIO is used for USB ID pin detection.
-
 config EXTCON_USBC_CROS_EC
 	tristate "ChromeOS Embedded Controller EXTCON support"
 	depends on CROS_EC
@@ -215,3 +208,34 @@ config EXTCON_RTK_TYPE_C
 	  This driver will detect the status of the type-c port.
 
 endif
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# EXTCON drivers
+#
+# When adding new entries keep the list in alphabetical order
+
+config EXTCON_QTI_SPMI_MISC
+	tristate "Qualcomm USB extcon support"
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  Say Y here to enable SPMI PMIC based USB cable detection
+	  support on Qualcomm PMICs such as PM8941.
+
+	  This driver provides USB ID and VBUS detection support through
+	  the extcon framework. It handles USB host/device role switching
+	  by monitoring the USB ID pin and VBUS line states.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called extcon-qti-spmi-misc.
+
+config EXTCON_USB_GPIO
+	tristate "USB GPIO extcon support"
+	depends on GPIOLIB || COMPILE_TEST
+	help
+	  Say Y here to enable GPIO based USB cable detection extcon support.
+	  Used typically if GPIO is used for USB ID pin detection.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called extcon-qti-spmi-misc.

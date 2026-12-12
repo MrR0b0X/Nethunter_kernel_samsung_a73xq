@@ -1,16 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-only
-menuconfig UIO
-	tristate "Userspace I/O drivers"
-	depends on MMU
-	help
-	  Enable this to allow the userspace driver core code to be
-	  built.  This code allows userspace programs easy access to
-	  kernel interrupts and memory locations, allowing some drivers
-	  to be written in userspace.  Note that a small kernel driver
-	  is also required for interrupt handling to work properly.
-
-	  If you don't know what to do here, say N.
-
 if UIO
 
 config UIO_CIF
@@ -164,4 +152,31 @@ config UIO_DFL
 	    opae-sdk/tools/libopaeuio/
 
 	  If you compile this as a module, it will be called uio_dfl.
+endif
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig UIO
+	tristate "Userspace I/O drivers"
+	depends on MMU
+	help
+	  Enable this to allow the userspace driver core code to be
+	  built.  This code allows userspace programs easy access to
+	  kernel interrupts and memory locations, allowing some drivers
+	  to be written in userspace.  Note that a small kernel driver
+	  is also required for interrupt handling to work properly.
+
+	  If you don't know what to do here, say N.
+
+if UIO
+
+config UIO_MSM_SHAREDMEM
+	tristate "MSM shared memory driver"
+	default n
+	help
+	  Provides the clients with their respective alloted shared memory
+	  addresses which are used as transport buffer.
+
+	  If you don't know what to do here, say N.
+
 endif

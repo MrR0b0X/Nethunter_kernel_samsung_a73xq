@@ -56,3 +56,15 @@ source "drivers/virt/gunyah/Kconfig"
 source "drivers/virt/halla/Kconfig"
 
 endif
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Virtualization support drivers
+#
+
+if VIRT_DRIVERS
+
+
+
+endif

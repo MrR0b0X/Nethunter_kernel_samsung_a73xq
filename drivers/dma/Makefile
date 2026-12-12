@@ -91,3 +91,10 @@ obj-y += qcom/
 obj-y += stm32/
 obj-y += ti/
 obj-y += xilinx/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+

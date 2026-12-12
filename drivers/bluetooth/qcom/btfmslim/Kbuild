@@ -1,0 +1,8 @@
+# bt_fm_slim from bt-kernel-css.lnx.16.0.r6-rel slimbus/ (upstream slimbus API),
+# built the lahaina way (CONFIG_BTFM_SLIM, ASoC codec DAIs), against the
+# A52s 5.4-ABI btpower in ../btpower (btpower_register_slimdev,
+# btpower_get_chipset_version).
+ccflags-y += -I$(srctree)/drivers/bluetooth/qcom/btpower -DCONFIG_BTFM_SLIM
+obj-y += bt_fm_slim.o
+bt_fm_slim-objs := btfm_slim.o btfm_slim_codec.o btfm_slim_slave.o
+

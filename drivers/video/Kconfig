@@ -71,3 +71,11 @@ endif
 
 
 endmenu
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+#
+# Video configuration
+#
+
+

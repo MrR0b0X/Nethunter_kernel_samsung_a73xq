@@ -29,3 +29,10 @@ obj-$(CONFIG_VCC)		+= vcc.o
 obj-$(CONFIG_RPMSG_TTY)		+= rpmsg_tty.o
 
 obj-y += ipwireless/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+

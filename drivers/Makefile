@@ -195,3 +195,30 @@ obj-$(CONFIG_CDX_BUS)		+= cdx/
 obj-$(CONFIG_DPLL)		+= dpll/
 
 obj-$(CONFIG_S390)		+= s390/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+obj-y += eom/
+obj-y += eom/pcie/
+obj-y += hwtracing/
+
+
+obj-$(CONFIG_SAMSUNG_SM7325) += battery/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += switch/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += sensors/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += muic/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += adsp_factory/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += fingerprint/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += vibrator/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += samsung/
+

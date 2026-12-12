@@ -3,7 +3,6 @@
 obj-$(CONFIG_INTERCONNECT_QCOM) += interconnect_qcom.o
 
 interconnect_qcom-y			:= icc-common.o
-icc-bcm-voter-objs			:= bcm-voter.o
 qnoc-msm8909-objs			:= msm8909.o
 qnoc-msm8916-objs			:= msm8916.o
 qnoc-msm8937-objs			:= msm8937.o
@@ -37,10 +36,8 @@ qnoc-sm8350-objs			:= sm8350.o
 qnoc-sm8450-objs			:= sm8450.o
 qnoc-sm8550-objs			:= sm8550.o
 qnoc-sm8650-objs			:= sm8650.o
-qnoc-x1e80100-objs			:= x1e80100.o
 icc-smd-rpm-objs			:= smd-rpm.o icc-rpm.o icc-rpm-clocks.o
 
-obj-$(CONFIG_INTERCONNECT_QCOM_BCM_VOTER) += icc-bcm-voter.o
 obj-$(CONFIG_INTERCONNECT_QCOM_MSM8909) += qnoc-msm8909.o
 obj-$(CONFIG_INTERCONNECT_QCOM_MSM8916) += qnoc-msm8916.o
 obj-$(CONFIG_INTERCONNECT_QCOM_MSM8937) += qnoc-msm8937.o
@@ -53,7 +50,6 @@ obj-$(CONFIG_INTERCONNECT_QCOM_OSM_L3) += icc-osm-l3.o
 obj-$(CONFIG_INTERCONNECT_QCOM_QCM2290) += qnoc-qcm2290.o
 obj-$(CONFIG_INTERCONNECT_QCOM_QCS404) += qnoc-qcs404.o
 obj-$(CONFIG_INTERCONNECT_QCOM_QDU1000) += qnoc-qdu1000.o
-obj-$(CONFIG_INTERCONNECT_QCOM_RPMH) += icc-rpmh.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SA8775P) += qnoc-sa8775p.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SC7180) += qnoc-sc7180.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SC7280) += qnoc-sc7280.o
@@ -74,5 +70,74 @@ obj-$(CONFIG_INTERCONNECT_QCOM_SM8350) += qnoc-sm8350.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SM8450) += qnoc-sm8450.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SM8550) += qnoc-sm8550.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SM8650) += qnoc-sm8650.o
-obj-$(CONFIG_INTERCONNECT_QCOM_X1E80100) += qnoc-x1e80100.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SMD_RPM) += icc-smd-rpm.o
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+ccflags-y += -I$(src)
+
+obj-$(CONFIG_INTERCONNECT_QCOM_BCM_VOTER) += icc-bcm-voter.o
+icc-bcm-voter-objs += bcm-voter.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_DEBUG) += icc-debug.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_RPMH) += icc-rpmh.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_RPM) += icc-rpm.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_SHIKRA) += qnoc-shikra.o
+qnoc-shikra-objs += shikra.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_CANOE) += qnoc-canoe.o
+qnoc-canoe-objs += canoe.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_CHORA) += qnoc-chora.o
+qnoc-chora-objs += chora.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_X1P42100) += qnoc-x1p42100.o
+qnoc-x1p42100-objs += x1p42100.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_X1E80100) += qnoc-x1e80100.o
+qnoc-x1e80100-objs += x1e80100.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_MALABAR) += qnoc-malabar.o
+qnoc-malabar-objs += malabar.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_LAHAINA) += qnoc-lahaina.o
+qnoc-lahaina-objs += lahaina.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_RAVELIN) += qnoc-ravelin.o
+qnoc-ravelin-objs += ravelin.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_YUPIK) += qnoc-yupik.o
+qnoc-yupik-objs += yupik.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_QOS) += qnoc-qos.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_QOS_RPM) += qnoc-qos-rpm.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_BENGAL) += qnoc-bengal.o
+qnoc-bengal-objs += bengal.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_SCUBA) += qnoc-scuba.o
+qnoc-scuba-objs += scuba.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_MONACO) += qnoc-monaco.o
+qnoc-monaco-objs += monaco.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_SUN) += qnoc-sun.o
+qnoc-sun-objs += sun.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_VIENNA) += qnoc-vienna.o
+qnoc-vienna-objs += vienna.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_ALOR) += qnoc-alor.o
+qnoc-alor-objs += alor.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_SERAPH) += qnoc-seraph.o
+qnoc-seraph-objs += seraph.o
+
+obj-$(CONFIG_INTERCONNECT_QCOM_PIKACHU) += qnoc-pikachu.o
+qnoc-pikachu-objs += pikachu.o
+
