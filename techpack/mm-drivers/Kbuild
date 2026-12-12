@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+ifeq ($(MM_ROOT),)
+MM_ROOT=$(srctree)/techpack/mm-drivers
+endif
+
+LINUXINCLUDE    += -I$(MM_ROOT)/msm_ext_display/include
+USERINCLUDE     += -I$(MM_ROOT)/msm_ext_display/include
+
+obj-y += msm_ext_display/
