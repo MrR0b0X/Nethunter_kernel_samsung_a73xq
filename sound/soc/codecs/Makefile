@@ -593,7 +593,6 @@ obj-$(CONFIG_SND_SOC_NAU8821)   += snd-soc-nau8821.o
 obj-$(CONFIG_SND_SOC_NAU8822)   += snd-soc-nau8822.o
 obj-$(CONFIG_SND_SOC_NAU8824)   += snd-soc-nau8824.o
 obj-$(CONFIG_SND_SOC_NAU8825)   += snd-soc-nau8825.o
-obj-$(CONFIG_SND_SOC_HDMI_CODEC)	+= snd-soc-hdmi-codec.o
 obj-$(CONFIG_SND_SOC_PCM1681)	+= snd-soc-pcm1681.o
 obj-$(CONFIG_SND_SOC_PCM179X)	+= snd-soc-pcm179x-codec.o
 obj-$(CONFIG_SND_SOC_PCM1789_I2C)	+= snd-soc-pcm1789-i2c.o
@@ -822,3 +821,24 @@ obj-$(CONFIG_SND_SOC_LPASS_TX_MACRO)	+= snd-soc-lpass-tx-macro.o
 
 # Mux
 obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+ccflags-y += -I$(src)
+
+obj-$(CONFIG_SND_SOC_HDMI_CODEC) += snd-soc-hdmi-codec.o
+snd-soc-hdmi-codec-objs += hdmi-codec.o
+
+
+# Samsung A73 amplifier and calibration support.
+ifeq ($(CONFIG_MACH_A73XQ),y)
+obj-y += snd-soc-wm-adsp-samsung.o snd-soc-cirrus-amp.o snd-soc-cs35l41-samsung.o
+snd-soc-wm-adsp-samsung-y := wm_adsp-samsung.o
+snd-soc-cirrus-amp-y := cirrus-amp.o cirrus-bd.o cirrus-cal.o cirrus-pwr.o bigdata_cirrus_sysfs_cb.o
+snd-soc-cs35l41-samsung-y := cs35l41-samsung-i2c.o cs35l41-samsung.o cs35l41-samsung-tables.o
+samsung-cirrus-flags := -DCONFIG_SND_SOC_SAMSUNG_AUDIO=1 -DCONFIG_SND_SOC_WM_ADSP=1 \
+ -DCONFIG_SND_SOC_CIRRUS_AMP=1 -DCONFIG_SND_SOC_CS35L41=1 -DCONFIG_SND_SOC_CS35L41_I2C=1 \
+ -Wno-implicit-fallthrough -Wno-missing-prototypes
+$(foreach file,$(snd-soc-wm-adsp-samsung-y) $(snd-soc-cirrus-amp-y) $(snd-soc-cs35l41-samsung-y),$(eval CFLAGS_$(file) += $(samsung-cirrus-flags)))
+endif
