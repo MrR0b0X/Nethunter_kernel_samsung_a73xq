@@ -18,3 +18,11 @@ ifeq ($(CONFIG_SND),y)
 endif
 
 soundcore-y  := sound_core.o
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+obj-y += soc/codecs/
+
