@@ -36,3 +36,10 @@ obj-y				+= qcom/
 obj-y				+= smccc/
 obj-y				+= tegra/
 obj-y				+= xilinx/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+
