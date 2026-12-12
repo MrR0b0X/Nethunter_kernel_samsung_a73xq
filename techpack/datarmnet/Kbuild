@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+RMNET_CORE_INC_DIR := $(srctree)/techpack/datarmnet/core
+export RMNET_CORE_INC_DIR
+ccflags-y += -I$(srctree)/techpack/datarmnet/core
+ccflags-y += -I$(srctree)/techpack/datarmnet-ext/mem -I$(srctree)/techpack/datarmnet-ext/mem/include/uapi/linux
+ccflags-y += $(foreach m,aps mem perf shs wlan,-I$(srctree)/techpack/datarmnet-ext/$(m)/include)
+ccflags-y += -I$(srctree)/techpack/dataipa/drivers/platform/msm/include
+ccflags-y += -I$(srctree)/techpack/dataipa/drivers/platform/msm/include/linux
+ccflags-y += -I$(srctree)/techpack/dataipa/drivers/platform/msm/include/uapi
+ccflags-y += -DCONFIG_RMNET_LA_PLATFORM=1 -DCONFIG_IPA3=1
+ccflags-y += -DGSI_TRACE_INCLUDE_PATH=. -DIPA_TRACE_INCLUDE_PATH=. -DRNDIS_TRACE_INCLUDE_PATH=. -DNCM_TRACE_INCLUDE_PATH=. -DRMNET_TRACE_INCLUDE_PATH=.
+subdir-ccflags-y += $(ccflags-y)
+
+obj-y += core/

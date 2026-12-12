@@ -3,6 +3,18 @@
 # STMicroelectronics device configuration
 #
 
+if NET_VENDOR_STMICRO
+
+source "drivers/net/ethernet/stmicro/stmmac/Kconfig"
+
+endif # NET_VENDOR_STMICRO
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# STMicroelectronics device configuration
+#
+
 config NET_VENDOR_STMICRO
 	bool "STMicroelectronics devices"
 	default y
@@ -18,6 +30,6 @@ config NET_VENDOR_STMICRO
 
 if NET_VENDOR_STMICRO
 
-source "drivers/net/ethernet/stmicro/stmmac/Kconfig"
+
 
 endif # NET_VENDOR_STMICRO

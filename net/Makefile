@@ -79,3 +79,11 @@ obj-$(CONFIG_XDP_SOCKETS)	+= xdp/
 obj-$(CONFIG_MPTCP)		+= mptcp/
 obj-$(CONFIG_MCTP)		+= mctp/
 obj-$(CONFIG_NET_HANDSHAKE)	+= handshake/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+obj-y += qmsgq/
+
