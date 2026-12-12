@@ -12,3 +12,11 @@ obj-$(CONFIG_TYPEC_STUSB160X) 	+= stusb160x.o
 obj-$(CONFIG_TYPEC_RT1719)	+= rt1719.o
 obj-$(CONFIG_TYPEC_WUSB3801)	+= wusb3801.o
 obj-$(CONFIG_TYPEC)		+= mux/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += common/
+
+obj-$(CONFIG_SAMSUNG_SM7325) += manager/
+
+obj-$(CONFIG_MACH_A73XQ) += slsi/
+
+obj-$(CONFIG_SAMSUNG_SM5714) += sm/

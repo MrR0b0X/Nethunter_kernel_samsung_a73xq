@@ -6,6 +6,64 @@
 if HAS_IOMEM
 menu "Multifunction device drivers"
 
+config MFD_ADP5585
+	tristate "Analog Devices ADP5585 keypad decoder and I/O expander driver"
+	select MFD_CORE
+	select REGMAP_I2C
+	depends on I2C
+	depends on OF || COMPILE_TEST
+	help
+	  Say yes here to add support for the Analog Devices ADP5585 GPIO
+	  expander, PWM and keypad controller. This includes the I2C driver and
+	  the core APIs _only_, you have to select individual components like
+	  the GPIO and PWM functions under the corresponding menus.
+
+config MFD_TN48M_CPLD
+	tristate "Delta Networks TN48M switch CPLD driver"
+	depends on I2C
+	depends on ARCH_MVEBU || COMPILE_TEST
+	select MFD_SIMPLE_MFD_I2C
+	help
+	  Select this option to enable support for Delta Networks TN48M switch
+	  CPLD. It consists of reset and GPIO drivers. CPLD provides GPIOS-s
+	  for the SFP slots as well as power supply related information.
+	  SFP support depends on the GPIO driver being selected.
+
+config MFD_SPACEMIT_P1
+	tristate "SpacemiT P1 PMIC"
+	depends on ARCH_SPACEMIT || COMPILE_TEST
+	depends on I2C
+	select I2C_K1
+	select MFD_SIMPLE_MFD_I2C
+	help
+	  This option supports the I2C-based SpacemiT P1 PMIC, which
+	  contains regulators, a power switch, GPIOs, an RTC, and more.
+	  This option is selected when any of the supported sub-devices
+	  is configured.  The basic functionality is implemented by the
+	  simple MFD I2C driver.
+
+menu "STMicroelectronics STMPE Interface Drivers"
+depends on MFD_STMPE
+
+endmenu
+
+menu "Multimedia Capabilities Port drivers"
+	depends on ARCH_SA1100
+
+endmenu
+
+endmenu
+endif
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Multifunction miscellaneous devices
+#
+
+if HAS_IOMEM
+menu "Multifunction device drivers"
+
 config MFD_CORE
 	tristate
 	select IRQ_DOMAIN
@@ -19,18 +77,6 @@ config MFD_CS5535
 	help
 	  This is the core driver for CS5535/CS5536 MFD functions.  This is
 	  necessary for using the board's GPIO and MFGPT functionality.
-
-config MFD_ADP5585
-	tristate "Analog Devices ADP5585 keypad decoder and I/O expander driver"
-	select MFD_CORE
-	select REGMAP_I2C
-	depends on I2C
-	depends on OF || COMPILE_TEST
-	help
-	  Say yes here to add support for the Analog Devices ADP5585 GPIO
-	  expander, PWM and keypad controller. This includes the I2C driver and
-	  the core APIs _only_, you have to select individual components like
-	  the GPIO and PWM functions under the corresponding menus.
 
 config MFD_ALTERA_A10SR
 	bool "Altera Arria10 DevKit System Resource chip"
@@ -346,17 +392,6 @@ config MFD_CS47L92
 	depends on MFD_MADERA
 	help
 	  Support for Cirrus Logic CS42L92, CS47L92 and CS47L93 Smart Codecs
-
-config MFD_TN48M_CPLD
-	tristate "Delta Networks TN48M switch CPLD driver"
-	depends on I2C
-	depends on ARCH_MVEBU || COMPILE_TEST
-	select MFD_SIMPLE_MFD_I2C
-	help
-	  Select this option to enable support for Delta Networks TN48M switch
-	  CPLD. It consists of reset and GPIO drivers. CPLD provides GPIOS-s
-	  for the SFP slots as well as power supply related information.
-	  SFP support depends on the GPIO driver being selected.
 
 config PMIC_DA903X
 	bool "Dialog Semiconductor DA9030/DA9034 PMIC Support"
@@ -1158,6 +1193,17 @@ config MFD_PM8XXX
 	  Say M here if you want to include support for PM8xxx chips as a
 	  module. This will build a module called "pm8xxx-core".
 
+config MFD_I2C_PMIC
+	tristate "QTI I2C PMIC support"
+	depends on I2C && OF
+	select IRQ_DOMAIN
+	select REGMAP_I2C
+	help
+	  This enables support for controlling Qualcomm Technologies, Inc.
+	  PMICs over I2C. The driver controls interrupts, and provides register
+	  access for all of the device's peripherals.  Some QTI PMIC chips
+	  support communication over both I2C and SPMI.
+
 config MFD_QCOM_RPM
 	tristate "Qualcomm Resource Power Manager (RPM)"
 	depends on ARCH_QCOM && OF
@@ -1171,19 +1217,6 @@ config MFD_QCOM_RPM
 
 	  Say M here if you want to include support for the Qualcomm RPM as a
 	  module. This will build a module called "qcom_rpm".
-
-config MFD_SPACEMIT_P1
-	tristate "SpacemiT P1 PMIC"
-	depends on ARCH_SPACEMIT || COMPILE_TEST
-	depends on I2C
-	select I2C_K1
-	select MFD_SIMPLE_MFD_I2C
-	help
-	  This option supports the I2C-based SpacemiT P1 PMIC, which
-	  contains regulators, a power switch, GPIOs, an RTC, and more.
-	  This option is selected when any of the supported sub-devices
-	  is configured.  The basic functionality is implemented by the
-	  simple MFD I2C driver.
 
 config MFD_SPMI_PMIC
 	tristate "Qualcomm SPMI PMICs"

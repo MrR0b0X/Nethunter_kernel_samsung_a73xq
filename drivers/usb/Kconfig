@@ -160,3 +160,29 @@ source "drivers/usb/typec/Kconfig"
 source "drivers/usb/roles/Kconfig"
 
 endif # USB_SUPPORT
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+#
+# USB device configuration
+#
+
+if USB_SUPPORT
+
+
+
+comment "USB port drivers"
+
+source "drivers/usb/pd/Kconfig"
+
+
+
+
+
+
+
+source "drivers/usb/repeater/Kconfig"
+
+source "drivers/usb/redriver/Kconfig"
+
+endif # USB_SUPPORT

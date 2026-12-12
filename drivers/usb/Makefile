@@ -68,3 +68,15 @@ obj-$(CONFIG_USBIP_CORE)	+= usbip/
 obj-$(CONFIG_TYPEC)		+= typec/
 
 obj-$(CONFIG_USB_ROLE_SWITCH)	+= roles/
+
+# Qualcomm platform support
+# SPDX-License-Identifier: GPL-2.0
+
+
+# Subdirectories
+obj-y += pd/
+obj-y += redriver/
+obj-y += repeater/
+
+
+obj-$(CONFIG_SAMSUNG_SM7325) += notify/
