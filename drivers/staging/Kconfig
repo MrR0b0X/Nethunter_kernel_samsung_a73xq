@@ -65,3 +65,7 @@ source "drivers/staging/fieldbus/Kconfig"
 source "drivers/staging/vme_user/Kconfig"
 
 endif # STAGING
+
+source "drivers/staging/platform/Kconfig"
+source "drivers/staging/qcacld-3.0/Kconfig"
+
