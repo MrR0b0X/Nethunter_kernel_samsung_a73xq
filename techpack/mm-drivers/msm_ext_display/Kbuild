@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+MSM_EXT_DISPLAY_ROOT := $(abspath $(src)/..)
+include $(MSM_EXT_DISPLAY_ROOT)/config/kalamammdrivers.conf
+LINUXINCLUDE += -include $(MSM_EXT_DISPLAY_ROOT)/config/kalamammdriversconf.h
+
+obj-y += msm_ext_display.o
+
+ccflags-y += $(LINUX_INC)
+
+msm_ext_display-y := src/msm_ext_display.o
+
+CDEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+
+EXTRA_CFLAGS += -Wformat-extra-args -Wstrict-prototypes  \
+		-Wformat-zero-length -Wnonnull
