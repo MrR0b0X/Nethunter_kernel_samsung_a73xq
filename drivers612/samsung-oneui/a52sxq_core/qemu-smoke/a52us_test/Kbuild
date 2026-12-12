@@ -1,2 +1,0 @@
-ccflags-y += -I$(src)/../../include
-obj-m := a52us_test.o

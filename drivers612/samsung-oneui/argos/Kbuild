@@ -1,1 +1,0 @@
-obj-m := sec_argos.o

@@ -1,73 +1,184 @@
-# Kernel trees, donor clones, build output, firmware and phone dumps stay local.
-/ack/
-/linux/
-/donors/
-/out/
-/out-ack/
-/images/
-/logs/
-/stock-firmware/
-/rollback/
-/testdev-*/
-/pmos-kodiak/
-/guides/
-/research/bl-scout/
-/research/blob-uapi-evidence/
-/research/src-scout/
-/research/work/
-/bsp612/kernel/
-/bsp612/kernel-susfs/
-/bsp612/out/
-/bsp612/soc-repo/
-/bsp612/soc-repo-staging/
-/bsp612/devicetree/
-/bsp612/techpacks/
-/samsung612/donors/
-/samsung612/src-s26/
-/samsung612/k612-gki/
-/samsung612/k612-gki.prepare.log
-/ramdisk/extra/
-/tools/rb
-/tools/ufdt-host/ufdt-host
-# build artifacts of out-of-tree modules
-*.o
-*.ko
-*.mod
-*.mod.c
-*.cmd
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# NOTE! Don't add files that are generated in specific
+# subdirectories here. Add them in the ".gitignore" file
+# in that subdirectory instead.
+#
+# NOTE! Please use 'git ls-files -i -c --exclude-per-directory=.gitignore'
+# command after changing this file, to see if there are
+# any tracked files which get ignored after the change.
+#
+# Normal rules (sorted alphabetically)
+#
+.*
 *.a
-*.d
-Module.symvers
-modules.order
-.tmp_versions/
-**/test/build/
+*.asn1.[ch]
+*.bc
+*.bin
+*.bz2
+*.c.[012]*.*
+*.dt.yaml
 *.dtb
 *.dtbo
-*.img
-!drivers612/realboot/twrp/a73-base/*.img
-*.cpio.gz
+*.dtb.S
+*.dtbo.S
+*.dwo
+*.elf
+*.gcno
+*.gcda
+*.gz
+*.i
+*.ko
+*.lex.c
+*.ll
+*.lst
+*.lz4
+*.lzma
+*.lzo
+*.mod
+*.mod.c
+*.o
+*.o.*
+*.patch
+*.rmeta
+*.rpm
+*.rsi
+*.s
+*.so
+*.so.dbg
+*.su
+*.symtypes
+*.tab.[ch]
+*.tar
+*.xz
+*.zst
+Module.symvers
+dtbs-list
+modules.order
 
-# agent work areas: donor clones and build output stay local
-/drivers612/*/donors/
-/drivers612/*/*/donors/
-/drivers612/*/out/
-/drivers612/*/out-618/
-/drivers612/*/build/
-/drivers612/**/.git
-*.order
-*.symvers
-.*.cmd
-*.log
-/tools/kmsfill
-/tools/tone/tone.dex
+#
+# Top-level generic files
+#
+/linux
+/modules-only.symvers
+/vmlinux
+/vmlinux.32
+/vmlinux.map
+/vmlinux.symvers
+/vmlinux-gdb.py
+/vmlinuz
+/System.map
+/Module.markers
+/modules.builtin
+/modules.builtin.modinfo
+/modules.builtin.ranges
+/modules.nsdeps
 
-# bsp618 compile survey: copies of sources and build output stay local
-/bsp618/survey-src/
-/bsp618/out-*/
-/bsp618/src/
-/tools/rec/rec.dex
-/bsp618/android/out/
-/linux-7.3/
-/out-ml/
-release/*
-!release/oneui9-kernel.last
+#
+# RPM spec file (make rpm-pkg)
+#
+/rpmbuild/
+
+#
+# Debian directory (make deb-pkg)
+#
+/debian/
+
+#
+# Snap directory (make snap-pkg)
+#
+/snap/
+
+#
+# tar directory (make tar*-pkg)
+#
+/tar-install/
+
+#
+# pacman files (make pacman-pkg)
+#
+/PKGBUILD
+/pacman/
+
+#
+# We don't want to ignore the following even if they are dot-files
+#
+!.clang-format
+!.clippy.toml
+!.cocciconfig
+!.editorconfig
+!.get_maintainer.ignore
+!.gitattributes
+!.gitignore
+!.kunitconfig
+!.mailmap
+!.rustfmt.toml
+
+#
+# Generated include files
+#
+/include/config/
+/include/generated/
+/arch/*/include/generated/
+
+# stgit generated dirs
+patches-*
+
+# quilt's files
+patches
+series
+
+# ctags files
+tags
+TAGS
+
+# cscope files
+cscope.*
+ncscope.*
+
+# gnu global files
+GPATH
+GRTAGS
+GSYMS
+GTAGS
+
+# id-utils files
+ID
+
+*~
+\#*#
+
+#
+# Leavings from module signing
+#
+extra_certificates
+signing_key.pem
+signing_key.priv
+signing_key.x509
+x509.genkey
+
+# Kconfig presets
+/all.config
+/alldef.config
+/allmod.config
+/allno.config
+/allrandom.config
+/allyes.config
+
+# Kconfig savedefconfig output
+/defconfig
+
+# Kdevelop4
+*.kdev4
+
+# Clang's compilation database file
+/compile_commands.json
+
+# Documentation toolchain
+sphinx_*/
+
+# Rust analyzer configuration
+/rust-project.json
+
+# bc language scripts (not LLVM bitcode)
+!kernel/time/timeconst.bc

@@ -1,2 +1,0 @@
-ccflags-y += -I$(src)/../a52sxq_core/include
-obj-m := a52sxq_sec_class.o

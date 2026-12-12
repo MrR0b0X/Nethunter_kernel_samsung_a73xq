@@ -1,3 +1,0 @@
-#!/usr/bin/bash
-# test stub (A52S_TEST_EXEC): runs the zip's own static arm64 a52boot under qemu-aarch64
-exec /usr/bin/qemu-aarch64 "$@"

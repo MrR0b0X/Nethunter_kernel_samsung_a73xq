@@ -1,2 +1,0 @@
-LINUXINCLUDE := $(SOCINCLUDE) $(LINUXINCLUDE)
-obj-m += qcom_pd_mapper.o
