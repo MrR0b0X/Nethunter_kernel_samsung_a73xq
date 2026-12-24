@@ -390,6 +390,19 @@
 	firmware-name = "a660_zap.mdt";
 };
 
+&i2c8 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	fuel-gauge@3b {
+		compatible = "samsung,s2mu106-fuel-gauge";
+		reg = <0x3b>;
+		interrupts-extended = <&tlmm 60 IRQ_TYPE_EDGE_BOTH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fg_alert>;
+	};
+};
+
 &i2c13 {
 	status = "okay";
 
@@ -521,6 +534,13 @@
 };
 
 &tlmm {
+	fg_alert: fg-alert-state {
+		pins = "gpio60";
+		function = "gpio";
+		input-enable;
+		bias-disable;
+	};
+
 	panel_te: panel-te-state {
 		pins = "gpio80";
 		function = "mdp_vsync";
