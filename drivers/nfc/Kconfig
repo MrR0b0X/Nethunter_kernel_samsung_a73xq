@@ -7,11 +7,11 @@ menu "Near Field Communication (NFC) devices"
 	depends on NFC
 
 config SEC_NFC
-	tristate "Samsung NFC N2 Android transport"
+	tristate "Samsung Android NFC transport"
 	depends on I2C && OF && GPIOLIB
 	help
-	  Enable the Samsung NFC N2 I2C transport used by the Galaxy A52s
-	  and Galaxy M52 Android NFC HAL.
+	  Enable the Samsung NFC N2 and NXP SN100U I2C transports used
+	  by the Galaxy A52s, Galaxy M52 and Galaxy A73 Android NFC HALs.
 
 config NFC_TRF7970A
 	tristate "Texas Instruments TRF7970a NFC driver"

@@ -73,6 +73,13 @@
 		enable-active-high;
 	};
 
+	nfc_pvdd: regulator-nfc-pvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "nfc-pvdd";
+		gpio = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
 	secure-touch {
 		compatible = "samsung,ss_touch";
 		ss_touch,numbers = <1>;
@@ -465,6 +472,25 @@
 	};
 };
 
+&i2c9 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	nfc@2b {
+		compatible = "nxp,pn547-android";
+		reg = <0x2b>;
+		interrupts-extended = <&tlmm 41 IRQ_TYPE_LEVEL_HIGH>;
+		irq-gpios = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+		enable-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 40 GPIO_ACTIVE_HIGH>;
+		clock-request-gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		pvdd-supply = <&nfc_pvdd>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_inputs>, <&nfc_outputs>;
+		wakeup-source;
+	};
+};
+
 &i2c13 {
 	status = "okay";
 
@@ -668,6 +694,21 @@
 		function = "gpio";
 		input-enable;
 		bias-disable;
+	};
+
+	nfc_inputs: nfc-inputs-state {
+		pins = "gpio39", "gpio41";
+		function = "gpio";
+		input-enable;
+		bias-pull-down;
+		drive-strength = <6>;
+	};
+
+	nfc_outputs: nfc-outputs-state {
+		pins = "gpio38", "gpio40", "gpio42";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <6>;
 	};
 
 	panel_te: panel-te-state {

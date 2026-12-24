@@ -4,6 +4,9 @@
  * Copyright (C) 2013 Samsung Electronics Co., Ltd.
  * Woonki Lee <woonki84.lee@samsung.com>
  * Heejae Kim <heejae12.kim@samsung.com>
+ *
+ * PN547 power controls and transport from the Samsung SN100U driver.
+ * Copyright (C) 2013-2020 NXP Semiconductors.
  */
 
 #include <linux/clk.h>
@@ -17,6 +20,7 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of_device.h>
 #include <linux/pm_wakeup.h>
 #include <linux/poll.h>
 #include <linux/regulator/consumer.h>
@@ -37,6 +41,22 @@
 #define SEC_NFC_DEBUG		_IO(SEC_NFC_MAGIC, 99)
 #define SEC_NFC_NPT_CMD_ON	0x7e
 #define SEC_NFC_NPT_CMD_OFF	0x7f
+
+#define PN547_DRIVER_NAME	"pn547"
+#define PN547_MAX_BUFFER_SIZE	554
+#define PN547_MAGIC		0xe9
+#define PN547_SET_PWR		_IOW(PN547_MAGIC, 0x01, u64)
+#define PN547_GET_IRQ_STATE	_IOW(PN547_MAGIC, 0x0c, u64)
+
+enum pn547_power_command {
+	PN547_POWER_OFF,
+	PN547_POWER_ON,
+	PN547_POWER_FW_DOWNLOAD,
+	PN547_CANCEL_READ,
+	PN547_FIRMWARE_HIGH,
+	PN547_POWER_RESET,
+	PN547_FIRMWARE_LOW,
+};
 
 enum sec_nfc_mode {
 	SEC_NFC_MODE_OFF,
@@ -59,11 +79,15 @@ struct sec_nfc_info {
 	wait_queue_head_t read_wait;
 	enum sec_nfc_mode mode;
 	int read_irq;
+	unsigned int read_epoch;
+	int read_error;
 	bool clk_on;
+	bool pn547;
+	bool irq_armed;
 	bool data_irq_wake;
 	bool open;
 	bool removed;
-	u8 buf[SEC_NFC_MSG_MAX_SIZE];
+	u8 buf[PN547_MAX_BUFFER_SIZE];
 };
 
 static void sec_nfc_free(struct kref *ref)
@@ -118,6 +142,38 @@ static void sec_nfc_set_irq_wake(struct sec_nfc_info *info, bool on)
 		info->data_irq_wake = on;
 	else
 		dev_dbg(&info->client->dev, "data IRQ wake failed: %d\n", ret);
+}
+
+static void pn547_disarm_irq(struct sec_nfc_info *info)
+{
+	if (!info->irq_armed)
+		return;
+
+	disable_irq_nosync(info->client->irq);
+	info->irq_armed = false;
+}
+
+static void pn547_end_read(struct sec_nfc_info *info, int error)
+{
+	pn547_disarm_irq(info);
+	info->read_error = error;
+	info->read_epoch++;
+	wake_up_interruptible(&info->read_wait);
+}
+
+static irqreturn_t pn547_irq_thread(int irq, void *data)
+{
+	struct sec_nfc_info *info = data;
+
+	mutex_lock(&info->mutex);
+	pn547_disarm_irq(info);
+	if (!info->removed) {
+		pm_wakeup_event(&info->client->dev, 2000);
+		wake_up_interruptible(&info->read_wait);
+	}
+	mutex_unlock(&info->mutex);
+
+	return IRQ_HANDLED;
 }
 
 static irqreturn_t sec_nfc_irq_thread(int irq, void *data)
@@ -201,7 +257,7 @@ static ssize_t sec_nfc_read(struct file *file, char __user *buf,
 	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
 	int ret = 0;
 
-	if (count > sizeof(info->buf))
+	if (count > SEC_NFC_MSG_MAX_SIZE)
 		return -EINVAL;
 
 	mutex_lock(&info->mutex);
@@ -251,7 +307,7 @@ static ssize_t sec_nfc_write(struct file *file, const char __user *buf,
 	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
 	int ret;
 
-	if (count > sizeof(info->buf))
+	if (count > SEC_NFC_MSG_MAX_SIZE)
 		return -EINVAL;
 
 	mutex_lock(&info->mutex);
@@ -380,6 +436,223 @@ static int sec_nfc_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+static ssize_t pn547_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
+{
+	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
+	unsigned int epoch;
+	int ret;
+
+	if (!count)
+		return 0;
+
+	count = min_t(size_t, count, PN547_MAX_BUFFER_SIZE);
+	mutex_lock(&info->mutex);
+	epoch = info->read_epoch;
+
+	for (;;) {
+		if (info->removed) {
+			ret = -ENODEV;
+			goto out;
+		}
+
+		if (epoch != info->read_epoch) {
+			ret = info->read_error;
+			goto out;
+		}
+
+		if (info->mode == SEC_NFC_MODE_OFF) {
+			ret = -ENODEV;
+			goto out;
+		}
+
+		ret = gpiod_get_value_cansleep(info->irq_gpio);
+		if (ret < 0)
+			goto out;
+		if (ret)
+			break;
+		if (file->f_flags & O_NONBLOCK) {
+			ret = -EAGAIN;
+			goto out;
+		}
+
+		if (!info->irq_armed) {
+			info->irq_armed = true;
+			enable_irq(info->client->irq);
+		}
+		mutex_unlock(&info->mutex);
+		ret = wait_event_interruptible(info->read_wait,
+					       !READ_ONCE(info->irq_armed) ||
+					       READ_ONCE(info->read_epoch) != epoch);
+		mutex_lock(&info->mutex);
+		if (ret) {
+			pn547_disarm_irq(info);
+			goto out;
+		}
+	}
+
+	pn547_disarm_irq(info);
+	ret = i2c_master_recv(info->client, info->buf, count);
+	if (ret > (int)count)
+		ret = -EIO;
+	else if (ret > 0 && copy_to_user(buf, info->buf, ret))
+		ret = -EFAULT;
+
+out:
+	mutex_unlock(&info->mutex);
+	return ret;
+}
+
+static ssize_t pn547_write(struct file *file, const char __user *buf, size_t count, loff_t *pos)
+{
+	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
+	int ret;
+
+	count = min_t(size_t, count, PN547_MAX_BUFFER_SIZE);
+	mutex_lock(&info->mutex);
+	if (info->removed || info->mode == SEC_NFC_MODE_OFF) {
+		ret = -ENODEV;
+		goto out;
+	}
+
+	if (copy_from_user(info->buf, buf, count)) {
+		ret = -EFAULT;
+		goto out;
+	}
+
+	ret = i2c_master_send(info->client, info->buf, count);
+	if (ret != count) {
+		/* The stock controller retries once if it was in standby. */
+		fsleep(10000);
+		ret = i2c_master_send(info->client, info->buf, count);
+	}
+	if (ret != count)
+		ret = -EIO;
+
+out:
+	mutex_unlock(&info->mutex);
+	return ret;
+}
+
+static int pn547_set_power(struct sec_nfc_info *info, unsigned long cmd)
+{
+	switch (cmd) {
+	case PN547_POWER_OFF:
+		pn547_end_read(info, -ENODEV);
+		sec_nfc_set_irq_wake(info, false);
+		gpiod_set_value_cansleep(info->firm, 0);
+		gpiod_set_value_cansleep(info->ven, 0);
+		fsleep(5000);
+		info->mode = SEC_NFC_MODE_OFF;
+		break;
+	case PN547_POWER_ON:
+		gpiod_set_value_cansleep(info->firm, 0);
+		gpiod_set_value_cansleep(info->ven, 1);
+		fsleep(5000);
+		info->mode = SEC_NFC_MODE_FIRMWARE;
+		sec_nfc_set_irq_wake(info, true);
+		break;
+	case PN547_POWER_FW_DOWNLOAD:
+		pn547_end_read(info, -EL3RST);
+		gpiod_set_value_cansleep(info->ven, 1);
+		gpiod_set_value_cansleep(info->firm, 1);
+		fsleep(5000);
+		gpiod_set_value_cansleep(info->ven, 0);
+		fsleep(5000);
+		gpiod_set_value_cansleep(info->ven, 1);
+		fsleep(5000);
+		info->mode = SEC_NFC_MODE_BOOTLOADER;
+		sec_nfc_set_irq_wake(info, true);
+		break;
+	case PN547_CANCEL_READ:
+		pn547_end_read(info, -ECANCELED);
+		break;
+	case PN547_FIRMWARE_HIGH:
+		gpiod_set_value_cansleep(info->firm, 1);
+		fsleep(10000);
+		break;
+	case PN547_POWER_RESET:
+		pn547_end_read(info, -EL3RST);
+		fsleep(10000);
+		gpiod_set_value_cansleep(info->ven, 0);
+		fsleep(15000);
+		gpiod_set_value_cansleep(info->ven, 1);
+		fsleep(10000);
+		if (!info->mode)
+			info->mode = SEC_NFC_MODE_FIRMWARE;
+		sec_nfc_set_irq_wake(info, true);
+		break;
+	case PN547_FIRMWARE_LOW:
+		gpiod_set_value_cansleep(info->firm, 0);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static long pn547_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
+	int ret;
+
+	mutex_lock(&info->mutex);
+	if (info->removed)
+		ret = -ENODEV;
+	else if (cmd == PN547_SET_PWR)
+		ret = pn547_set_power(info, arg);
+	else if (cmd == PN547_GET_IRQ_STATE)
+		ret = gpiod_get_value_cansleep(info->irq_gpio);
+	else
+		ret = -EINVAL;
+	mutex_unlock(&info->mutex);
+
+	return ret;
+}
+
+static int pn547_flush(struct file *file, fl_owner_t id)
+{
+	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
+
+	mutex_lock(&info->mutex);
+	if (!info->removed)
+		pn547_end_read(info, 0);
+	mutex_unlock(&info->mutex);
+
+	return 0;
+}
+
+static int pn547_release(struct inode *inode, struct file *file)
+{
+	struct sec_nfc_info *info = container_of(file->private_data, struct sec_nfc_info, miscdev);
+
+	mutex_lock(&info->mutex);
+	info->open = false;
+	if (!info->removed) {
+		pn547_end_read(info, 0);
+		gpiod_set_value_cansleep(info->firm, 0);
+		sec_nfc_set_irq_wake(info, false);
+	}
+	mutex_unlock(&info->mutex);
+	sec_nfc_put(info);
+
+	return 0;
+}
+
+static const struct file_operations pn547_fops = {
+	.owner = THIS_MODULE,
+	.read = pn547_read,
+	.write = pn547_write,
+	.open = sec_nfc_open,
+	.flush = pn547_flush,
+	.release = pn547_release,
+	.unlocked_ioctl = pn547_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl = pn547_ioctl,
+#endif
+	.llseek = noop_llseek,
+};
+
 static const struct file_operations sec_nfc_fops = {
 	.owner = THIS_MODULE,
 	.read = sec_nfc_read,
@@ -432,6 +705,7 @@ static int sec_nfc_probe(struct i2c_client *client)
 
 	kref_init(&info->ref);
 	info->client = client;
+	info->pn547 = of_device_get_match_data(dev) == &pn547_fops;
 	mutex_init(&info->mutex);
 	init_waitqueue_head(&info->read_wait);
 	ret = devm_add_action_or_reset(dev, sec_nfc_put, info);
@@ -475,8 +749,11 @@ static int sec_nfc_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	ret = devm_request_threaded_irq(dev, client->irq, NULL, sec_nfc_irq_thread,
-					IRQF_ONESHOT, SEC_NFC_DRIVER_NAME, info);
+	ret = devm_request_threaded_irq(dev, client->irq, NULL,
+					info->pn547 ? pn547_irq_thread : sec_nfc_irq_thread,
+					IRQF_ONESHOT | (info->pn547 ? IRQF_NO_AUTOEN : 0),
+					info->pn547 ? PN547_DRIVER_NAME : SEC_NFC_DRIVER_NAME,
+					info);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to request data IRQ\n");
 
@@ -503,8 +780,8 @@ static int sec_nfc_probe(struct i2c_client *client)
 	i2c_set_clientdata(client, info);
 	info->miscdev = (struct miscdevice) {
 		.minor = MISC_DYNAMIC_MINOR,
-		.name = SEC_NFC_DRIVER_NAME,
-		.fops = &sec_nfc_fops,
+		.name = info->pn547 ? PN547_DRIVER_NAME : SEC_NFC_DRIVER_NAME,
+		.fops = info->pn547 ? &pn547_fops : &sec_nfc_fops,
 		.parent = dev,
 	};
 
@@ -529,7 +806,10 @@ static void sec_nfc_remove(struct i2c_client *client)
 
 	misc_deregister(&info->miscdev);
 	mutex_lock(&info->mutex);
-	sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
+	if (info->pn547)
+		pn547_set_power(info, PN547_POWER_OFF);
+	else
+		sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
 	info->removed = true;
 	wake_up_interruptible(&info->read_wait);
 	mutex_unlock(&info->mutex);
@@ -551,6 +831,7 @@ static DEFINE_SIMPLE_DEV_PM_OPS(sec_nfc_pm_ops, sec_nfc_suspend, NULL);
 
 static const struct of_device_id sec_nfc_of_match[] = {
 	{ .compatible = "samsung,sec-nfc" },
+	{ .compatible = "nxp,pn547-android", .data = &pn547_fops },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sec_nfc_of_match);
