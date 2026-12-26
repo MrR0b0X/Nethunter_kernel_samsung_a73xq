@@ -18,13 +18,16 @@
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/iio/consumer.h>
+#include <linux/leds.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
 #include <linux/workqueue.h>
@@ -53,6 +56,7 @@
 #define SM5714_CHG_OP_MODE_SUSPEND	0x0
 #define SM5714_CHG_OP_MODE_CHG_ON_VBUS	0x5
 #define SM5714_CHG_OP_MODE_USB_OTG	0x7
+#define SM5714_CHG_OP_MODE_FLASH_BOOST	0x8
 #define SM5714_CHG_REG_VBUSCNTL		0x15
 #define SM5714_CHG_VBUSCNTL_LIMIT	GENMASK(6, 0)
 #define SM5714_CHG_REG_CHGCNTL2		0x18	/* fast charge current */
@@ -75,6 +79,11 @@
 #define SM5714_CHG_BSTCNTL1_VOUT		GENMASK(3, 0)
 #define SM5714_CHG_BST_900MA		0x1
 #define SM5714_CHG_BST_5100MV		0x6
+#define SM5714_CHG_REG_FLEDCNTL1		0x41
+#define SM5714_CHG_FLED_MODE		GENMASK(1, 0)
+#define SM5714_CHG_FLED_MODE_PINS	0x3
+#define SM5714_CHG_REG_FLEDCNTL2		0x42
+#define SM5714_CHG_TORCH_CURRENT		GENMASK(6, 4)
 #define SM5714_CHG_REG_CHGCNTL11	0x46
 #define SM5714_CHG_CHGCNTL11_AICL_TH	GENMASK(7, 6)
 #define SM5714_CHG_AICL_TH_4500MV	0x2
@@ -82,13 +91,24 @@
 #define SM5714_CHG_DEVICEID_VENDOR	GENMASK(2, 0)
 
 #define SM5714_MUIC_ADDRESS		0x25
+#define SM5714_MUIC_INT2		0x02
+#define SM5714_MUIC_VBUS_UPDATE		BIT(2)
+#define SM5714_MUIC_INTMASK2		0x04
 #define SM5714_MUIC_CNTL		0x05
 #define SM5714_MUIC_CNTL_BC12OFF		BIT(1)
 #define SM5714_MUIC_MANUAL_SW		0x06
 #define SM5714_MUIC_SW_MANUAL		BIT(7)
 #define SM5714_MUIC_SW_PATH		GENMASK(5, 0)
 #define SM5714_MUIC_SW_USB		0x09
+#define SM5714_MUIC_AFC_CNTL		0x09
+#define SM5714_MUIC_AFC_VBUS_READ	BIT(3)
+#define SM5714_MUIC_VBUS_VOLTAGE		0x0c
 #define SM5714_OTG_SETTLE_MS		1000
+#define SM5714_TORCH_MIN_UA		50000
+#define SM5714_TORCH_STEP_UA		25000
+#define SM5714_TORCH_MAX_UA		225000
+#define SM5714_TORCH_MAX_VBUS_MV		5500
+#define SM5714_TORCH_POLL_MS		1000
 
 /*
  * Limits for a USB port (SEC_BATTERY_CABLE_USB, cable-info current_group_12
@@ -131,6 +151,13 @@ struct sm5714_chg {
 	struct iio_channel *charger_temp;
 	struct delayed_work poll_work;
 	struct mutex lock;
+	struct led_classdev torch;
+	struct gpio_desc *torch_gpio;
+	unsigned int torch_step;
+	u8 torch_saved_mode;
+	u8 torch_saved_boost;
+	bool torch_restore;
+	bool stopping;
 
 	/* Limits from monitored-battery, 0 if none */
 	int float_uv;
@@ -473,6 +500,178 @@ static int sm5714_chg_disable(struct sm5714_chg *chg)
 	return 0;
 }
 
+/* Start a fresh VBUS conversion without changing the active AFC contract. */
+static int sm5714_muic_vbus_mv(struct sm5714_chg *chg)
+{
+	struct regmap *map = chg->muic;
+	unsigned int mask, irq, voltage = 0;
+	int ret, stop, restore;
+
+	ret = regmap_read(map, SM5714_MUIC_INTMASK2, &mask);
+	if (ret)
+		return ret;
+	ret = regmap_set_bits(map, SM5714_MUIC_INTMASK2, SM5714_MUIC_VBUS_UPDATE);
+	if (!ret)
+		ret = regmap_clear_bits(map, SM5714_MUIC_AFC_CNTL, SM5714_MUIC_AFC_VBUS_READ);
+	if (!ret)
+		ret = regmap_read(map, SM5714_MUIC_INT2, &irq);
+	if (!ret)
+		ret = regmap_set_bits(map, SM5714_MUIC_AFC_CNTL, SM5714_MUIC_AFC_VBUS_READ);
+	if (!ret)
+		ret = regmap_read_poll_timeout(map, SM5714_MUIC_INT2, irq,
+					       irq & SM5714_MUIC_VBUS_UPDATE, 5000, 25000);
+	if (!ret)
+		ret = regmap_read(map, SM5714_MUIC_VBUS_VOLTAGE, &voltage);
+
+	stop = regmap_clear_bits(map, SM5714_MUIC_AFC_CNTL, SM5714_MUIC_AFC_VBUS_READ);
+	restore = regmap_write(map, SM5714_MUIC_INTMASK2, mask);
+	return ret ?: stop ?: restore ?: (int)voltage * 100;
+}
+
+/* Caller holds chg->lock. Restore the state from before flash boost. */
+static int sm5714_torch_restore(struct sm5714_chg *chg)
+{
+	int ret;
+
+	if (!chg->torch_restore)
+		return 0;
+
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+				 SM5714_CHG_CNTL2_OP_MODE, chg->torch_saved_mode);
+	if (!ret)
+		ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_BSTCNTL1,
+					 SM5714_CHG_BSTCNTL1_VOUT, chg->torch_saved_boost);
+	if (!ret)
+		chg->torch_restore = false;
+	return ret;
+}
+
+static int sm5714_torch_off(struct sm5714_chg *chg)
+{
+	int ret, restore;
+
+	if (!chg->torch_gpio)
+		return 0;
+
+	gpiod_set_value_cansleep(chg->torch_gpio, 0);
+	chg->torch_step = 0;
+	ret = regmap_clear_bits(chg->regmap, SM5714_CHG_REG_FLEDCNTL1, SM5714_CHG_FLED_MODE);
+	restore = sm5714_torch_restore(chg);
+	return ret ?: restore;
+}
+
+static int sm5714_torch_prepare(struct sm5714_chg *chg, bool vbus)
+{
+	int ret, mv;
+	u8 mode;
+
+	if (vbus) {
+		mv = sm5714_muic_vbus_mv(chg);
+		if (mv < 0)
+			return mv;
+		if (!mv || mv > SM5714_TORCH_MAX_VBUS_MV)
+			return -ERANGE;
+		return sm5714_torch_restore(chg);
+	}
+
+	if (chg->torch_restore)
+		return 0;
+
+	ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_CNTL2, SM5714_CHG_CNTL2_OP_MODE, &mode);
+	if (ret)
+		return ret;
+	if (mode != SM5714_CHG_OP_MODE_CHG_ON_VBUS && mode != SM5714_CHG_OP_MODE_SUSPEND)
+		return -EBUSY;
+	chg->torch_saved_mode = mode;
+	ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_BSTCNTL1,
+				   SM5714_CHG_BSTCNTL1_VOUT, &chg->torch_saved_boost);
+	if (ret)
+		return ret;
+
+	chg->torch_restore = true;
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_BSTCNTL1,
+				 SM5714_CHG_BSTCNTL1_VOUT, SM5714_CHG_BST_5100MV);
+	if (!ret)
+		ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+					 SM5714_CHG_CNTL2_OP_MODE, SM5714_CHG_OP_MODE_USB_OTG);
+	if (ret)
+		return ret;
+
+	/* The stock FLED driver starts the boost in OTG mode for 2 ms. */
+	usleep_range(2000, 3000);
+	return regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+				  SM5714_CHG_CNTL2_OP_MODE, SM5714_CHG_OP_MODE_FLASH_BOOST);
+}
+
+static int sm5714_torch_apply(struct sm5714_chg *chg, unsigned int step, bool vbus)
+{
+	unsigned int mode, attempt;
+	int ret;
+
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_FLEDCNTL2,
+				 SM5714_CHG_TORCH_CURRENT,
+				 FIELD_PREP(SM5714_CHG_TORCH_CURRENT, step - 1));
+	if (ret)
+		return ret;
+
+	ret = sm5714_torch_prepare(chg, vbus);
+	if (ret)
+		return ret;
+
+	/* The chip sometimes needs another mode write after a current change. */
+	for (attempt = 0; attempt < 3; attempt++) {
+		gpiod_set_value_cansleep(chg->torch_gpio, 0);
+		usleep_range(2000, 3000);
+		ret = regmap_write_bits(chg->regmap, SM5714_CHG_REG_FLEDCNTL1,
+					SM5714_CHG_FLED_MODE, SM5714_CHG_FLED_MODE_PINS);
+		if (ret)
+			return ret;
+		gpiod_set_value_cansleep(chg->torch_gpio, 1);
+		usleep_range(5000, 6000);
+		ret = regmap_read(chg->regmap, SM5714_CHG_REG_FLEDCNTL1, &mode);
+		if (ret)
+			return ret;
+		if (FIELD_GET(SM5714_CHG_FLED_MODE, mode) == SM5714_CHG_FLED_MODE_PINS) {
+			chg->torch_step = step;
+			return 0;
+		}
+	}
+	return -EIO;
+}
+
+static int sm5714_torch_set(struct led_classdev *led, enum led_brightness step)
+{
+	struct sm5714_chg *chg = container_of(led, struct sm5714_chg, torch);
+	u8 status;
+	int ret;
+
+	guard(mutex)(&chg->lock);
+	if (!step)
+		return sm5714_torch_off(chg);
+	if (chg->stopping || chg->otg_restore || chg->otg_settled ||
+	    (chg->torch_restore && !chg->torch_step))
+		return -EBUSY;
+
+	ret = sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &status);
+	if (!ret)
+		ret = status & SM5714_CHG_STATUS1_VBUSOVP ? -ERANGE :
+		      sm5714_torch_apply(chg, step, sm5714_chg_has_input(chg, status));
+	if (ret)
+		sm5714_torch_off(chg);
+	if (!ret || chg->torch_restore)
+		mod_delayed_work(system_wq, &chg->poll_work,
+				 msecs_to_jiffies(SM5714_TORCH_POLL_MS));
+	return ret;
+}
+
+static enum led_brightness sm5714_torch_get(struct led_classdev *led)
+{
+	struct sm5714_chg *chg = container_of(led, struct sm5714_chg, torch);
+
+	guard(mutex)(&chg->lock);
+	return chg->torch_step;
+}
+
 /* Caller holds chg->lock. Switch off the boost before restoring the USB path. */
 static int sm5714_otg_off(struct sm5714_chg *chg)
 {
@@ -510,7 +709,7 @@ static int sm5714_otg_enable(struct regulator_dev *rdev)
 	int ret;
 
 	guard(mutex)(&chg->lock);
-	if (chg->otg_restore)
+	if (chg->otg_restore || chg->torch_step || chg->torch_restore || chg->stopping)
 		return -EBUSY;
 	ret = regmap_read(chg->regmap, SM5714_CHG_REG_STATUS1, &status);
 	if (ret)
@@ -600,26 +799,83 @@ static const struct regulator_desc sm5714_otg_desc = {
 	.enable_time = 5000,
 };
 
+static int sm5714_muic_init(struct sm5714_chg *chg, struct i2c_client *client)
+{
+	struct regmap *map;
+	struct i2c_client *muic;
+
+	if (chg->muic)
+		return 0;
+	muic = devm_i2c_new_dummy_device(chg->dev, client->adapter, SM5714_MUIC_ADDRESS);
+	if (IS_ERR(muic))
+		return PTR_ERR(muic);
+	map = devm_regmap_init_i2c(muic, &sm5714_chg_regmap_config);
+	if (IS_ERR(map))
+		return PTR_ERR(map);
+	chg->muic = map;
+	return 0;
+}
+
 static int sm5714_otg_register(struct sm5714_chg *chg, struct i2c_client *client)
 {
 	struct regulator_config cfg = { .dev = chg->dev, .driver_data = chg };
 	struct device_node *node;
 	struct regulator_dev *rdev;
-	struct i2c_client *muic;
+	int ret;
 
 	node = of_get_available_child_by_name(client->dev.of_node, "usb-otg-vbus");
 	if (!node)
 		return 0;
 	of_node_put(node);
-	muic = devm_i2c_new_dummy_device(chg->dev, client->adapter, SM5714_MUIC_ADDRESS);
-	if (IS_ERR(muic))
-		return PTR_ERR(muic);
-	chg->muic = devm_regmap_init_i2c(muic, &sm5714_chg_regmap_config);
-	if (IS_ERR(chg->muic))
-		return PTR_ERR(chg->muic);
+	ret = sm5714_muic_init(chg, client);
+	if (ret)
+		return ret;
 
 	rdev = devm_regulator_register(chg->dev, &sm5714_otg_desc, &cfg);
 	return PTR_ERR_OR_ZERO(rdev);
+}
+
+static int sm5714_torch_register(struct sm5714_chg *chg, struct i2c_client *client)
+{
+	struct fwnode_handle *node __free(fwnode_handle) = NULL;
+	struct led_init_data init = {};
+	struct gpio_desc *flash, *torch;
+	u32 max_ua;
+	int ret;
+
+	if (!IS_REACHABLE(CONFIG_LEDS_CLASS))
+		return 0;
+	node = device_get_named_child_node(chg->dev, "led");
+	if (!node || !fwnode_device_is_available(node))
+		return 0;
+
+	ret = fwnode_property_read_u32(node, "led-max-microamp", &max_ua);
+	if (ret || max_ua < SM5714_TORCH_MIN_UA || max_ua > SM5714_TORCH_MAX_UA)
+		return ret ?: -EINVAL;
+
+	flash = devm_fwnode_gpiod_get(chg->dev, node, "flash", GPIOD_OUT_LOW, "flash-en");
+	if (IS_ERR(flash))
+		return PTR_ERR(flash);
+	torch = devm_fwnode_gpiod_get(chg->dev, node, "torch", GPIOD_OUT_LOW, "torch-en");
+	if (IS_ERR(torch))
+		return PTR_ERR(torch);
+	ret = sm5714_muic_init(chg, client);
+	if (ret)
+		return ret;
+
+	chg->torch_gpio = torch;
+	ret = sm5714_torch_off(chg);
+	if (ret)
+		return ret;
+
+	chg->torch.flags = LED_CORE_SUSPENDRESUME;
+	chg->torch.max_brightness = (max_ua - SM5714_TORCH_MIN_UA) / SM5714_TORCH_STEP_UA + 1;
+	chg->torch.brightness_set_blocking = sm5714_torch_set;
+	chg->torch.brightness_get = sm5714_torch_get;
+	init.fwnode = node;
+	init.devicename = "sm5714";
+	init.default_label = "torch";
+	return devm_led_classdev_register_ext(chg->dev, &chg->torch, &init);
 }
 
 static bool sm5714_chg_update_temp(struct sm5714_chg *chg)
@@ -654,7 +910,7 @@ static void sm5714_chg_manage(struct sm5714_chg *chg, bool vbus,
 	bool want;
 	int ret;
 
-	if (!chg->managed)
+	if (!chg->managed || chg->torch_restore)
 		return;
 
 	want = chg->behaviour_auto && vbus && chg->float_uv &&
@@ -696,8 +952,14 @@ static void sm5714_chg_poll(struct work_struct *work)
 	bool changed = false;
 	unsigned int interval = SM5714_CHG_POLL_MS;
 	u8 st1, st2, st3;
+	bool vbus;
+	int ret;
 
 	mutex_lock(&chg->lock);
+	if (chg->stopping) {
+		mutex_unlock(&chg->lock);
+		return;
+	}
 
 	if (chg->otg && !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3) &&
 	    (st3 & SM5714_CHG_STATUS3_OTGFAIL))
@@ -708,18 +970,30 @@ static void sm5714_chg_poll(struct work_struct *work)
 		interval = SM5714_OTG_SETTLE_MS;
 	if (chg->otg_settled && time_after_eq(jiffies, chg->otg_settled))
 		chg->otg_settled = 0;
+	if (chg->torch_step || chg->torch_restore)
+		interval = SM5714_TORCH_POLL_MS;
 
 	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS1, &st1) &&
 	    !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS2, &st2)) {
-		if (!sm5714_chg_has_input(chg, st1))
+		vbus = sm5714_chg_has_input(chg, st1);
+		if (!vbus)
 			st1 &= ~SM5714_CHG_STATUS1_VBUSPOK;
 		changed = st1 != chg->last_status1 || st2 != chg->last_status2;
 		chg->last_status1 = st1;
 		chg->last_status2 = st2;
+		if (chg->torch_step) {
+			ret = (st1 & SM5714_CHG_STATUS1_VBUSOVP) ? -ERANGE :
+			      sm5714_torch_prepare(chg, vbus);
+			if (ret)
+				sm5714_torch_off(chg);
+		} else if (chg->torch_restore) {
+			sm5714_torch_restore(chg);
+		}
 
-		sm5714_chg_manage(chg, st1 & SM5714_CHG_STATUS1_VBUSPOK,
-				  st2 & SM5714_CHG_STATUS2_WDTMROFF);
+		sm5714_chg_manage(chg, vbus, st2 & SM5714_CHG_STATUS2_WDTMROFF);
 	} else {
+		if (chg->torch_step || chg->torch_restore)
+			sm5714_torch_off(chg);
 		sm5714_chg_manage(chg, false, false);
 	}
 
@@ -916,9 +1190,12 @@ static void sm5714_chg_cancel_work(void *data)
 {
 	struct sm5714_chg *chg = data;
 
+	scoped_guard(mutex, &chg->lock) {
+		chg->stopping = true;
+		sm5714_torch_off(chg);
+		sm5714_otg_off(chg);
+	}
 	cancel_delayed_work_sync(&chg->poll_work);
-	guard(mutex)(&chg->lock);
-	sm5714_otg_off(chg);
 }
 
 static int sm5714_chg_probe(struct i2c_client *client)
@@ -989,6 +1266,11 @@ static int sm5714_chg_probe(struct i2c_client *client)
 	ret = sm5714_otg_register(chg, client);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register OTG VBUS\n");
+	ret = sm5714_torch_register(chg, client);
+	if (ret == -EPROBE_DEFER)
+		return ret;
+	if (ret)
+		dev_warn(dev, "failed to register torch: %d\n", ret);
 
 	ret = devm_add_action_or_reset(dev, sm5714_chg_cancel_work, chg);
 	if (ret)
@@ -1003,10 +1285,9 @@ static void sm5714_chg_shutdown(struct i2c_client *client)
 {
 	struct sm5714_chg *chg = i2c_get_clientdata(client);
 
-	cancel_delayed_work_sync(&chg->poll_work);
+	sm5714_chg_cancel_work(chg);
 
 	mutex_lock(&chg->lock);
-	sm5714_otg_off(chg);
 	if (chg->managed) {
 		/* Downstream sm5714_charger_shutdown() */
 		regmap_clear_bits(chg->regmap, SM5714_CHG_REG_CNTL1,
