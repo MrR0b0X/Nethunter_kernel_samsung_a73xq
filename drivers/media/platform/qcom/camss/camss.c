@@ -4745,13 +4745,15 @@ static const struct parent_dev_ops vfe_parent_dev_ops = {
  *
  * Return 0 on success or a negative error code on failure
  */
-static int camss_parse_endpoint_node(struct device *dev,
+static int camss_parse_endpoint_node(struct camss *camss,
 				     struct fwnode_handle *ep,
 				     struct camss_async_subdev *csd)
 {
+	struct device *dev = camss->dev;
 	struct csiphy_lanes_cfg *lncfg = &csd->interface.csi2.lane_cfg;
 	struct v4l2_mbus_config_mipi_csi2 *mipi_csi2;
 	struct v4l2_fwnode_endpoint vep = { { 0 } };
+	bool cphy;
 	unsigned int i;
 	int ret;
 
@@ -4759,21 +4761,31 @@ static int camss_parse_endpoint_node(struct device *dev,
 	if (ret)
 		return ret;
 
-	/*
-	 * Most SoCs support both D-PHY and C-PHY standards, but currently only
-	 * D-PHY is supported in the driver.
-	 */
-	if (vep.bus_type != V4L2_MBUS_CSI2_DPHY) {
+	cphy = vep.bus_type == V4L2_MBUS_CSI2_CPHY;
+	if (vep.bus_type != V4L2_MBUS_CSI2_DPHY &&
+	    !(cphy && camss->res->version == CAMSS_7280)) {
 		dev_err(dev, "Unsupported bus type %d\n", vep.bus_type);
 		return -EINVAL;
 	}
 
 	csd->interface.csiphy_id = vep.base.port;
+	csd->interface.csi2.bus_type = vep.bus_type;
 
 	mipi_csi2 = &vep.bus.mipi_csi2;
-	lncfg->clk.pos = mipi_csi2->clock_lane;
-	lncfg->clk.pol = mipi_csi2->lane_polarities[0];
 	lncfg->num_data = mipi_csi2->num_data_lanes;
+	if (cphy) {
+		if (!lncfg->num_data || lncfg->num_data > CAMSS_SC7280_CPHY_TRIOS)
+			return dev_err_probe(dev, -EINVAL, "Invalid number of C-PHY trios\n");
+		for (i = 0; i < lncfg->num_data; i++)
+			if (mipi_csi2->data_lanes[i] >= CAMSS_SC7280_CPHY_TRIOS ||
+			    mipi_csi2->line_orders[i] != V4L2_MBUS_CSI2_CPHY_LINE_ORDER_ABC ||
+			    mipi_csi2->lane_polarities[i + 1])
+				return dev_err_probe(dev, -EINVAL,
+						     "Unsupported C-PHY trio wiring\n");
+	} else {
+		lncfg->clk.pos = mipi_csi2->clock_lane;
+		lncfg->clk.pol = mipi_csi2->lane_polarities[0];
+	}
 
 	lncfg->data = devm_kcalloc(dev,
 				   lncfg->num_data, sizeof(*lncfg->data),
@@ -4811,7 +4823,7 @@ static int camss_parse_ports(struct camss *camss)
 			goto err_cleanup;
 		}
 
-		ret = camss_parse_endpoint_node(dev, ep, csd);
+		ret = camss_parse_endpoint_node(camss, ep, csd);
 		if (ret < 0)
 			goto err_cleanup;
 	}

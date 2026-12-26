@@ -12,6 +12,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -130,6 +131,33 @@ static u8 csiphy_get_bpp(const struct csiphy_format_info *formats,
 	return formats[0].bpp;
 }
 
+static bool __printf(2, 3)
+csiphy_match_clock_name(const char *clock_name, const char *format, ...)
+{
+	char name[16]; /* csiphyXXX_timer\0 */
+	va_list args;
+
+	va_start(args, format);
+	vsnprintf(name, sizeof(name), format, args);
+	va_end(args);
+
+	return !strcmp(clock_name, name);
+}
+
+static s64 csiphy_get_link_freq(struct csiphy_device *csiphy)
+{
+	struct csiphy_csi2_cfg *csi2 = csiphy->cfg.csi2;
+	u8 bpp;
+
+	/* C-PHY reports a symbol rate. Do not estimate it using D-PHY DDR. */
+	if (csi2->bus_type == V4L2_MBUS_CSI2_CPHY)
+		return camss_get_link_freq(&csiphy->subdev.entity, 0, 0);
+
+	bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
+			     csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
+	return camss_get_link_freq(&csiphy->subdev.entity, bpp, csi2->lane_cfg.num_data);
+}
+
 /*
  * csiphy_set_clock_rates - Calculate and set clock rates on CSIPHY module
  * @csiphy: CSIPHY device
@@ -137,15 +165,12 @@ static u8 csiphy_get_bpp(const struct csiphy_format_info *formats,
 static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 {
 	struct device *dev = csiphy->camss->dev;
+	bool cphy = csiphy->cfg.csi2->bus_type == V4L2_MBUS_CSI2_CPHY;
 	s64 link_freq;
 	int i, j;
 	int ret;
 
-	u8 bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
-				csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
-	u8 num_lanes = csiphy->cfg.csi2->lane_cfg.num_data;
-
-	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes);
+	link_freq = csiphy_get_link_freq(csiphy);
 	if (link_freq < 0)
 		link_freq  = 0;
 
@@ -153,10 +178,16 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 		struct camss_clock *clock = &csiphy->clock[i];
 
 		if (csiphy->rate_set[i]) {
-			u64 min_rate = link_freq / 4;
+			/* SC7280 votes for 1/32 of the C-PHY bit rate (16/7 bits per symbol). */
+			u64 min_rate = div_u64(link_freq, cphy ? 14 : 4);
 			long round_rate;
 
-			camss_add_clock_margin(&min_rate);
+			/* The SC7280 C-PHY timer stays at the 300 MHz board rate. */
+			if (cphy && csiphy_match_clock_name(clock->name, "csiphy%d_timer",
+							    csiphy->id))
+				min_rate = 0;
+			else
+				camss_add_clock_margin(&min_rate);
 
 			for (j = 0; j < clock->nfreqs; j++)
 				if (min_rate < clock->freq[j])
@@ -267,18 +298,18 @@ static int csiphy_stream_on(struct csiphy_device *csiphy)
 	struct csiphy_config *cfg = &csiphy->cfg;
 	s64 link_freq;
 	u8 lane_mask = csiphy->res->hw_ops->get_lane_mask(&cfg->csi2->lane_cfg);
-	u8 bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
-				csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
-	u8 num_lanes = csiphy->cfg.csi2->lane_cfg.num_data;
 	u8 val;
 
-	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes);
+	link_freq = csiphy_get_link_freq(csiphy);
 
 	if (link_freq < 0) {
 		dev_err(csiphy->camss->dev,
 			"Cannot get CSI2 transmitter's link frequency\n");
 		return -EINVAL;
 	}
+	if (cfg->csi2->bus_type == V4L2_MBUS_CSI2_CPHY &&
+	    link_freq > CAMSS_SC7280_CPHY_MAX_SYMBOL_RATE)
+		return -ERANGE;
 
 	if (csiphy->base_clk_mux) {
 		val = readl_relaxed(csiphy->base_clk_mux);
@@ -556,19 +587,6 @@ static int csiphy_init_formats(struct v4l2_subdev *sd,
 	};
 
 	return csiphy_set_format(sd, fh ? fh->state : NULL, &format);
-}
-
-static bool __printf(2, 3)
-csiphy_match_clock_name(const char *clock_name, const char *format, ...)
-{
-	char name[16]; /* csiphyXXX_timer\0 */
-	va_list args;
-
-	va_start(args, format);
-	vsnprintf(name, sizeof(name), format, args);
-	va_end(args);
-
-	return !strcmp(clock_name, name);
 }
 
 /*
