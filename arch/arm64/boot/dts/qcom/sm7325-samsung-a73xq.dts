@@ -16,6 +16,7 @@
 #include "pm8350c.dtsi"
 #include "pmk8350.dtsi"
 #include "sm7325-samsung-a73xq-camera.dtsi"
+#include "sm7325-samsung-modem.dtsi"
 
 / {
 	model = "Samsung Galaxy A73 5G";
@@ -100,11 +101,6 @@
 	};
 
 	reserved-memory {
-		a73_ipa_gsi_mem: ipa-gsi@8b710000 {
-			reg = <0x0 0x8b710000 0x0 0xa000>;
-			no-map;
-		};
-
 		dummy@9c700000 {
 			reg = <0x0 0x9c700000 0x0 0x00100000>;
 			no-map;
@@ -623,13 +619,6 @@
 	};
 };
 
-&ipa {
-	firmware-name = "yupik_ipa_fws.mdt";
-	memory-region = <&a73_ipa_gsi_mem>;
-
-	status = "okay";
-};
-
 &lpass_audiocc {
 	compatible = "qcom,qcm6490-lpassaudiocc";
 	/delete-property/ power-domains;
@@ -753,12 +742,6 @@
 };
 
 &remoteproc_cdsp {
-	status = "okay";
-};
-
-&remoteproc_mpss {
-	firmware-name = "modem.mdt";
-
 	status = "okay";
 };
 
