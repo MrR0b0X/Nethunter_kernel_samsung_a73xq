@@ -3,6 +3,7 @@
 
 #include "sm7325-samsung-a52s-m52-common.dtsi"
 #include "sm7325-samsung-a52s-m52-audio.dtsi"
+#include "sm7325-samsung-a52s-a73-camera.dtsi"
 
 / {
 	model = "Samsung Galaxy A52s 5G";

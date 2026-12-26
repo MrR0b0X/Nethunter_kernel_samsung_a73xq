@@ -3,6 +3,8 @@
 #include <dt-bindings/clock/qcom,camcc-sc7280.h>
 #include <dt-bindings/media/video-interfaces.h>
 
+#include "sm7325-samsung-camera-pins.dtsi"
+
 / {
 	vreg_imx258_vana: regulator-imx258-vana {
 		compatible = "regulator-fixed";
@@ -29,36 +31,6 @@
 		gpio = <&tlmm 14 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 		startup-delay-us = <1000>;
-	};
-};
-
-&tlmm {
-	cam_mclk0_default: cam-mclk0-default-state {
-		pins = "gpio64";
-		function = "cam_mclk";
-		drive-strength = <2>;
-		bias-disable;
-	};
-
-	cam_mclk2_default: cam-mclk2-default-state {
-		pins = "gpio66";
-		function = "cam_mclk";
-		drive-strength = <2>;
-		bias-disable;
-	};
-
-	cam_mclk3_default: cam-mclk3-default-state {
-		pins = "gpio67";
-		function = "cam_mclk";
-		drive-strength = <2>;
-		bias-disable;
-	};
-
-	cam_mclk4_default: cam-mclk4-default-state {
-		pins = "gpio68";
-		function = "cam_mclk";
-		drive-strength = <2>;
-		bias-disable;
 	};
 };
 

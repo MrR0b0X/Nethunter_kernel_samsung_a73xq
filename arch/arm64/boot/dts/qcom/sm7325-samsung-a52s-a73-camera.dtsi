@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include <dt-bindings/clock/qcom,camcc-sc7280.h>
+#include <dt-bindings/media/video-interfaces.h>
+
+#include "sm7325-samsung-camera-pins.dtsi"
+
+/ {
+	vreg_gc5035_avdd: regulator-gc5035-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "gc5035_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 14 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+};
+
+&camss {
+	vdda-phy-supply = <&vreg_l10c>;
+	vdda-pll-supply = <&vreg_l6b>;
+	status = "okay";
+
+	ports {
+		port@1 {
+			csiphy1_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
+				remote-endpoint = <&gc5035_depth_ep>;
+			};
+		};
+
+		port@3 {
+			csiphy3_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
+				remote-endpoint = <&gc5035_ep>;
+			};
+		};
+	};
+};
+
+&cci1 {
+	status = "okay";
+};
+
+&cci1_i2c0 {
+	clock-frequency = <400000>;
+
+	camera@37 {
+		compatible = "galaxycore,gc5035";
+		reg = <0x37>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk1_default>;
+		pinctrl-names = "default";
+
+		avdd-supply = <&vreg_gc5035_avdd>;
+		dovdd-supply = <&camera_ldo3>;
+		dvdd-supply = <&camera_ldo4>;
+
+		rotation = <270>;
+		orientation = <1>;
+
+		port {
+			gc5035_depth_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <438000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+
+	camera@3f {
+		compatible = "galaxycore,gc5035";
+		reg = <0x3f>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk3_default>;
+		pinctrl-names = "default";
+
+		avdd-supply = <&vreg_gc5035_avdd>;
+		dovdd-supply = <&camera_ldo3>;
+		dvdd-supply = <&camera_ldo4>;
+
+		rotation = <270>;
+		orientation = <1>;
+
+		port {
+			gc5035_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <438000000>;
+				remote-endpoint = <&csiphy3_ep>;
+			};
+		};
+	};
+};
