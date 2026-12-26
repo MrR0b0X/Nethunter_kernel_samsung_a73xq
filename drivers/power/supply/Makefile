@@ -122,6 +122,7 @@ obj-$(CONFIG_CHARGER_SC2731)	+= sc2731_charger.o
 obj-$(CONFIG_FUEL_GAUGE_SC27XX)	+= sc27xx_fuel_gauge.o
 obj-$(CONFIG_FUEL_GAUGE_SM5714)	+= sm5714_fuel_gauge.o
 obj-$(CONFIG_CHARGER_SM5714)	+= sm5714_charger.o
+obj-$(CONFIG_CHARGER_S2MU106)	+= s2mu106_charger.o
 obj-$(CONFIG_FUEL_GAUGE_STC3117)       += stc3117_fuel_gauge.o
 obj-$(CONFIG_CHARGER_UCS1002)	+= ucs1002_power.o
 obj-$(CONFIG_CHARGER_BD71828)	+= bd71828-power.o

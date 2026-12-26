@@ -416,6 +416,16 @@
 	regulator-max-microvolt = <3300000>;
 };
 
+&i2c3 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	s2mu106_charger: charger@3d {
+		compatible = "samsung,s2mu106-charger";
+		reg = <0x3d>;
+	};
+};
+
 &i2c8 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -426,6 +436,7 @@
 		interrupts-extended = <&tlmm 60 IRQ_TYPE_EDGE_BOTH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&fg_alert>;
+		power-supplies = <&s2mu106_charger>;
 	};
 };
 

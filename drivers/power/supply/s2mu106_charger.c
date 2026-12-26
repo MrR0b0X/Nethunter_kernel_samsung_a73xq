@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Samsung S2MU106 switching charger status and programmed limits. */
+
+#include <linux/bitfield.h>
+#include <linux/devm-helpers.h>
+#include <linux/i2c.h>
+#include <linux/module.h>
+#include <linux/power_supply.h>
+
+#define S2MU106_STATUS0			0x0e
+#define S2MU106_CHGIN_STATUS		GENMASK(2, 0)
+#define S2MU106_STATUS1			0x0f
+#define S2MU106_CHARGE_FAULT		GENMASK(7, 4)
+#define S2MU106_CHARGE_DONE		BIT(0)
+#define S2MU106_STATUS3			0x11
+#define S2MU106_BAT_STATUS		GENMASK(3, 1)
+#define S2MU106_BAT_PRESENT		BIT(0)
+#define S2MU106_CTRL0			0x18
+#define S2MU106_CTRL0_MODE		GENMASK(3, 0)
+#define S2MU106_MODE_CHARGE		3
+#define S2MU106_CTRL1			0x19
+#define S2MU106_INPUT_CURRENT		GENMASK(6, 0)
+#define S2MU106_INPUT_MAX_CODE		0x76
+#define S2MU106_CTRL5			0x1d
+#define S2MU106_CHARGE_VOLTAGE		GENMASK(6, 0)
+#define S2MU106_CTRL7			0x1f
+#define S2MU106_CHARGE_CURRENT		GENMASK(5, 0)
+#define S2MU106_POLL_INTERVAL		(5 * HZ)
+
+struct s2mu106_charger {
+	struct i2c_client *client;
+	struct power_supply *psy;
+	struct delayed_work poll;
+	u8 last_state[3];
+};
+
+static int s2mu106_charger_online(struct i2c_client *client)
+{
+	int state = i2c_smbus_read_byte_data(client, S2MU106_STATUS0);
+
+	if (state < 0)
+		return state;
+	state = FIELD_GET(S2MU106_CHGIN_STATUS, state);
+	return state == 3 || state == 5;
+}
+
+static int s2mu106_charger_status(struct i2c_client *client)
+{
+	int mode, state;
+	int online = s2mu106_charger_online(client);
+
+	if (online < 0)
+		return online;
+	if (!online)
+		return POWER_SUPPLY_STATUS_DISCHARGING;
+	state = i2c_smbus_read_byte_data(client, S2MU106_STATUS1);
+	if (state < 0)
+		return state;
+	if (state & S2MU106_CHARGE_DONE)
+		return POWER_SUPPLY_STATUS_FULL;
+	mode = i2c_smbus_read_byte_data(client, S2MU106_CTRL0);
+	if (mode < 0)
+		return mode;
+	return FIELD_GET(S2MU106_CTRL0_MODE, mode) == S2MU106_MODE_CHARGE &&
+	       !FIELD_GET(S2MU106_CHARGE_FAULT, state) ?
+	       POWER_SUPPLY_STATUS_CHARGING : POWER_SUPPLY_STATUS_NOT_CHARGING;
+}
+
+static int s2mu106_charger_get_property(struct power_supply *psy,
+					enum power_supply_property prop,
+					union power_supply_propval *val)
+{
+	struct s2mu106_charger *chg = power_supply_get_drvdata(psy);
+	struct i2c_client *client = chg->client;
+	unsigned int state;
+	int ret;
+
+	switch (prop) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		ret = s2mu106_charger_online(client);
+		break;
+	case POWER_SUPPLY_PROP_STATUS:
+		ret = s2mu106_charger_status(client);
+		break;
+	case POWER_SUPPLY_PROP_PRESENT:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
+		if (ret >= 0)
+			ret = !!(ret & S2MU106_BAT_PRESENT);
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
+		if (ret < 0)
+			break;
+		state = FIELD_GET(S2MU106_BAT_STATUS, ret);
+		ret = state == 2 || state == 3 || state == 6 ?
+			POWER_SUPPLY_CHARGE_TYPE_FAST : POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
+		break;
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL1);
+		if (ret >= 0) {
+			state = min_t(unsigned int, FIELD_GET(S2MU106_INPUT_CURRENT, ret),
+				      S2MU106_INPUT_MAX_CODE);
+			ret = 50000 + 25000 * state;
+		}
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL7);
+		if (ret >= 0)
+			ret = (FIELD_GET(S2MU106_CHARGE_CURRENT, ret) + 1) * 50000;
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL5);
+		if (ret >= 0)
+			ret = 3900000 + 5000 * FIELD_GET(S2MU106_CHARGE_VOLTAGE, ret);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (ret < 0)
+		return ret;
+	val->intval = ret;
+	return 0;
+}
+
+static const enum power_supply_property s2mu106_charger_properties[] = {
+	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_PRESENT,
+	POWER_SUPPLY_PROP_CHARGE_TYPE,
+	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
+};
+
+static const struct power_supply_desc s2mu106_charger_desc = {
+	.name = "s2mu106-charger",
+	.type = POWER_SUPPLY_TYPE_USB,
+	.properties = s2mu106_charger_properties,
+	.num_properties = ARRAY_SIZE(s2mu106_charger_properties),
+	.get_property = s2mu106_charger_get_property,
+};
+
+static void s2mu106_charger_poll(struct work_struct *work)
+{
+	struct s2mu106_charger *chg = container_of(work, struct s2mu106_charger, poll.work);
+	int input, charge, battery;
+
+	input = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS0);
+	charge = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS1);
+	battery = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS3);
+	if (input >= 0 && charge >= 0 && battery >= 0 &&
+	    (input != chg->last_state[0] || charge != chg->last_state[1] ||
+	     battery != chg->last_state[2])) {
+		chg->last_state[0] = input;
+		chg->last_state[1] = charge;
+		chg->last_state[2] = battery;
+		power_supply_changed(chg->psy);
+	}
+	queue_delayed_work(system_freezable_wq, &chg->poll, S2MU106_POLL_INTERVAL);
+}
+
+static int s2mu106_charger_probe(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	struct power_supply_config config = { .fwnode = dev_fwnode(dev) };
+	struct s2mu106_charger *chg;
+	int ret;
+
+	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
+		return -EOPNOTSUPP;
+	ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS0);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "cannot read charger status\n");
+
+	chg = devm_kzalloc(dev, sizeof(*chg), GFP_KERNEL);
+	if (!chg)
+		return -ENOMEM;
+	chg->client = client;
+	config.drv_data = chg;
+	chg->psy = devm_power_supply_register(dev, &s2mu106_charger_desc, &config);
+	if (IS_ERR(chg->psy))
+		return dev_err_probe(dev, PTR_ERR(chg->psy), "cannot register charger\n");
+	ret = devm_delayed_work_autocancel(dev, &chg->poll, s2mu106_charger_poll);
+	if (ret)
+		return ret;
+	queue_delayed_work(system_freezable_wq, &chg->poll, 0);
+	return 0;
+}
+
+static const struct of_device_id s2mu106_charger_of_match[] = {
+	{ .compatible = "samsung,s2mu106-charger" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, s2mu106_charger_of_match);
+
+static struct i2c_driver s2mu106_charger_driver = {
+	.driver = {
+		.name = "s2mu106-charger",
+		.of_match_table = s2mu106_charger_of_match,
+	},
+	.probe = s2mu106_charger_probe,
+};
+module_i2c_driver(s2mu106_charger_driver);
+
+MODULE_DESCRIPTION("Samsung S2MU106 charger status driver");
+MODULE_LICENSE("GPL");

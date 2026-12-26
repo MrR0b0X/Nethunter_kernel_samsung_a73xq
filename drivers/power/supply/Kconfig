@@ -1060,6 +1060,13 @@ config CHARGER_SM5714
 	  using the battery and charger thermistors. Provide the USB OTG
 	  VBUS regulator on boards that describe it.
 
+config CHARGER_S2MU106
+	tristate "Samsung S2MU106 USB charger"
+	depends on I2C
+	help
+	  Report the status and programmed limits of the Samsung S2MU106
+	  switching charger through the power supply class.
+
 config FUEL_GAUGE_SM5714
 	tristate "Silicon Mitus SM5714 fuel gauge"
 	depends on I2C
