@@ -5,6 +5,7 @@
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interconnect/qcom,sc7280.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/power/qcom,rpmhpd.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/sound/qcom,q6asm.h>
@@ -432,6 +433,21 @@
 		compatible = "samsung,s2mu106-charger";
 		reg = <0x3d>;
 	};
+
+	led-controller@74 {
+		compatible = "samsung,s2mu106-fled";
+		reg = <0x74>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_led_pins>;
+
+		led {
+			color = <LED_COLOR_ID_WHITE>;
+			function = LED_FUNCTION_TORCH;
+			led-max-microamp = <300000>;
+			flash-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
+			torch-gpios = <&tlmm 97 GPIO_ACTIVE_HIGH>;
+		};
+	};
 };
 
 &i2c8 {
@@ -631,6 +647,13 @@
 };
 
 &tlmm {
+	camera_led_pins: camera-led-state {
+		pins = "gpio96", "gpio97";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	camera_pmic_i2c_pins: camera-pmic-i2c-state {
 		pins = "gpio0", "gpio1";
 		function = "gpio";
