@@ -24,6 +24,22 @@
 		constant-charge-voltage-max-microvolt = <4380000>;
 	};
 
+	gpio-hall-sensor {
+		compatible = "gpio-keys";
+		label = "hall";
+		pinctrl-names = "default";
+		pinctrl-0 = <&hall_default>;
+
+		cover-switch {
+			label = "Flip cover";
+			gpios = <&tlmm 101 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_MACHINE_COVER>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+	};
+
 	secure-touch {
 		compatible = "samsung,ss_touch";
 		ss_touch,numbers = <1>;
@@ -133,6 +149,14 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	hall_default: hall-default-state {
+		pins = "gpio101";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-pull-up;
 	};
 
 	tsp_on: tsp-on-state {
