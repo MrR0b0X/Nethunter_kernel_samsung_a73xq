@@ -395,6 +395,12 @@
 	status = "okay";
 };
 
+&i2c0 {
+	status = "okay";
+
+	#include "sm7325-samsung-camera-pmic.dtsi"
+};
+
 &i2c3 {
 	clock-frequency = <400000>;
 	status = "okay";

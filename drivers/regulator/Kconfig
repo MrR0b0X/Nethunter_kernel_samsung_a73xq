@@ -1461,6 +1461,13 @@ config REGULATOR_S2MPA01
 	 This driver controls Samsung S2MPA01 voltage output regulator
 	 via I2C bus. S2MPA01 has 10 Bucks and 26 LDO outputs.
 
+config REGULATOR_S2MPB03
+	tristate "Samsung S2MPB03 camera regulator"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Support the seven LDOs of the Samsung S2MPB03 camera PMIC.
+
 config REGULATOR_S2MPS11
 	tristate "Samsung S2MPS11/13/14/15/S2MPU02/05 voltage regulator"
 	depends on MFD_SEC_CORE || COMPILE_TEST

@@ -28,6 +28,19 @@
 		wifi0 = &wifi;
 	};
 
+	camera_pmic_i2c: i2c-camera-pmic {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 0 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&camera_pmic_i2c_pins>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		#include "sm7325-samsung-camera-pmic.dtsi"
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 		pinctrl-0 = <&volume_up_default>;
@@ -384,6 +397,21 @@
 	firmware-name = "a660_zap.mdt";
 };
 
+&camera_ldo2 {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+};
+
+&camera_ldo5 {
+	regulator-min-microvolt = <2200000>;
+	regulator-max-microvolt = <2200000>;
+};
+
+&camera_ldo7 {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+};
+
 &i2c13 {
 	status = "okay";
 
@@ -567,6 +595,14 @@
 };
 
 &tlmm {
+	camera_pmic_i2c_pins: camera-pmic-i2c-state {
+		pins = "gpio0", "gpio1";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
 	panel_te: panel-te-state {
 		pins = "gpio80";
 		function = "mdp_vsync";
