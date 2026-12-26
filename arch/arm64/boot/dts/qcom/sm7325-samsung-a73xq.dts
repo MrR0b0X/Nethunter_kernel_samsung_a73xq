@@ -24,6 +24,14 @@
 	qcom,msm-id = <475 0x10000>, <515 0x10000>;
 	qcom,board-id = <34 0>;
 
+	fingerprint {
+		compatible = "goodix,gw9558x";
+		vdd-supply = <&vreg_l3c>;
+		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fingerprint_reset>;
+	};
+
 	chosen {
 		bootargs = "quiet noirqdebug";
 	};
@@ -284,6 +292,12 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1980000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l3c: ldo3 {
+			regulator-name = "pm8350c_l3";
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
 		};
 
 		vreg_l6c: ldo6 {
@@ -674,6 +688,13 @@
 };
 
 &tlmm {
+	fingerprint_reset: fingerprint-reset-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
 	camera_led_pins: camera-led-state {
 		pins = "gpio96", "gpio97";
 		function = "gpio";

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Samsung Galaxy A52s and M52 Egistec fingerprint sensor board controls.
- * Copyright (C) 2016, 2020 Samsung Electronics. All rights reserved.
+ * Samsung Galaxy A52s, M52 and A73 fingerprint sensor board controls.
+ * Copyright (C) 2016, 2018, 2020 Samsung Electronics. All rights reserved.
  *
- * Adapted from Samsung's ET7xx and ET5xx drivers, in its TrustZone configuration.
+ * Adapted from Samsung's ET7xx, ET5xx and GW9558X TrustZone drivers.
  * The trusted application retains ownership of the sensor's SPI bus.
  */
 
@@ -44,6 +44,19 @@
 #define INT_TRIGGER_CLOSE	0xa5
 #define INT_TRIGGER_ABORT	0xa8
 
+#define GF_IOC_MAGIC			'g'
+#define GF_IOC_INIT			_IOR(GF_IOC_MAGIC, 0, u8)
+#define GF_IOC_RESET			_IO(GF_IOC_MAGIC, 2)
+#define GF_IOC_ENABLE_SPI_CLK		_IOW(GF_IOC_MAGIC, 5, u32)
+#define GF_IOC_DISABLE_SPI_CLK		_IO(GF_IOC_MAGIC, 6)
+#define GF_IOC_ENABLE_POWER		_IO(GF_IOC_MAGIC, 7)
+#define GF_IOC_DISABLE_POWER		_IO(GF_IOC_MAGIC, 8)
+#define GF_IOC_GET_FW_INFO		_IOR(GF_IOC_MAGIC, 11, u8)
+#define GF_IOC_SET_SENSOR_TYPE		_IOW(GF_IOC_MAGIC, 18, u32)
+#define GF_IOC_POWER_CONTROL		_IOW(GF_IOC_MAGIC, 19, u32)
+#define GF_IOC_SPEEDUP			_IOW(GF_IOC_MAGIC, 20, u32)
+#define GF_MODEL_INFO			_IOR(GF_IOC_MAGIC, 23, u32)
+
 /* Layout of the legacy EGIS_IOC_MESSAGE(1) passed by the Samsung HAL. */
 struct egis_ioc_transfer {
 	__aligned_u64 tx_buf;
@@ -77,6 +90,7 @@ struct etspi_variant {
 	u32 spi_hz;
 	u8 orientation;
 	bool has_irq;
+	bool goodix;
 };
 
 struct etspi {
@@ -113,7 +127,10 @@ static int etspi_reset(struct etspi *sensor)
 	ret = gpiod_set_value_cansleep(sensor->reset, 1);
 	if (ret)
 		return ret;
-	usleep_range(1050, 1100);
+	if (sensor->variant->goodix)
+		usleep_range(3000, 3050);
+	else
+		usleep_range(1050, 1100);
 	ret = gpiod_set_value_cansleep(sensor->reset, 0);
 	if (!ret)
 		sensor->reset_count++;
@@ -125,6 +142,8 @@ static int etspi_power_off(struct etspi *sensor)
 	int pin_ret = 0, reset_ret, ret;
 
 	reset_ret = gpiod_set_value_cansleep(sensor->reset, 1);
+	if (sensor->variant->goodix)
+		usleep_range(11000, 11050);
 	ret = regulator_disable(sensor->supply);
 	if (!ret)
 		sensor->powered = false;
@@ -154,6 +173,8 @@ static int etspi_power(struct etspi *sensor, u32 on)
 		if (ret)
 			goto disable_regulator;
 		usleep_range(1600, 1650);
+	} else if (sensor->variant->goodix) {
+		usleep_range(11000, 11050);
 	} else {
 		usleep_range(2300, 2350);
 	}
@@ -162,7 +183,7 @@ static int etspi_power(struct etspi *sensor, u32 on)
 		goto disable_regulator;
 	if (sensor->pinctrl)
 		usleep_range(12000, 12050);
-	else
+	else if (!sensor->variant->goodix)
 		usleep_range(13100, 13200);
 	return 0;
 
@@ -241,20 +262,81 @@ static int etspi_copy_request(unsigned int cmd, void __user *arg,
 	return 0;
 }
 
+static void etspi_set_sensor_type(struct etspi *sensor, int type)
+{
+	if (type < -2)
+		type = -1;
+	if (type != -2 || sensor->sensor_type)
+		sensor->sensor_type = type;
+}
+
+static long gw9558_ioctl(struct etspi *sensor, unsigned int cmd, void __user *arg)
+{
+	u32 value;
+
+	switch (cmd) {
+	case GF_IOC_INIT:
+		return put_user(0, (u8 __user *)arg);
+	case GF_IOC_RESET:
+		return etspi_reset(sensor);
+	case GF_IOC_ENABLE_SPI_CLK:
+		if (get_user(value, (u32 __user *)arg))
+			return -EFAULT;
+		__pm_stay_awake(sensor->spi_wake);
+		return 0;
+	case GF_IOC_DISABLE_SPI_CLK:
+		__pm_relax(sensor->spi_wake);
+		return 0;
+	case GF_IOC_ENABLE_POWER:
+		return etspi_power(sensor, 1);
+	case GF_IOC_DISABLE_POWER:
+		return etspi_power(sensor, 0);
+	case GF_IOC_GET_FW_INFO:
+		return put_user(1, (u8 __user *)arg);
+	case GF_IOC_SET_SENSOR_TYPE:
+		if (get_user(value, (u32 __user *)arg))
+			return -EFAULT;
+		etspi_set_sensor_type(sensor, (s32)value);
+		return 0;
+	case GF_IOC_POWER_CONTROL:
+		if (get_user(value, (u32 __user *)arg))
+			return -EFAULT;
+		return etspi_power(sensor, value);
+	case GF_IOC_SPEEDUP:
+		return get_user(value, (u32 __user *)arg);
+	case GF_MODEL_INFO:
+		if (copy_to_user(arg, sensor->variant->model, sizeof(sensor->variant->model)))
+			return -EFAULT;
+		return 0;
+	case _IO(GF_IOC_MAGIC, 1):
+	case _IO(GF_IOC_MAGIC, 3):
+	case _IO(GF_IOC_MAGIC, 4):
+	case _IO(GF_IOC_MAGIC, 10):
+	case _IO(GF_IOC_MAGIC, 12):
+	case _IOW(GF_IOC_MAGIC, 21, u32):
+	case _IOR(GF_IOC_MAGIC, 22, u32):
+		return 0;
+	default:
+		return -ENOTTY;
+	}
+}
+
 static long etspi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct etspi *sensor = file->private_data;
 	struct egis_ioc_transfer request = {};
 	u8 __user *reply;
-	int type, ret;
-
-	ret = etspi_copy_request(cmd, (void __user *)arg, &request);
-	if (ret)
-		return ret;
+	int ret;
 
 	guard(mutex)(&sensor->lock);
 	if (sensor->removed)
 		return -ENODEV;
+	if (sensor->variant->goodix)
+		return gw9558_ioctl(sensor, cmd, (void __user *)arg);
+
+	ret = etspi_copy_request(cmd, (void __user *)arg, &request);
+	if (ret)
+		return ret;
 
 	switch (request.opcode) {
 	case FP_SENSOR_RESET:
@@ -275,11 +357,7 @@ static long etspi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		__pm_relax(sensor->spi_wake);
 		return 0;
 	case FP_SET_SENSOR_TYPE:
-		type = (s32)request.len;
-		if (type < -2)
-			type = -1;
-		if (type != -2 || sensor->sensor_type)
-			sensor->sensor_type = type;
+		etspi_set_sensor_type(sensor, (s32)request.len);
 		return 0;
 	case FP_MODEL_INFO:
 		if (sensor->variant->has_irq)
@@ -343,6 +421,20 @@ static int etspi_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+static ssize_t etspi_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
+{
+	struct etspi *sensor = file->private_data;
+
+	return sensor->variant->goodix ? -EFAULT : 0;
+}
+
+static ssize_t etspi_write(struct file *file, const char __user *buf, size_t count, loff_t *pos)
+{
+	struct etspi *sensor = file->private_data;
+
+	return sensor->variant->goodix ? -EFAULT : 0;
+}
+
 static __poll_t etspi_poll(struct file *file, poll_table *wait)
 {
 	struct etspi *sensor = file->private_data;
@@ -361,6 +453,8 @@ static const struct file_operations etspi_fops = {
 	.owner = THIS_MODULE,
 	.open = etspi_open,
 	.release = etspi_release,
+	.read = etspi_read,
+	.write = etspi_write,
 	.poll = etspi_poll,
 	.unlocked_ioctl = etspi_ioctl,
 	.compat_ioctl = compat_ptr_ioctl,
@@ -384,7 +478,9 @@ static ssize_t type_check_show(struct device *dev, struct device_attribute *attr
 
 static ssize_t vendor_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "EGISTEC\n");
+	struct etspi *sensor = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s\n", sensor->variant->goodix ? "GOODIX" : "EGISTEC");
 }
 
 static ssize_t name_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -543,7 +639,7 @@ static int etspi_probe(struct platform_device *pdev)
 		ret = PTR_ERR(sensor->supply);
 		goto free_sensor;
 	}
-	if (!sensor->variant->has_irq) {
+	if (!variant->has_irq && !variant->goodix) {
 		ret = regulator_set_load(sensor->supply, 100000);
 		if (ret)
 			goto free_sensor;
@@ -576,7 +672,7 @@ static int etspi_probe(struct platform_device *pdev)
 
 	sensor->misc = (struct miscdevice) {
 		.minor = MISC_DYNAMIC_MINOR,
-		.name = "esfp0",
+		.name = variant->goodix ? "goodix_fp" : "esfp0",
 		.fops = &etspi_fops,
 		.parent = dev,
 	};
@@ -632,12 +728,24 @@ static const struct etspi_variant et523 __maybe_unused = {
 	.has_irq = true,
 };
 
+static const struct etspi_variant gw9558 __maybe_unused = {
+	.chip = "GW9558",
+	.position = "10.38,0.00,9.10,9.10,14.80,14.80,12.00,12.00,5.00",
+	.rgb = "800,235,-1,EFEFEF,999999",
+	.model = "A736",
+	.spi_hz = 25000000,
+	.goodix = true,
+};
+
 static const struct of_device_id etspi_of_match[] = {
 #if IS_ENABLED(CONFIG_SENSORS_ET7XX)
 	{ .compatible = "etspi,et7xx", .data = &et713 },
 #endif
 #if IS_ENABLED(CONFIG_SENSORS_ET5XX)
 	{ .compatible = "etspi,et5xx", .data = &et523 },
+#endif
+#if IS_ENABLED(CONFIG_SENSORS_GW9558X)
+	{ .compatible = "goodix,gw9558x", .data = &gw9558 },
 #endif
 	{ }
 };
@@ -647,7 +755,7 @@ static struct platform_driver etspi_driver = {
 	.probe = etspi_probe,
 	.remove = etspi_remove,
 	.driver = {
-		.name = "etspi",
+		.name = "samsung-secure-fingerprint",
 		.of_match_table = etspi_of_match,
 	},
 };
@@ -673,5 +781,5 @@ static void __exit etspi_exit(void)
 }
 module_exit(etspi_exit);
 
-MODULE_DESCRIPTION("Egistec ET713 and ET523 secure fingerprint sensor controls");
+MODULE_DESCRIPTION("Samsung secure fingerprint sensor controls");
 MODULE_LICENSE("GPL");

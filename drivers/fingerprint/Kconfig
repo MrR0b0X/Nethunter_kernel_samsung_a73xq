@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-config SENSORS_EGIS
+config SENSORS_SAMSUNG_FP
 	tristate
 
 config SENSORS_ET7XX
 	tristate "Egistec ET713 secure fingerprint sensor controls"
 	depends on ARM64 && OF && GPIOLIB && REGULATOR && PM_SLEEP
-	select SENSORS_EGIS
+	select SENSORS_SAMSUNG_FP
 	help
 	  Provide the Samsung Galaxy A52s fingerprint HAL with the ET713
 	  power and reset controls. Sensor communication is owned by the
@@ -15,8 +15,18 @@ config SENSORS_ET7XX
 config SENSORS_ET5XX
 	tristate "Egistec ET523 secure fingerprint sensor controls"
 	depends on ARM64 && OF && GPIOLIB && PINCTRL && REGULATOR && PM_SLEEP
-	select SENSORS_EGIS
+	select SENSORS_SAMSUNG_FP
 	help
 	  Provide the Samsung Galaxy M52 fingerprint HAL with ET523 power,
 	  reset, and interrupt controls while the trusted application owns
 	  sensor communication.
+
+config SENSORS_GW9558X
+	tristate "Goodix GW9558 secure fingerprint sensor controls"
+	depends on ARM64 && OF && GPIOLIB && REGULATOR && PM_SLEEP
+	select SENSORS_SAMSUNG_FP
+	help
+	  Provide the Samsung Galaxy A73 fingerprint HAL with power and
+	  reset controls for the Goodix GW9558. Export the stock device
+	  name and sensor attributes expected by the Samsung HAL. The
+	  device's trusted application owns sensor communication.
