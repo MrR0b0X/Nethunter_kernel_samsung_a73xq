@@ -11,6 +11,8 @@
 #include "pm8350c.dtsi"
 #include "pmk8350.dtsi"
 
+/delete-node/ &adsp_mem;
+
 / {
 	chassis-type = "handset";
 	qcom,msm-id = <475 0x10000>, <515 0x10000>;
@@ -23,6 +25,11 @@
 	};
 
 	reserved-memory {
+		adsp_mem: adsp@84700000 {
+			reg = <0x0 0x84700000 0x0 0x04800000>;
+			no-map;
+		};
+
 		removed_mem: removed-region@c0000000 {
 			reg = <0x0 0xc0000000 0x0 0x5f00000>;
 			no-map;
@@ -474,6 +481,14 @@
 		bias-pull-down;
 		drive-strength = <2>;
 	};
+};
+
+&remoteproc_adsp {
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	status = "okay";
 };
 
 &remoteproc_wpss {

@@ -484,6 +484,14 @@
 	status = "okay";
 };
 
+&remoteproc_adsp {
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	status = "okay";
+};
+
 &remoteproc_wpss {
 	firmware-name = "wpss.mdt";
 
