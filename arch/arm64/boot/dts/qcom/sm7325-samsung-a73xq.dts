@@ -416,6 +416,14 @@
 	regulator-max-microvolt = <3300000>;
 };
 
+&gpi_dma0 {
+	status = "okay";
+};
+
+&gpi_dma1 {
+	status = "okay";
+};
+
 &i2c3 {
 	clock-frequency = <400000>;
 	status = "okay";
