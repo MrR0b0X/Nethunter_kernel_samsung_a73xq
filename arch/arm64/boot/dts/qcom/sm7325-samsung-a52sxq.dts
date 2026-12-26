@@ -30,6 +30,47 @@
 	};
 };
 
+&camss {
+	ports {
+		port@2 {
+			csiphy2_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&s5k3l6_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c0 {
+	camera@2d {
+		compatible = "samsung,s5k3l6";
+		reg = <0x2d>;
+		power-domains = <&camcc CAM_CC_TITAN_TOP_GDSC>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 77 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk2_default>;
+		pinctrl-names = "default";
+
+		vdda-supply = <&vreg_uw_avdd>;
+		vddio-supply = <&camera_ldo3>;
+		rotation = <270>;
+		orientation = <1>;
+
+		port {
+			s5k3l6_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <600000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
+
 &sound {
 	model = "Samsung Galaxy A52s 5G";
 };
