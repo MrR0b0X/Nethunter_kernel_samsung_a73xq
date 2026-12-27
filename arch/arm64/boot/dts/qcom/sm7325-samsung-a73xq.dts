@@ -74,6 +74,12 @@
 		enable-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
 	};
 
+	speaker_amp_supply: regulator-speaker-amp {
+		compatible = "regulator-fixed";
+		regulator-name = "speaker-amp-supply";
+		regulator-always-on;
+	};
+
 	tsp_avdd: regulator-touchscreen-avdd {
 		compatible = "regulator-fixed";
 		regulator-name = "touchscreen-avdd";
@@ -447,6 +453,47 @@
 	status = "okay";
 };
 
+&i2c1 {
+	clock-frequency = <1000000>;
+	pinctrl-0 = <&qup_i2c1_data_clk>, <&speaker_amp_pins>;
+	qcom,shared;
+	status = "okay";
+
+	speaker_right: speaker-amp@40 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x40>;
+		interrupts-extended = <&tlmm 55 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&speaker_amp_supply>;
+		VP-supply = <&speaker_amp_supply>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,dsp-part-name = "cs35l40-bot";
+		cirrus,gpio2-output-enable;
+		cirrus,gpio2-src-select = <2>;
+		cirrus,mono-speaker-protection;
+		sound-name-prefix = "CS35L41 Right";
+		#sound-dai-cells = <1>;
+	};
+
+	speaker_left: speaker-amp@41 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x41>;
+		interrupts-extended = <&tlmm 55 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 61 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&speaker_amp_supply>;
+		VP-supply = <&speaker_amp_supply>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,dsp-part-name = "cs35l40-rcv";
+		cirrus,gpio2-output-enable;
+		cirrus,gpio2-src-select = <2>;
+		cirrus,mono-speaker-protection;
+		sound-name-prefix = "CS35L41 Left";
+		#sound-dai-cells = <1>;
+	};
+};
+
 &i2c3 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -549,6 +596,30 @@
 
 &lpass_tlmm {
 	status = "okay";
+
+	speaker_sclk: speaker-sclk-state {
+		pins = "gpio0";
+		function = "qua_mi2s_sclk";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
+
+	speaker_ws: speaker-ws-state {
+		pins = "gpio1";
+		function = "qua_mi2s_ws";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
+
+	speaker_data: speaker-data-state {
+		pins = "gpio2", "gpio3";
+		function = "qua_mi2s_data";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
 };
 
 &lpass_va_macro {
@@ -658,9 +729,27 @@
 	cd-gpios = <&tlmm 91 GPIO_ACTIVE_HIGH>;
 };
 
+&q6afedai {
+	dai@48 {
+		reg = <QUATERNARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <0>;
+		qcom,tdm-sync-src = <1>;
+		qcom,tdm-data-out = <0>;
+		qcom,tdm-invert-sync = <0>;
+		qcom,tdm-data-delay = <1>;
+		qcom,tdm-data-align = <0>;
+	};
+};
+
 &sound {
-	compatible = "qcom,sm8250-sndcard";
+	compatible = "samsung,a73xq-sndcard";
 	model = "Samsung Galaxy A73 5G";
+	clocks = <&q6afecc LPASS_CLK_ID_QUAD_TDM_IBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+	clock-names = "speaker-bclk";
+	pinctrl-names = "default";
+	pinctrl-0 = <&speaker_sclk>, <&speaker_ws>, <&speaker_data>;
+	audio-routing = "CS35L41 Left DSP1", "CS35L41 Left ASPRX1",
+			"CS35L41 Right DSP1", "CS35L41 Right ASPRX1";
 
 	mm1-dai-link {
 		link-name = "MultiMedia1";
@@ -685,9 +774,31 @@
 			sound-dai = <&q6routing>;
 		};
 	};
+
+	speaker-dai-link {
+		link-name = "QUAT_TDM_RX_0";
+
+		cpu {
+			sound-dai = <&q6afedai QUATERNARY_TDM_RX_0>;
+		};
+
+		codec {
+			sound-dai = <&speaker_left 0>, <&speaker_right 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
 };
 
 &tlmm {
+	speaker_amp_pins: speaker-amp-state {
+		pins = "gpio55", "gpio61", "gpio63";
+		function = "gpio";
+		bias-disable;
+	};
+
 	fingerprint_reset: fingerprint-reset-state {
 		pins = "gpio35";
 		function = "gpio";
