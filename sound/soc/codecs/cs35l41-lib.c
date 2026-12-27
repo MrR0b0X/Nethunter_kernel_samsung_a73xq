@@ -985,11 +985,22 @@ static const unsigned char cs35l41_bst_slope_table[4] = {
 	0x75, 0x6B, 0x3B, 0x28
 };
 
-static int cs35l41_boost_config(struct device *dev, struct regmap *regmap, int boost_ind,
-				int boost_cap, int boost_ipk)
+static int cs35l41_boost_config(struct device *dev, struct regmap *regmap,
+			       const struct cs35l41_hw_cfg *hw_cfg)
 {
+	int boost_ind = hw_cfg->bst_ind, boost_cap = hw_cfg->bst_cap;
+	int boost_ipk = hw_cfg->bst_ipk;
 	unsigned char bst_lbst_val, bst_cbst_range, bst_ipk_scaled;
 	int ret;
+
+	if (boost_ipk < 1600 || boost_ipk > 4500) {
+		dev_err(dev, "Invalid boost inductor peak current: %d mA\n", boost_ipk);
+		return -EINVAL;
+	}
+
+	/* Boards wired for the internal boost can use the reset coefficients. */
+	if (hw_cfg->bst_type == CS35L41_INT_BOOST && boost_ind == -1 && boost_cap == -1)
+		goto set_peak_current;
 
 	switch (boost_ind) {
 	case 1000:	/* 1.0 uH */
@@ -1024,16 +1035,11 @@ static int cs35l41_boost_config(struct device *dev, struct regmap *regmap, int b
 		break;
 	default:
 		if (boost_cap < 0) {
-			dev_err(dev, "Invalid boost capacitor value: %d nH\n", boost_cap);
+			dev_err(dev, "Invalid boost capacitor value: %d uF\n", boost_cap);
 			return -EINVAL;
 		}
 		/* 201 uF and greater */
 		bst_cbst_range = 4;
-	}
-
-	if (boost_ipk < 1600 || boost_ipk > 4500) {
-		dev_err(dev, "Invalid boost inductor peak current: %d mA\n", boost_ipk);
-		return -EINVAL;
 	}
 
 	ret = regmap_update_bits(regmap, CS35L41_BSTCVRT_COEFF,
@@ -1057,6 +1063,7 @@ static int cs35l41_boost_config(struct device *dev, struct regmap *regmap, int b
 		return ret;
 	}
 
+set_peak_current:
 	bst_ipk_scaled = ((boost_ipk - 1600) / 50) + 0x10;
 
 	ret = regmap_update_bits(regmap, CS35L41_BSTCVRT_PEAK_CUR, CS35L41_BST_IPK_MASK,
@@ -1147,8 +1154,7 @@ int cs35l41_init_boost(struct device *dev, struct regmap *regmap,
 		regmap_multi_reg_write(regmap, cs35l41_actv_seq, ARRAY_SIZE(cs35l41_actv_seq));
 		fallthrough;
 	case CS35L41_INT_BOOST:
-		ret = cs35l41_boost_config(dev, regmap, hw_cfg->bst_ind,
-					   hw_cfg->bst_cap, hw_cfg->bst_ipk);
+		ret = cs35l41_boost_config(dev, regmap, hw_cfg);
 		if (ret)
 			dev_err(dev, "Error in Boost DT config: %d\n", ret);
 		break;

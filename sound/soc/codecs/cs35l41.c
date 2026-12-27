@@ -1086,7 +1086,8 @@ static int cs35l41_dsp_init(struct cs35l41_private *cs35l41)
 	int ret;
 
 	dsp = &cs35l41->dsp;
-	dsp->part = "cs35l41";
+	if (device_property_read_string(cs35l41->dev, "cirrus,dsp-part-name", &dsp->part))
+		dsp->part = "cs35l41";
 	dsp->fw = 9; /* 9 is WM_ADSP_FW_SPK_PROT in wm_adsp.c */
 	dsp->toggle_preload = true;
 
