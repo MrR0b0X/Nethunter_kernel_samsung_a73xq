@@ -255,12 +255,25 @@ static const enum power_supply_property s2mu106_fg_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 };
 
+static int s2mu106_fg_get_property(struct power_supply *psy,
+				   enum power_supply_property psp,
+				   union power_supply_propval *val)
+{
+	if (psp == POWER_SUPPLY_PROP_STATUS &&
+	    !power_supply_get_property_from_supplier(psy, psp, val) &&
+	    val->intval != POWER_SUPPLY_STATUS_UNKNOWN)
+		return 0;
+
+	return s2mu005_fg_get_property(psy, psp, val);
+}
+
 static const struct power_supply_desc s2mu106_fg_desc = {
 	.name = "s2mu106-fuel-gauge",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = s2mu106_fg_properties,
 	.num_properties = ARRAY_SIZE(s2mu106_fg_properties),
-	.get_property = s2mu005_fg_get_property,
+	.get_property = s2mu106_fg_get_property,
+	.external_power_changed = power_supply_changed,
 };
 
 struct s2mu005_fg_variant {
