@@ -7,6 +7,7 @@
  * Copyright (C) 2025 Kaustabh Chakraborty <kauschluss@disroot.org>
  */
 
+#include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -32,9 +33,15 @@
 
 #define S2MU005_FG_MONOUTSEL_AVGCURRENT		0x26
 #define S2MU005_FG_MONOUTSEL_AVGVOLTAGE		0x27
+#define S2MU106_FG_MONOUTSEL_AVGCURRENT		0x17
+#define S2MU106_FG_MONOUTSEL_AVGVOLTAGE		0x16
+#define S2MU106_FG_MONOUTSEL_MODE		GENMASK(5, 0)
+#define S2MU106_FG_REG_VBAT_AVERAGING		0x40
+#define S2MU106_FG_VBAT_AVERAGING		0x08
 
 struct s2mu005_fg {
 	struct device *dev;
+	struct i2c_client *client;
 	struct regmap *regmap;
 	struct power_supply *psy;
 	struct mutex monout_mutex;
@@ -243,14 +250,60 @@ static const struct power_supply_desc s2mu005_fg_desc = {
 	.get_property = s2mu005_fg_get_property,
 };
 
-/*
- * The S2MU106 fuel gauge shares the direct STATUS/RVBAT/RCURCC/RSOC
- * registers and their scaling, but not the MONOUT average-monitoring path,
- * so the averaged voltage and current are not exposed on it.
- */
+static int s2mu106_fg_read_monout(struct s2mu005_fg *priv, u8 mode, u32 *sample)
+{
+	struct i2c_client *client = priv->client;
+	int saved_mode, ret, restore_ret;
+
+	saved_mode = i2c_smbus_read_byte_data(client, S2MU005_FG_REG_MONOUTSEL);
+	if (saved_mode < 0)
+		return saved_mode;
+
+	ret = i2c_smbus_write_byte_data(client, S2MU005_FG_REG_MONOUTSEL,
+					(saved_mode & ~S2MU106_FG_MONOUTSEL_MODE) | mode);
+	if (!ret) {
+		if (mode == S2MU106_FG_MONOUTSEL_AVGVOLTAGE)
+			usleep_range(1000, 2000);
+		ret = regmap_read(priv->regmap, S2MU005_FG_REG_MONOUT, sample);
+	}
+
+	restore_ret = i2c_smbus_write_byte_data(client, S2MU005_FG_REG_MONOUTSEL, saved_mode);
+	return ret ?: restore_ret;
+}
+
+static int s2mu106_fg_get_average(struct s2mu005_fg *priv, bool voltage, int *value)
+{
+	struct i2c_client *client = priv->client;
+	int averaging, ret, restore_ret;
+	u32 sample;
+
+	guard(mutex)(&priv->monout_mutex);
+	if (!voltage) {
+		ret = s2mu106_fg_read_monout(priv, S2MU106_FG_MONOUTSEL_AVGCURRENT, &sample);
+		if (!ret)
+			*value = (-(s64)(s16)sample * MICRO) >> 12;
+		return ret;
+	}
+
+	averaging = i2c_smbus_read_byte_data(client, S2MU106_FG_REG_VBAT_AVERAGING);
+	if (averaging < 0)
+		return averaging;
+	ret = i2c_smbus_write_byte_data(client, S2MU106_FG_REG_VBAT_AVERAGING,
+					S2MU106_FG_VBAT_AVERAGING);
+	if (!ret)
+		ret = s2mu106_fg_read_monout(priv, S2MU106_FG_MONOUTSEL_AVGVOLTAGE, &sample);
+	restore_ret = i2c_smbus_write_byte_data(client, S2MU106_FG_REG_VBAT_AVERAGING,
+						averaging);
+	if (!ret && !restore_ret)
+		*value = ((u64)sample * MICRO) >> 12;
+	return ret ?: restore_ret;
+}
+
 static const enum power_supply_property s2mu106_fg_properties[] = {
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_VOLTAGE_AVG,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
+	POWER_SUPPLY_PROP_CURRENT_AVG,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_STATUS,
 };
@@ -259,6 +312,12 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 				   enum power_supply_property psp,
 				   union power_supply_propval *val)
 {
+	struct s2mu005_fg *priv = power_supply_get_drvdata(psy);
+
+	if (psp == POWER_SUPPLY_PROP_VOLTAGE_AVG || psp == POWER_SUPPLY_PROP_CURRENT_AVG)
+		return s2mu106_fg_get_average(priv, psp == POWER_SUPPLY_PROP_VOLTAGE_AVG,
+					       &val->intval);
+
 	if (psp == POWER_SUPPLY_PROP_STATUS &&
 	    !power_supply_get_property_from_supplier(psy, psp, val) &&
 	    val->intval != POWER_SUPPLY_STATUS_UNKNOWN)
@@ -305,6 +364,7 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
 
 	dev_set_drvdata(dev, priv);
 	priv->dev = dev;
+	priv->client = client;
 
 	priv->regmap = devm_regmap_init_i2c(client, &s2mu005_fg_regmap_config);
 	if (IS_ERR(priv->regmap))
