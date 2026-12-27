@@ -65,12 +65,12 @@
 #define  SM5714_TC_CC_PORT		GENMASK(3, 2)
 #define   SM5714_TC_PORT_DRP		0
 
-/* the interrupts listened to: the rest (PD, water, the ADC) stay masked */
+/* the attach, detach and VBUS interrupts in the first status byte */
 #define SM5714_TC_INT1_OPEN		(SM5714_TC_INT1_ATTACH | \
 					 SM5714_TC_INT1_DETACH | \
 					 SM5714_TC_INT1_VBUSPOK)
 
-/* without the interrupt: how often to look */
+/* polling interval, also used to retry a failed update */
 #define SM5714_TC_POLL			HZ
 
 /*
@@ -105,10 +105,11 @@ struct sm5714_tc {
 	struct usb_role_switch *role_sw;
 	struct typec_port *port;
 	struct typec_partner *partner;
-	/* the state's changes; the poll without the interrupt */
+	/* Serialize IRQs, polling and shutdown. */
 	struct mutex lock;
 	struct delayed_work poll;
 	bool polling;
+	bool stopped;
 	enum sm5714_tc_state state;
 	bool vbus_on;
 	enum usb_role role;
@@ -130,8 +131,8 @@ static int sm5714_tc_vbus(struct sm5714_tc *tc, bool on)
 		return 0;
 	ret = on ? regulator_enable(tc->vbus) : regulator_disable(tc->vbus);
 	if (ret) {
-		dev_err(tc->dev, "cannot switch VBUS out %s (%d)\n",
-			on ? "on" : "off", ret);
+		dev_err_ratelimited(tc->dev, "cannot switch VBUS out %s (%d)\n",
+				    on ? "on" : "off", ret);
 		return ret;
 	}
 	tc->vbus_on = on;
@@ -146,8 +147,8 @@ static int sm5714_tc_role(struct sm5714_tc *tc, enum usb_role role)
 		return 0;
 	ret = usb_role_switch_set_role(tc->role_sw, role);
 	if (ret) {
-		dev_err(tc->dev, "cannot make the USB controller %s (%d)\n",
-			usb_role_string(role), ret);
+		dev_err_ratelimited(tc->dev, "cannot make the USB controller %s (%d)\n",
+				    usb_role_string(role), ret);
 		return ret;
 	}
 	tc->role = role;
@@ -213,38 +214,66 @@ static enum sm5714_tc_state sm5714_tc_state_of(unsigned int st1,
  * What is on the port now, and the port after it (tc->lock held): out of
  * the host role before VBUS goes; VBUS out before the host role starts.
  */
-static void sm5714_tc_update(struct sm5714_tc *tc)
+static int sm5714_tc_update(struct sm5714_tc *tc)
 {
-	enum sm5714_tc_state st;
-	unsigned int st1, st3, cc;
+	enum sm5714_tc_state st = SM5714_TC_DETACHED;
+	unsigned int st1 = 0, st3, cc = 0;
+	int ret, vbus_ret;
 
-	if (regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1) ||
-	    regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3) ||
-	    regmap_read(tc->regmap, SM5714_TC_CC_STATUS, &cc))
-		return;
-	st = st3 & SM5714_TC_STATUS3_WATER ? SM5714_TC_DETACHED : sm5714_tc_state_of(st1, cc);
-	if (st == tc->state)
-		return;
-	dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
-		 sm5714_tc_states[st], st1, cc);
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3);
+	if (ret)
+		return ret;
+	if (!(st3 & SM5714_TC_STATUS3_WATER)) {
+		ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1);
+		if (ret)
+			return ret;
+		if (st1 & SM5714_TC_STATUS1_ATTACH) {
+			ret = regmap_read(tc->regmap, SM5714_TC_CC_STATUS, &cc);
+			if (ret)
+				return ret;
+			st = sm5714_tc_state_of(st1, cc);
+		}
+	}
 
 	if (st != SM5714_TC_SOURCE) {
-		sm5714_tc_role(tc, USB_ROLE_DEVICE);
-		sm5714_tc_vbus(tc, false);
-		if (tc->state == SM5714_TC_SOURCE)
-			pm_relax(tc->dev);
+		ret = sm5714_tc_role(tc, USB_ROLE_DEVICE);
+		/* A failed role switch must not keep VBUS on after detach. */
+		vbus_ret = sm5714_tc_vbus(tc, false);
+		if (!ret)
+			ret = vbus_ret;
 	} else {
 		/* An externally powered hub may already be supplying VBUS. */
-		if (!(st1 & SM5714_TC_STATUS1_VBUSPOK) && sm5714_tc_vbus(tc, true))
-			return;
-		if (sm5714_tc_role(tc, USB_ROLE_HOST)) {
-			sm5714_tc_vbus(tc, false);
-			return;
+		if (!(st1 & SM5714_TC_STATUS1_VBUSPOK)) {
+			ret = sm5714_tc_vbus(tc, true);
+			if (ret)
+				return ret;
 		}
-		pm_stay_awake(tc->dev);
+		ret = sm5714_tc_role(tc, USB_ROLE_HOST);
+		if (ret)
+			sm5714_tc_vbus(tc, false);
 	}
+
+	if (tc->vbus_on || tc->role == USB_ROLE_HOST)
+		pm_stay_awake(tc->dev);
+	else
+		pm_relax(tc->dev);
+	if (ret || st == tc->state)
+		return ret;
+
+	dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
+		 sm5714_tc_states[st], st1, cc);
 	sm5714_tc_partner(tc, st, cc);
 	tc->state = st;
+	return 0;
+}
+
+static void sm5714_tc_update_and_queue(struct sm5714_tc *tc)
+{
+	int ret;
+
+	ret = sm5714_tc_update(tc);
+	if (ret || tc->polling)
+		queue_delayed_work(system_freezable_wq, &tc->poll, SM5714_TC_POLL);
 }
 
 /* the interrupts cleared: whether any was raised */
@@ -272,7 +301,8 @@ static irqreturn_t sm5714_tc_irq(int irq, void *data)
 
 	guard(mutex)(&tc->lock);
 	raised = sm5714_tc_clear(tc);
-	sm5714_tc_update(tc);
+	if (!tc->stopped)
+		sm5714_tc_update_and_queue(tc);
 	return raised ? IRQ_HANDLED : IRQ_NONE;
 }
 
@@ -280,10 +310,9 @@ static void sm5714_tc_poll(struct work_struct *work)
 {
 	struct sm5714_tc *tc = container_of(work, struct sm5714_tc, poll.work);
 
-	mutex_lock(&tc->lock);
-	sm5714_tc_update(tc);
-	mutex_unlock(&tc->lock);
-	queue_delayed_work(system_freezable_wq, &tc->poll, SM5714_TC_POLL);
+	guard(mutex)(&tc->lock);
+	if (!tc->stopped)
+		sm5714_tc_update_and_queue(tc);
 }
 
 /*
@@ -295,22 +324,24 @@ static void sm5714_tc_stop(struct sm5714_tc *tc)
 	u8 masks[SM5714_TC_INT_NUM];
 
 	memset(masks, 0xff, sizeof(masks));
-	guard(mutex)(&tc->lock);
-	sm5714_tc_role(tc, USB_ROLE_DEVICE);
-	sm5714_tc_vbus(tc, false);
-	if (tc->state == SM5714_TC_SOURCE)
+	scoped_guard(mutex, &tc->lock) {
+		if (tc->stopped)
+			return;
+		tc->stopped = true;
+		sm5714_tc_role(tc, USB_ROLE_DEVICE);
+		sm5714_tc_vbus(tc, false);
 		pm_relax(tc->dev);
-	tc->state = SM5714_TC_DETACHED;
-	regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
-	regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
+		tc->state = SM5714_TC_DETACHED;
+		regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
+		regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
+	}
+	cancel_delayed_work_sync(&tc->poll);
 }
 
 static void sm5714_tc_remove_action(void *data)
 {
 	struct sm5714_tc *tc = data;
 
-	if (tc->polling)
-		cancel_delayed_work_sync(&tc->poll);
 	sm5714_tc_stop(tc);
 	if (tc->partner)
 		typec_unregister_partner(tc->partner);
@@ -334,6 +365,7 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	tc->dev = dev;
 	tc->state = SM5714_TC_DETACHED;
 	tc->role = USB_ROLE_NONE;
+	tc->polling = client->irq <= 0;
 	ret = devm_mutex_init(dev, &tc->lock);
 	if (ret)
 		return ret;
@@ -407,8 +439,7 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 	mutex_lock(&tc->lock);
-	sm5714_tc_role(tc, USB_ROLE_DEVICE);
-	sm5714_tc_update(tc);
+	sm5714_tc_update_and_queue(tc);
 	mutex_unlock(&tc->lock);
 
 	if (client->irq > 0) {
@@ -423,9 +454,6 @@ static int sm5714_tc_probe(struct i2c_client *client)
 			dev_warn(dev, "no wake-up by the interrupt (%d)\n", ret);
 	} else {
 		dev_info(dev, "no interrupt: CC is looked at every second\n");
-		tc->polling = true;
-		queue_delayed_work(system_freezable_wq, &tc->poll,
-				   SM5714_TC_POLL);
 	}
 
 	return 0;
