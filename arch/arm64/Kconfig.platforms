@@ -332,6 +332,13 @@ config ARCH_QCOM
 	help
 	  This enables support for the ARMv8 based Qualcomm chipsets.
 
+config SAMSUNG_SM7325_DTBO_VARIANT
+	string "Samsung SM7325 DTBO variant"
+	depends on ARCH_QCOM && OF_OVERLAY
+	help
+	  Select the regional Samsung SM7325 overlay set used by the
+	  dtbo.img target. A build can override this with DTBO_VARIANT.
+
 config ARCH_REALTEK
 	bool "Realtek Platforms"
 	select RESET_CONTROLLER
