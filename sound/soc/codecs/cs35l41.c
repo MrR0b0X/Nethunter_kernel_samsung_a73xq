@@ -758,7 +758,7 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
 {
 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(dai->component);
 	unsigned int rate = params_rate(params);
-	u8 asp_wl;
+	u8 asp_width, asp_wl;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(cs35l41_fs_rates); i++) {
@@ -772,6 +772,9 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	asp_wl = params_width(params);
+	asp_width = cs35l41->slot_width ?: asp_wl;
+	if (asp_width < asp_wl)
+		return -EINVAL;
 
 	regmap_update_bits(cs35l41->regmap, CS35L41_GLOBAL_CLK_CTRL,
 			   CS35L41_GLOBAL_FS_MASK,
@@ -780,18 +783,31 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_FORMAT,
 				   CS35L41_ASP_WIDTH_RX_MASK,
-				   asp_wl << CS35L41_ASP_WIDTH_RX_SHIFT);
+				   asp_width << CS35L41_ASP_WIDTH_RX_SHIFT);
 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_RX_WL,
 				   CS35L41_ASP_RX_WL_MASK,
 				   asp_wl << CS35L41_ASP_RX_WL_SHIFT);
 	} else {
 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_FORMAT,
 				   CS35L41_ASP_WIDTH_TX_MASK,
-				   asp_wl << CS35L41_ASP_WIDTH_TX_SHIFT);
+				   asp_width << CS35L41_ASP_WIDTH_TX_SHIFT);
 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_TX_WL,
 				   CS35L41_ASP_TX_WL_MASK,
 				   asp_wl << CS35L41_ASP_TX_WL_SHIFT);
 	}
+
+	return 0;
+}
+
+static int cs35l41_set_tdm_slot(struct snd_soc_dai *dai, unsigned int tx_mask,
+				unsigned int rx_mask, int slots, int slot_width)
+{
+	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(dai->component);
+
+	if (slots && (slot_width < 16 || slot_width > 128))
+		return -EINVAL;
+
+	cs35l41->slot_width = slots ? slot_width : 0;
 
 	return 0;
 }
@@ -943,6 +959,17 @@ static int cs35l41_component_probe(struct snd_soc_component *component)
 			return ret;
 	}
 
+	if (device_property_read_bool(cs35l41->dev, "cirrus,mono-speaker-protection")) {
+		ret = regmap_write(cs35l41->regmap, CS35L41_DSP1_RX2_SRC, CS35L41_INPUT_SRC_ASPRX1);
+		if (ret)
+			return ret;
+
+		ret = regmap_update_bits(cs35l41->regmap, CS35L41_DAC_PCM1_SRC,
+					 CS35L41_ASP_SOURCE_MASK, CS35L41_INPUT_DSP_TX1);
+		if (ret)
+			return ret;
+	}
+
 	return wm_adsp2_component_probe(&cs35l41->dsp, component);
 }
 
@@ -958,6 +985,7 @@ static const struct snd_soc_dai_ops cs35l41_ops = {
 	.hw_params = cs35l41_pcm_hw_params,
 	.set_sysclk = cs35l41_dai_set_sysclk,
 	.set_channel_map = cs35l41_set_channel_map,
+	.set_tdm_slot = cs35l41_set_tdm_slot,
 };
 
 #define CS35L41_RATES (		    \

@@ -30,6 +30,7 @@ struct cs35l41_private {
 	struct device *dev;
 	struct regmap *regmap;
 	struct regulator_bulk_data supplies[CS35L41_NUM_SUPPLIES];
+	unsigned int slot_width;
 	int irq;
 	/* GPIO for /RST */
 	struct gpio_desc *reset_gpio;
