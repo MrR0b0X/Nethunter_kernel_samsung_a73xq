@@ -2,3 +2,4 @@
 
 obj-$(CONFIG_CNSS_UTILS) += cnss_utils.o
 obj-$(CONFIG_CNSS_QMI_SVC) += wlan_firmware_service_v01.o device_management_service_v01.o
+obj-$(CONFIG_ICNSS2) += ip_multimedia_subsystem_private_service_v01.o

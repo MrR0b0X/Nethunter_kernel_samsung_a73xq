@@ -887,6 +887,7 @@ void icnss_debugfs_destroy(struct icnss_priv *priv)
 
 void icnss_debug_init(void)
 {
+#if IS_ENABLED(CONFIG_IPC_LOGGING)
 	icnss_ipc_log_context = ipc_log_context_create(NUM_LOG_PAGES,
 						       "icnss", 0);
 	if (!icnss_ipc_log_context)
@@ -906,11 +907,12 @@ void icnss_debug_init(void)
 						       "icnss_soc_wake", 0);
 	if (!icnss_ipc_soc_wake_context)
 		icnss_pr_err("Unable to create log soc_wake context\n");
-
+#endif
 }
 
 void icnss_debug_deinit(void)
 {
+#if IS_ENABLED(CONFIG_IPC_LOGGING)
 	if (icnss_ipc_log_context) {
 		ipc_log_context_destroy(icnss_ipc_log_context);
 		icnss_ipc_log_context = NULL;
@@ -930,4 +932,5 @@ void icnss_debug_deinit(void)
 		ipc_log_context_destroy(icnss_ipc_soc_wake_context);
 		icnss_ipc_soc_wake_context = NULL;
 	}
+#endif
 }

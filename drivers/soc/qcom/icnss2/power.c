@@ -6,18 +6,14 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/pinctrl/consumer.h>
-#include <linux/pinctrl/qcom-pinctrl.h>
 #include <linux/regulator/consumer.h>
 #include <soc/qcom/cmd-db.h>
 #include "main.h"
 #include "qmi.h"
 #include "debug.h"
 #include "power.h"
-#if IS_ENABLED(CONFIG_MSM_QMP)
-#include <linux/soc/qcom/qcom_aoss.h>
-#endif
 
 static struct icnss_vreg_cfg icnss_wcn6750_vreg_list[] = {
 	{"vdd-cx-mx", 824000, 952000, 0, 0, 0, false, true},
@@ -92,9 +88,9 @@ static struct icnss_clk_cfg icnss_adrestea_clk_list[] = {
 #define ICNSS_2P2_EXT_REGULATOR                          "vdd-2p2-ext"
 #define MAX_PROP_SIZE					32
 
-#define SW_CTRL_GPIO			"pin_sw-ctrl-gpio"
-#define WLAN_EN_GPIO			"pin_wlan-en-gpio"
-#define BT_EN_GPIO			"pin_bt-en-gpio"
+#define SW_CTRL_GPIO			"pin_sw-ctrl"
+#define WLAN_EN_GPIO			"pin_wlan-en"
+#define BT_EN_GPIO			"pin_bt-en"
 #define PIN_CTRL			"pin-ctrl-support"
 #define WLAN_EN_ACTIVE			"wlan_en_active"
 #define WLAN_EN_SLEEP			"wlan_en_sleep"
@@ -692,22 +688,29 @@ static int icnss_clk_off(struct list_head *clk_list)
 int icnss_get_pinctrl(struct icnss_priv *priv)
 {
 	int ret = 0;
+	const struct {
+		const char *consumer;
+		struct gpio_desc **desc;
+	} gpios[] = {
+		{ SW_CTRL_GPIO, &priv->pinctrl_info.sw_ctrl_gpio },
+		{ WLAN_EN_GPIO, &priv->pinctrl_info.wlan_en_gpio },
+		{ BT_EN_GPIO, &priv->pinctrl_info.bt_en_gpio },
+	};
 	struct device *dev;
 	struct icnss_pinctrl_info *pinctrl_info;
-	u32 gpio_id, i;
-	int gpio_id_n;
 
 	dev = &priv->pdev->dev;
 	pinctrl_info = &priv->pinctrl_info;
 
-	pinctrl_info->sw_ctrl_gpio = of_get_named_gpio(dev->of_node, SW_CTRL_GPIO, 0);
-	icnss_pr_dbg("Switch control GPIO: %d\n", pinctrl_info->sw_ctrl_gpio);
+	for (unsigned int i = 0; i < ARRAY_SIZE(gpios); i++) {
+		struct gpio_desc *desc;
 
-	pinctrl_info->wlan_en_gpio = of_get_named_gpio(dev->of_node, WLAN_EN_GPIO, 0);
-	icnss_pr_dbg("WLAN_EN GPIO: %d\n", pinctrl_info->wlan_en_gpio);
-
-	pinctrl_info->bt_en_gpio = of_get_named_gpio(dev->of_node, BT_EN_GPIO, 0);
-	icnss_pr_dbg("BT_EN GPIO: %d\n", pinctrl_info->bt_en_gpio);
+		desc = devm_gpiod_get_optional(dev, gpios[i].consumer, GPIOD_ASIS);
+		if (IS_ERR(desc))
+			return dev_err_probe(dev, PTR_ERR(desc), "%s GPIO\n",
+					     gpios[i].consumer);
+		*gpios[i].desc = desc;
+	}
 
 	if (of_property_read_bool(dev->of_node, PIN_CTRL)) {
 		pinctrl_info->pinctrl = devm_pinctrl_get(dev);
@@ -750,34 +753,6 @@ int icnss_get_pinctrl(struct icnss_priv *priv)
 		}
 	}
 
-	/* Find out and configure all those GPIOs which need to be setup
-	 * for interrupt wakeup capable
-	 */
-	gpio_id_n = of_property_count_u32_elems(dev->of_node, "mpm_wake_set_gpios");
-	if (gpio_id_n > 0) {
-		icnss_pr_dbg("Num of GPIOs to be setup for interrupt wakeup capable: %d\n",
-			     gpio_id_n);
-		for (i = 0; i < gpio_id_n; i++) {
-			ret = of_property_read_u32_index(dev->of_node,
-							 "mpm_wake_set_gpios",
-							 i, &gpio_id);
-			if (ret) {
-				icnss_pr_err("Failed to read gpio_id at index: %d\n", i);
-				continue;
-			}
-
-			ret = msm_gpio_mpm_wake_set(gpio_id, 1);
-			if (ret < 0) {
-				icnss_pr_err("Failed to setup gpio_id: %d as interrupt wakeup capable, ret: %d\n",
-					     gpio_id, ret);
-			} else {
-				icnss_pr_dbg("gpio_id: %d successfully setup for interrupt wakeup capable\n",
-					     gpio_id);
-			}
-		}
-	} else {
-		icnss_pr_dbg("No GPIOs to be setup for interrupt wakeup capable\n");
-	}
 
 	return 0;
 out:
@@ -823,7 +798,9 @@ int icnss_select_pinctrl_state(struct icnss_priv *plat_priv, bool state)
 		}
 	}
 
-	icnss_pr_info("WLAN_EN Value: %d\n", gpio_get_value(pinctrl_info->wlan_en_gpio));
+	if (pinctrl_info->wlan_en_gpio)
+		icnss_pr_dbg("WLAN_EN Value: %d\n",
+			     gpiod_get_value_cansleep(pinctrl_info->wlan_en_gpio));
 	icnss_pr_info("%s WLAN_EN GPIO successfully\n", state ? "Assert" : "De-assert");
 
 	return 0;
@@ -951,195 +928,70 @@ void icnss_put_resources(struct icnss_priv *priv)
 }
 
 
-#if IS_ENABLED(CONFIG_MSM_QMP)
-/**
- * icnss_aop_interface_init: Initialize AOP interface: either mbox channel or direct QMP
- * @priv: Pointer to icnss platform data
- *
- * Device tree file should have either mbox or qmp configured, but not both.
- * Based on device tree configuration setup mbox channel or QMP
- *
- * Return: 0 for success, otherwise error code
-*/
 int icnss_aop_interface_init(struct icnss_priv *priv)
 {
-	struct mbox_client *mbox = &priv->mbox_client_data;
-	struct mbox_chan *chan;
-	int ret = 0, ol_cpr = 0;
+	struct device *dev = &priv->pdev->dev;
+	int ret;
 
-	ol_cpr = of_property_read_string(priv->pdev->dev.of_node,
-					 "qcom,vreg_ol_cpr",
-					 &priv->cpr_info.vreg_ol_cpr);
-
-	if (ol_cpr && !priv->pdc_init_table) {
-		icnss_pr_dbg("Vreg for OL CPR and pdc_init table not configured\n");
-		return -EINVAL;
+	of_property_read_string(dev->of_node, "qcom,vreg_ol_cpr",
+				&priv->cpr_info.vreg_ol_cpr);
+	if (!of_property_present(dev->of_node, "qcom,qmp")) {
+		if (priv->pdc_init_table || priv->cpr_info.vreg_ol_cpr)
+			return -EINVAL;
+		return 0;
 	}
 
-	mbox->dev = &priv->pdev->dev;
-	mbox->tx_block = true;
-	mbox->tx_tout = ICNSS_MBOX_TIMEOUT_MS;
-	mbox->knows_txdone = false;
-
-	priv->mbox_chan = NULL;
-	priv->qmp = NULL;
-	priv->use_direct_qmp = false;
-	/* First try to get mbox channel, if it fails then try qmp_get
-	 * In device tree file there should be either mboxes or qmp,
-	 * cannot have both properties at the same time.
-	 */
-	chan = mbox_request_channel(mbox, 0);
-	if (IS_ERR(chan)) {
-		ret = PTR_ERR(chan);
-		icnss_pr_dbg("Failed to get mbox channel with err %d\n", ret);
-		priv->qmp = qmp_get(&priv->pdev->dev);
-		if (IS_ERR(priv->qmp)) {
-			icnss_pr_err("Failed to get qmp\n");
-			return PTR_ERR(priv->qmp);
-		} else {
-			priv->use_direct_qmp = true;
-			icnss_pr_dbg("QMP initialized\n");
-		}
-	} else {
-		priv->mbox_chan = chan;
-		icnss_pr_dbg("Mbox channel initialized\n");
+	priv->qmp = qmp_get(dev);
+	if (IS_ERR(priv->qmp)) {
+		ret = PTR_ERR(priv->qmp);
+		priv->qmp = NULL;
+		return ret;
 	}
 	ret = icnss_aop_pdc_reconfig(priv);
 	if (ret)
-		icnss_pr_err("Failed to reconfig WLAN PDC, err = %d\n", ret);
-
+		icnss_aop_interface_deinit(priv);
 	return ret;
 }
 
-/**
- * icnss_aop_interface_deinit: Cleanup AOP interface
- * @priv: Pointer to icnss platform data
- *
- * Cleanup mbox channel or QMP whichever was configured during initialization.
- *
- * Return: None
- */
 void icnss_aop_interface_deinit(struct icnss_priv *priv)
 {
-	if (!IS_ERR_OR_NULL(priv->mbox_chan))
-		mbox_free_channel(priv->mbox_chan);
-
-	if (!IS_ERR_OR_NULL(priv->qmp)) {
+	if (priv->qmp) {
 		qmp_put(priv->qmp);
-		priv->use_direct_qmp = false;
+		priv->qmp = NULL;
 	}
 }
 
 static int icnss_aop_set_vreg_param(struct icnss_priv *priv,
-				    const char *vreg_name,
-				    enum icnss_vreg_param param,
-				    enum icnss_tcs_seq seq, int val)
+				   const char *vreg_name,
+				   enum icnss_vreg_param param,
+				   enum icnss_tcs_seq seq, int val)
 {
-	struct qmp_pkt pkt;
-	char mbox_msg[ICNSS_MBOX_MSG_MAX_LEN];
-	static const char * const vreg_param_str[] = {"v", "m", "e"};
-	static const char *const tcs_seq_str[] = {"upval", "dwnval", "enable"};
-	int ret = 0;
+	static const char * const vreg_param_str[] = { "v", "m", "e" };
+	static const char * const tcs_seq_str[] = { "upval", "dwnval", "enable" };
 
-	if (param > ICNSS_VREG_ENABLE || seq > ICNSS_TCS_ALL_SEQ || !vreg_name)
+	if (param > ICNSS_VREG_ENABLE || seq > ICNSS_TCS_ALL_SEQ || !vreg_name ||
+	    !priv->qmp)
 		return -EINVAL;
 
-	snprintf(mbox_msg, ICNSS_MBOX_MSG_MAX_LEN,
-		 "{class: wlan_pdc, res: %s.%s, %s: %d}", vreg_name,
-		 vreg_param_str[param], tcs_seq_str[seq], val);
-	if (priv->use_direct_qmp) {
-		icnss_pr_dbg("Sending AOP QMP msg: %s\n", mbox_msg);
-		ret = qmp_send(priv->qmp, mbox_msg, ICNSS_MBOX_MSG_MAX_LEN);
-		if (ret < 0)
-			icnss_pr_err("Failed to send AOP QMP msg: %s\n", mbox_msg);
-		else
-			ret = 0;
-	} else {
-		icnss_pr_dbg("Sending AOP Mbox msg: %s\n", mbox_msg);
-		pkt.size = ICNSS_MBOX_MSG_MAX_LEN;
-		pkt.data = mbox_msg;
-
-		ret = mbox_send_message(priv->mbox_chan, &pkt);
-		if (ret < 0)
-			icnss_pr_err("Failed to send AOP mbox msg: %s,ret: %d\n",
-				     mbox_msg, ret);
-		else
-			ret = 0;
-	}
-
-	return ret;
+	return qmp_send(priv->qmp, "{class: wlan_pdc, res: %s.%s, %s: %d}",
+			vreg_name, vreg_param_str[param], tcs_seq_str[seq], val);
 }
 
-/* icnss_aop_pdc_reconfig: Send AOP msg to configure PDC table for WLAN device
- * @priv: Pointer to icnss platform data
- *
- * Send AOP QMP or Mbox msg to configure PDC table for WLAN device
- *
- * Return: 0 for success, otherwise error code
- */
 int icnss_aop_pdc_reconfig(struct icnss_priv *priv)
 {
-	u32 i;
 	int ret;
-	char *mbox_msg;
-	struct qmp_pkt pkt;
 
-	if (priv->pdc_init_table_len <= 0 || !priv->pdc_init_table)
+	if (!priv->qmp || !priv->pdc_init_table)
 		return 0;
 
-	icnss_pr_dbg("Setting PDC defaults for device ID: (0x%lx)\n",
-		     priv->device_id);
-	for (i = 0; i < priv->pdc_init_table_len; i++) {
-		mbox_msg = (char *)priv->pdc_init_table[i];
-		if (priv->use_direct_qmp) {
-			icnss_pr_dbg("Sending AOP QMP msg: %s\n", mbox_msg);
-			ret = qmp_send(priv->qmp, mbox_msg,
-				       ICNSS_MBOX_MSG_MAX_LEN);
-			if (ret < 0)
-				icnss_pr_err("Failed to send AOP QMP msg: %s\n",
-					     mbox_msg);
-			else
-				ret = 0;
-		} else {
-			icnss_pr_dbg("Sending AOP Mbox msg: %s\n", mbox_msg);
-			pkt.size = ICNSS_MBOX_MSG_MAX_LEN;
-			pkt.data = mbox_msg;
-
-			ret = mbox_send_message(priv->mbox_chan, &pkt);
-			if (ret < 0)
-				icnss_pr_err("Failed to send AOP mbox msg: %s,ret: %d\n",
-					     mbox_msg, ret);
-			else
-				ret = 0;
-		}
+	for (int i = 0; i < priv->pdc_init_table_len; i++) {
+		ret = qmp_send(priv->qmp, "%s", priv->pdc_init_table[i]);
+		if (ret)
+			return ret;
 	}
-	return ret;
-}
 
-#else
-int icnss_aop_interface_init(struct icnss_priv *priv)
-{
 	return 0;
 }
-
-void icnss_aop_interface_deinit(struct icnss_priv *priv)
-{
-}
-
-static int icnss_aop_set_vreg_param(struct icnss_priv *priv,
-				    const char *vreg_name,
-				    enum icnss_vreg_param param,
-				    enum icnss_tcs_seq seq, int val)
-{
-	return 0;
-}
-
-int icnss_aop_pdc_reconfig(struct icnss_priv *priv)
-{
-	return 0;
-}
-
-#endif
 
 void icnss_power_misc_params_init(struct icnss_priv *priv)
 {
@@ -1184,7 +1036,7 @@ int icnss_update_cpr_info(struct icnss_priv *priv)
 {
 	struct icnss_cpr_info *cpr_info = &priv->cpr_info;
 
-	if (!cpr_info->vreg_ol_cpr || (!priv->mbox_chan && !priv->use_direct_qmp)) {
+	if (!cpr_info->vreg_ol_cpr || !priv->qmp) {
 		icnss_pr_dbg("Mbox channel / QMP / OL CPR Vreg not configured\n");
 		return 0;
 	}

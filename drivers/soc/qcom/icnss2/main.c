@@ -29,36 +29,30 @@
 #include <linux/thread_info.h>
 #include <linux/uaccess.h>
 #include <linux/etherdevice.h>
-#include <linux/of.h>
 #include <linux/of_irq.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/qcom/qmi.h>
 #include <linux/sysfs.h>
 #include <linux/thermal.h>
 #include <linux/reboot.h>
-#include <soc/qcom/memory_dump.h>
-#include <soc/qcom/secure_buffer.h>
-#include <soc/qcom/socinfo.h>
-#include <soc/qcom/qcom_ramdump.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
 #include <linux/remoteproc.h>
 #include <linux/remoteproc/qcom_rproc.h>
 #include <linux/soc/qcom/pdr.h>
-#include <linux/remoteproc.h>
-#include <trace/hooks/remoteproc.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/soc/qcom/socinfo.h>
+#include <linux/devcoredump.h>
+#include <linux/vmalloc.h>
 #ifdef SLATE_MODULE_ENABLED
 #include <linux/soc/qcom/slatecom_interface.h>
 #include <linux/soc/qcom/slate_events_bridge_intf.h>
 #include <uapi/linux/slatecom_interface.h>
 #endif
-#include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/component.h>
 
-#include <linux/qcom-iommu-util.h>
-#include <soc/qcom/of_common.h>
 #include "main.h"
 #include "qmi.h"
 #include "debug.h"
@@ -2682,79 +2676,70 @@ static int icnss_qdss_trace_free_hdlr(struct icnss_priv *priv)
 	return 0;
 }
 
-static int icnss_m3_dump_upload_req_hdlr(struct icnss_priv *priv,
-					 void *data)
+static int icnss_coredump(struct device *dev, const void *src, size_t size)
 {
-	struct icnss_m3_upload_segments_req_data *event_data = data;
-	struct qcom_dump_segment segment;
-	int i, status = 0, ret = 0;
-	struct list_head head;
+	void *data;
 
-	if (!dump_enabled()) {
-		icnss_pr_info("Dump collection is not enabled\n");
-		return ret;
-	}
+	if (!IS_ENABLED(CONFIG_DEV_COREDUMP))
+		return -EOPNOTSUPP;
 
-	if (IS_ERR_OR_NULL(priv->m3_dump_phyareg) ||
-	    IS_ERR_OR_NULL(priv->m3_dump_phydbg) ||
-	    IS_ERR_OR_NULL(priv->m3_dump_wmac0reg) ||
-	    IS_ERR_OR_NULL(priv->m3_dump_wcssdbg) ||
-	    IS_ERR_OR_NULL(priv->m3_dump_phyapdmem))
-		return ret;
+	data = vmalloc(size);
+	if (!data)
+		return -ENOMEM;
 
-	INIT_LIST_HEAD(&head);
+	memcpy(data, src, size);
+	dev_coredumpv(dev, data, size, GFP_KERNEL);
+	return 0;
+}
 
-	for (i = 0; i < event_data->no_of_valid_segments; i++) {
-		memset(&segment, 0, sizeof(segment));
+static int icnss_m3_dump_upload_req_hdlr(struct icnss_priv *priv, void *data)
+{
+	struct icnss_m3_upload_segments_req_data *request = data;
+	struct icnss_ramdump_info *ramdump;
+	unsigned int i;
+	int status = 0;
 
-		segment.va = devm_ioremap(&priv->pdev->dev,
-					  event_data->m3_segment[i].addr,
-					  event_data->m3_segment[i].size);
-		if (!segment.va) {
-			icnss_pr_err("Failed to ioremap M3 Dump region");
-			ret = -ENOMEM;
-			goto send_resp;
-		}
+	for (i = 0; i < request->no_of_valid_segments; i++) {
+		const u64 addr = request->m3_segment[i].addr;
+		const u32 size = request->m3_segment[i].size;
+		u64 offset = addr - priv->msa_pa;
+		int ret;
 
-		segment.size = event_data->m3_segment[i].size;
-
-		list_add(&segment.node, &head);
-		icnss_pr_dbg("Started Dump colletcion for %s segment",
-			     event_data->m3_segment[i].name);
-
-		switch (event_data->m3_segment[i].type) {
+		switch (request->m3_segment[i].type) {
 		case QMI_M3_SEGMENT_PHYAREG_V01:
-			ret = qcom_dump(&head, priv->m3_dump_phyareg->dev);
+			ramdump = priv->m3_dump_phyareg;
 			break;
 		case QMI_M3_SEGMENT_PHYDBG_V01:
-			ret = qcom_dump(&head, priv->m3_dump_phydbg->dev);
+			ramdump = priv->m3_dump_phydbg;
 			break;
 		case QMI_M3_SEGMENT_WMAC0_REG_V01:
-			ret = qcom_dump(&head, priv->m3_dump_wmac0reg->dev);
+			ramdump = priv->m3_dump_wmac0reg;
 			break;
 		case QMI_M3_SEGMENT_WCSSDBG_V01:
-			ret = qcom_dump(&head, priv->m3_dump_wcssdbg->dev);
+			ramdump = priv->m3_dump_wcssdbg;
 			break;
 		case QMI_M3_SEGMENT_PHYAPDMEM_V01:
-			ret = qcom_dump(&head, priv->m3_dump_phyapdmem->dev);
+			ramdump = priv->m3_dump_phyapdmem;
 			break;
 		default:
-			icnss_pr_err("Invalid Segment type: %d",
-				     event_data->m3_segment[i].type);
+			status = -EINVAL;
+			continue;
 		}
 
-		if (ret) {
+		if (IS_ERR_OR_NULL(ramdump) || !priv->msa_va || !size ||
+		    offset >= priv->msa_mem_size ||
+		    size > priv->msa_mem_size - offset) {
+			status = -EINVAL;
+			continue;
+		}
+
+		ret = icnss_coredump(ramdump->dev, priv->msa_va + offset, size);
+		if (ret)
 			status = ret;
-			icnss_pr_err("Failed to dump m3 %s segment, err = %d\n",
-				     event_data->m3_segment[i].name, ret);
-		}
-		list_del(&segment.node);
 	}
-send_resp:
-	icnss_wlfw_m3_dump_upload_done_send_sync(priv, event_data->pdev_id,
-						 status);
 
-	return ret;
+	return icnss_wlfw_m3_dump_upload_done_send_sync(priv, request->pdev_id,
+						       status);
 }
 
 static int icnss_subsys_restart_level(struct icnss_priv *priv, void *data)
@@ -3119,41 +3104,12 @@ static void icnss_soc_wake_msg_work(struct work_struct *work)
 
 static int icnss_msa0_ramdump(struct icnss_priv *priv)
 {
-	int ret = 0;
-	struct qcom_dump_segment segment;
-	struct icnss_ramdump_info *msa0_dump_dev = priv->msa0_dump_dev;
-	struct list_head head;
+	if (IS_ERR_OR_NULL(priv->msa0_dump_dev) || !priv->msa_va ||
+	    !priv->msa_mem_size)
+		return -EINVAL;
 
-	if (!dump_enabled()) {
-		icnss_pr_info("Dump collection is not enabled\n");
-		return ret;
-	}
-
-	if (IS_ERR_OR_NULL(msa0_dump_dev))
-		return ret;
-
-	INIT_LIST_HEAD(&head);
-
-	memset(&segment, 0, sizeof(segment));
-
-	segment.va = priv->msa_va;
-	segment.size = priv->msa_mem_size;
-
-	list_add(&segment.node, &head);
-
-	if (!msa0_dump_dev->dev) {
-		icnss_pr_err("Created Dump Device not found\n");
-		return 0;
-	}
-
-	ret = qcom_dump(&head, msa0_dump_dev->dev);
-	if (ret) {
-		icnss_pr_err("Failed to dump msa0, err = %d\n", ret);
-		return ret;
-	}
-
-	list_del(&segment.node);
-	return ret;
+	return icnss_coredump(priv->msa0_dump_dev->dev, priv->msa_va,
+			      priv->msa_mem_size);
 }
 
 static void icnss_update_shutdown_state_to_fw(struct icnss_priv *priv,
@@ -3283,7 +3239,7 @@ static int icnss_wpss_notifier_nb(struct notifier_block *nb,
 			    priv->device_id == WCN8750_DEVICE_ID) {
 
 				if (priv->pinctrl_info.wlan_en_gpio) {
-					gpio_val = gpio_get_value(priv->pinctrl_info.wlan_en_gpio);
+					gpio_val = gpiod_get_value_cansleep(priv->pinctrl_info.wlan_en_gpio);
 					icnss_pr_info("WLAN_EN Value: %d\n", gpio_val);
 
 					if (gpio_val > 0) {
@@ -3455,9 +3411,10 @@ static int icnss_wpss_early_ssr_register_notifier(struct icnss_priv *priv)
 	int ret = 0;
 
 	priv->wpss_early_ssr_nb.notifier_call = icnss_wpss_early_notifier_nb;
+	priv->wpss_early_ssr_nb.priority = 2;
 
 	priv->wpss_early_notify_handler =
-		qcom_register_early_ssr_notifier("wpss",
+		qcom_register_ssr_notifier("wpss",
 						 &priv->wpss_early_ssr_nb);
 
 	if (IS_ERR_OR_NULL(priv->wpss_early_notify_handler)) {
@@ -3680,7 +3637,7 @@ static void icnss_wpss_early_ssr_unregister_notifier(struct icnss_priv *priv)
 	if (IS_ERR_OR_NULL(priv->wpss_early_notify_handler))
 		return;
 
-	qcom_unregister_early_ssr_notifier(priv->wpss_early_notify_handler,
+	qcom_unregister_ssr_notifier(priv->wpss_early_notify_handler,
 					   &priv->wpss_early_ssr_nb);
 	priv->wpss_early_notify_handler = NULL;
 }
@@ -4117,6 +4074,7 @@ int icnss_thermal_cdev_register(struct device *dev, unsigned long max_state,
 
 		if (!dev_node) {
 			icnss_pr_err("Failed to get cooling device node\n");
+			kfree(icnss_tcdev);
 			return -EINVAL;
 		}
 	}
@@ -4125,7 +4083,7 @@ int icnss_thermal_cdev_register(struct device *dev, unsigned long max_state,
 
 	if (of_find_property(dev_node, "#cooling-cells", NULL)) {
 		icnss_tcdev->tcdev = thermal_of_cooling_device_register(
-						dev_node,
+						dev_node, 0,
 						cdev_node_name, icnss_tcdev,
 						&icnss_cooling_ops);
 		if (IS_ERR_OR_NULL(icnss_tcdev->tcdev)) {
@@ -4142,6 +4100,10 @@ int icnss_thermal_cdev_register(struct device *dev, unsigned long max_state,
 		icnss_pr_dbg("Cooling device registration not supported");
 		ret = -EOPNOTSUPP;
 	}
+
+	of_node_put(dev_node);
+	if (ret)
+		kfree(icnss_tcdev);
 
 	return ret;
 }
@@ -5276,7 +5238,14 @@ EXPORT_SYMBOL(icnss_smmu_unmap);
 
 unsigned int icnss_socinfo_get_serial_number(struct device *dev)
 {
-	return socinfo_get_serial_number();
+	const struct socinfo *info;
+	size_t size;
+
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);
+	if (IS_ERR(info) || size < offsetofend(struct socinfo, serial_num))
+		return 0;
+
+	return le32_to_cpu(info->serial_num);
 }
 EXPORT_SYMBOL(icnss_socinfo_get_serial_number);
 
@@ -5609,26 +5578,40 @@ static ssize_t hw_trc_override_store(struct device *dev,
 static void icnss_wpss_load(struct work_struct *wpss_load_work)
 {
 	struct icnss_priv *priv = icnss_get_plat_priv();
-	phandle rproc_phandle;
+	struct device *dev = &priv->pdev->dev;
+	struct rproc *rproc;
+	phandle phandle;
 	int ret;
 
-	if (of_property_read_u32(priv->pdev->dev.of_node, "qcom,rproc-handle",
-				 &rproc_phandle)) {
-		icnss_pr_err("error reading rproc phandle\n");
-		return;
-	}
-
-	priv->rproc = rproc_get_by_phandle(rproc_phandle);
-	if (IS_ERR_OR_NULL(priv->rproc)) {
-		icnss_pr_err("rproc not found");
-		return;
-	}
-
-	ret = rproc_boot(priv->rproc);
+	ret = of_property_read_u32(dev->of_node, "qcom,rproc", &phandle);
+	if (ret)
+		ret = of_property_read_u32(dev->of_node, "qcom,rproc-handle",
+					   &phandle);
 	if (ret) {
-		icnss_pr_err("Failed to boot wpss rproc, ret: %d", ret);
-		rproc_put(priv->rproc);
+		dev_err(dev, "missing WPSS remote processor\n");
+		return;
 	}
+
+	mutex_lock(&priv->wpss_lock);
+	if (priv->rproc)
+		goto out_unlock;
+
+	rproc = rproc_get_by_phandle(phandle);
+	if (IS_ERR_OR_NULL(rproc)) {
+		dev_err(dev, "WPSS remote processor is unavailable\n");
+		goto out_unlock;
+	}
+
+	ret = rproc_boot(rproc);
+	if (ret) {
+		dev_err(dev, "failed to boot WPSS: %d\n", ret);
+		rproc_put(rproc);
+		goto out_unlock;
+	}
+	priv->rproc = rproc;
+
+out_unlock:
+	mutex_unlock(&priv->wpss_lock);
 }
 
 static ssize_t wpss_boot_store(struct device *dev,
@@ -5650,8 +5633,10 @@ static ssize_t wpss_boot_store(struct device *dev,
 
 	if (wpss_rproc == 1)
 		schedule_work(&wpss_loader);
-	else if (wpss_rproc == 0)
+	else if (wpss_rproc == 0) {
+		cancel_work_sync(&wpss_loader);
 		icnss_wpss_unload(priv);
+	}
 
 	return count;
 }
@@ -5933,6 +5918,8 @@ static int icnss_resource_parse(struct icnss_priv *priv)
 		   priv->device_id == WCN6450_DEVICE_ID) {
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 						   "msi_addr");
+		if (!res && of_device_is_compatible(dev->of_node, "samsung,sm7325-icnss2"))
+			res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 		if (!res) {
 			icnss_pr_err("MSI address not found in DT\n");
 			ret = -EINVAL;
@@ -5998,71 +5985,48 @@ out:
 
 static int icnss_msa_dt_parse(struct icnss_priv *priv)
 {
-	int ret = 0;
-	struct platform_device *pdev = priv->pdev;
-	struct device *dev = &pdev->dev;
-	struct device_node *np = NULL;
-	u64 prop_size = 0;
-	const __be32 *addrp = NULL;
+	struct device *dev = &priv->pdev->dev;
+	struct device_node *np;
+	struct resource msa;
+	int ret = -ENOENT;
 
-	np = of_parse_phandle(dev->of_node,
-			      "qcom,wlan-msa-fixed-region", 0);
-	if (np) {
-		addrp = of_get_address(np, 0, &prop_size, NULL);
-		if (!addrp) {
-			icnss_pr_err("Failed to get assigned-addresses or property\n");
-			ret = -EINVAL;
+	if (of_device_is_compatible(dev->of_node, "samsung,sm7325-icnss2"))
+		ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &msa);
+	if (ret) {
+		np = of_parse_phandle(dev->of_node, "qcom,wlan-msa-fixed-region", 0);
+		if (np) {
+			ret = of_address_to_resource(np, 0, &msa);
 			of_node_put(np);
-			goto out;
-		}
-
-		priv->msa_pa = of_translate_address(np, addrp);
-		if (priv->msa_pa == OF_BAD_ADDR) {
-			icnss_pr_err("Failed to translate MSA PA from device-tree\n");
-			ret = -EINVAL;
-			of_node_put(np);
-			goto out;
-		}
-
-		of_node_put(np);
-
-		priv->msa_va = memremap(priv->msa_pa,
-					(unsigned long)prop_size, MEMREMAP_WT);
-		if (!priv->msa_va) {
-			icnss_pr_err("MSA PA ioremap failed: phy addr: %pa\n",
-				     &priv->msa_pa);
-			ret = -EINVAL;
-			goto out;
-		}
-		priv->msa_mem_size = prop_size;
-	} else {
-		ret = of_property_read_u32(dev->of_node, "qcom,wlan-msa-memory",
-					   &priv->msa_mem_size);
-		if (ret || priv->msa_mem_size == 0) {
-			icnss_pr_err("Fail to get MSA Memory Size: %u ret: %d\n",
-				     priv->msa_mem_size, ret);
-			goto out;
-		}
-
-		priv->msa_va = dmam_alloc_coherent(&pdev->dev,
-				priv->msa_mem_size, &priv->msa_pa, GFP_KERNEL);
-
-		if (!priv->msa_va) {
-			icnss_pr_err("DMA alloc failed for MSA\n");
-			ret = -ENOMEM;
-			goto out;
+			if (ret)
+				return dev_err_probe(dev, ret, "invalid MSA region\n");
 		}
 	}
 
-	icnss_pr_dbg("MSA pa: %pa, MSA va: 0x%pK MSA Memory Size: 0x%x\n",
-		     &priv->msa_pa, (void *)priv->msa_va, priv->msa_mem_size);
+	if (!ret) {
+		resource_size_t size = resource_size(&msa);
 
-	priv->use_prefix_path = of_property_read_bool(priv->pdev->dev.of_node,
-						      "qcom,fw-prefix");
+		if (!size || size > U32_MAX)
+			return -EINVAL;
+		priv->msa_pa = msa.start;
+		priv->msa_mem_size = size;
+		priv->msa_va = devm_memremap(dev, msa.start, size, MEMREMAP_WT);
+		if (IS_ERR(priv->msa_va))
+			return dev_err_probe(dev, PTR_ERR(priv->msa_va),
+					     "failed to map MSA region\n");
+	} else {
+		ret = of_property_read_u32(dev->of_node, "qcom,wlan-msa-memory",
+					   &priv->msa_mem_size);
+		if (ret || !priv->msa_mem_size)
+			return dev_err_probe(dev, ret ?: -EINVAL, "missing MSA size\n");
+
+		priv->msa_va = dmam_alloc_coherent(dev, priv->msa_mem_size,
+						  &priv->msa_pa, GFP_KERNEL);
+		if (!priv->msa_va)
+			return -ENOMEM;
+	}
+
+	priv->use_prefix_path = of_property_read_bool(dev->of_node, "qcom,fw-prefix");
 	return 0;
-
-out:
-	return ret;
 }
 
 static int icnss_smmu_fault_handler(struct iommu_domain *domain,
@@ -6240,19 +6204,11 @@ static inline int icnss_dt_parse_iommu_address(struct device *dev, u32 *addr_win
 }
 #endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
-static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
-{
-	qcom_iommu_set_fault_handler(priv->iommu_domain,
-				     icnss_smmu_fault_handler, priv);
-}
-#else
 static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
 {
 	iommu_set_fault_handler(priv->iommu_domain,
 				icnss_smmu_fault_handler, priv);
 }
-#endif
 
 static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 {
@@ -6408,6 +6364,8 @@ static const struct platform_device_id icnss_platform_id_table[] = {
 };
 
 static const struct of_device_id icnss_dt_match[] = {
+	{ .compatible = "samsung,sm7325-icnss2",
+	  .data = &icnss_platform_id_table[0] },
 	{
 		.compatible = "qcom,wcn6750",
 		.data = (void *)&icnss_platform_id_table[0]},
@@ -6546,29 +6504,6 @@ static inline bool icnss_use_nv_mac(struct icnss_priv *priv)
 				     "use-nv-mac");
 }
 
-static void rproc_restart_level_notifier(void *data, struct rproc *rproc)
-{
-	struct icnss_subsys_restart_level_data *restart_level_data;
-
-	icnss_pr_info("rproc name: %s(%zu) recovery disable: %d",
-		      rproc->name, strlen(rproc->name),
-		      rproc->recovery_disabled);
-	if (strnstr(rproc->name, "wpss", strlen(rproc->name))) {
-		restart_level_data = kzalloc(sizeof(*restart_level_data),
-					     GFP_ATOMIC);
-		if (!restart_level_data)
-			return;
-
-		if (rproc->recovery_disabled)
-			restart_level_data->restart_level = ICNSS_DISABLE_M3_SSR;
-		else
-			restart_level_data->restart_level = ICNSS_ENABLE_M3_SSR;
-
-		icnss_driver_event_post(penv, ICNSS_DRIVER_EVENT_SUBSYS_RESTART_LEVEL,
-					0, restart_level_data);
-	}
-}
-
 #if IS_ENABLED(CONFIG_WCNSS_MEM_PRE_ALLOC)
 static void icnss_initialize_mem_pool(unsigned long device_id)
 {
@@ -6586,16 +6521,6 @@ static void icnss_deinitialize_mem_pool(void)
 {
 }
 #endif
-
-static void register_rproc_restart_level_notifier(void)
-{
-	register_trace_android_vh_rproc_recovery_set(rproc_restart_level_notifier, NULL);
-}
-
-static void unregister_rproc_restart_level_notifier(void)
-{
-	unregister_trace_android_vh_rproc_recovery_set(rproc_restart_level_notifier, NULL);
-}
 
 void icnss_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
 					      unsigned int *cpu_mask)
@@ -6783,7 +6708,7 @@ static void icnss_wonder_remove(struct platform_device *pdev)
 static int icnss_probe(struct platform_device *pdev)
 {
 	int ret = 0;
-	int bt_en_gpio, bt_en_gpio_val;
+	struct gpio_desc *bt_en_gpio;
 	const char *device_name;
 	struct device *dev = &pdev->dev;
 	struct icnss_priv *priv;
@@ -6822,7 +6747,12 @@ static int icnss_probe(struct platform_device *pdev)
 	icnss_allow_recursive_recovery(dev);
 	icnss_get_cpumask_for_wlan_txrx_intr(priv);
 
-	priv->ddr_type = of_fdt_get_ddrtype();
+	{
+		struct device_node *memory = of_find_node_by_type(NULL, "memory");
+
+		of_property_read_u32(memory, "ddr_device_type", &priv->ddr_type);
+		of_node_put(memory);
+	}
 
 	if (!prealloc_initialized) {
 		icnss_initialize_mem_pool(priv->device_id);
@@ -6838,15 +6768,11 @@ static int icnss_probe(struct platform_device *pdev)
 		goto out_reset_drvdata;
 
 	if (priv->device_id == WCN7750_DEVICE_ID &&
-	    gpio_is_valid(priv->pinctrl_info.bt_en_gpio)) {
+	    priv->pinctrl_info.bt_en_gpio) {
 		bt_en_gpio = priv->pinctrl_info.bt_en_gpio;
-		bt_en_gpio_val = gpio_get_value(bt_en_gpio);
-		ret = gpio_direction_output(bt_en_gpio, 0);
-		icnss_pr_info("BT_EN GPIO(%d) before: %d after: %d\n",
-			     bt_en_gpio, bt_en_gpio_val, gpio_get_value(bt_en_gpio));
+		ret = gpiod_direction_output(bt_en_gpio, 0);
 		if (ret)
-			icnss_pr_err("Failed to reset BT_EN GPIO(%d), err = %d\n",
-				     bt_en_gpio, ret);
+			icnss_pr_err("Failed to reset BT_EN GPIO: %d\n", ret);
 		ret = 0;
 	}
 
@@ -6928,7 +6854,6 @@ static int icnss_probe(struct platform_device *pdev)
 		icnss_aop_interface_init(priv);
 		set_bit(ICNSS_COLD_BOOT_CAL, &priv->state);
 		priv->bdf_download_support = true;
-		register_rproc_restart_level_notifier();
 	}
 
 	if (priv->device_id == WCN7750_DEVICE_ID ||
@@ -7030,6 +6955,11 @@ static void icnss_remove(struct platform_device *pdev)
 
 	icnss_sysfs_destroy(priv);
 
+	if (priv->wpss_supported || priv->rproc_fw_download) {
+		cancel_work_sync(&wpss_loader);
+		icnss_wpss_unload(priv);
+	}
+
 	complete_all(&priv->unblock_shutdown);
 
 	if (priv->is_slate_rfa) {
@@ -7060,7 +6990,6 @@ static void icnss_remove(struct platform_device *pdev)
 	    priv->device_id == WCN6450_DEVICE_ID) {
 		icnss_genl_exit();
 		icnss_runtime_pm_deinit(priv);
-		unregister_rproc_restart_level_notifier();
 		complete_all(&priv->smp2p_soc_wake_wait);
 		icnss_destroy_ramdump_device(priv->m3_dump_phyareg);
 		icnss_destroy_ramdump_device(priv->m3_dump_phydbg);

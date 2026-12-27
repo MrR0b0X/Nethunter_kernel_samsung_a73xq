@@ -6,7 +6,6 @@
 #ifndef _ICNSS_DEBUG_H
 #define _ICNSS_DEBUG_H
 
-#include <linux/ipc_logging.h>
 #include <linux/printk.h>
 
 #define NUM_LOG_PAGES			10
@@ -18,6 +17,7 @@ extern void *icnss_ipc_log_smp2p_context;
 extern void *icnss_ipc_soc_wake_context;
 
 #if IS_ENABLED(CONFIG_IPC_LOGGING)
+#include <linux/ipc_logging.h>
 #define icnss_ipc_log_string(_x...)                                     \
 	ipc_log_string(icnss_ipc_log_context, _x)
 

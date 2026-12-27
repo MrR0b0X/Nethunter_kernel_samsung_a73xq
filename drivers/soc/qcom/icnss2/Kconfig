@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 config ICNSS2
-	tristate "Platform driver for Wi-Fi Module module"
+	bool "Qualcomm integrated WLAN platform (ICNSS2)"
+	depends on WLAN && INET && OF && IOMMU_API
+	depends on QCOM_SMEM=y && QCOM_SMEM_STATE=y
+	depends on QCOM_RPROC_COMMON=y && QCOM_AOSS_QMP=y
+	select QCOM_PDR_HELPERS
+	select ICNSS2_QMI
 	select CNSS_UTILS
 	help
 	  This module adds support for Q6 integrated WLAN connectivity
@@ -18,7 +23,7 @@ config ICNSS2_DEBUG
 	  the debugging.
 
 config ICNSS2_QMI
-	bool "ICNSS2 Platform Driver QMI support"
+	bool
 	depends on ICNSS2
 	select CNSS_QMI_SVC
 	help
@@ -36,29 +41,6 @@ config CNSS_QCA6750
 	  CNSS QCA6750 chipset.
 	  These changes are needed to support the new hardware architecture
 	  for CNSS QCA6750 chipset.
-
-config CNSS_OUT_OF_TREE
-	bool "Enable Out of Tree Usage"
-	depends on ICNSS2
-	help
-	  If enabled, ICNSS platform driver modules would be able to access
-	  functions from the other modules in the platform driver.
-
-config WCNSS_MEM_PRE_ALLOC
-	tristate "WCNSS pre-alloc memory support"
-	help
-	  Pre-allocate memory for the WLAN driver module.
-	  This feature enable cld wlan driver to use pre allocated memory
-	  for it's internal usage and release it to back to pre allocated pool.
-	  This memory is allocated at the cold boot time.
-
-config CNSS2_SMMU_DB_SUPPORT
-	bool "Enable SMMU fault notification using doorbell"
-	depends on ICNSS2
-	help
-	  If enabled, ICNSS platform driver modules would register SMMU fault
-	  handler with IOMMU driver to notify ICNSS driver in IRQ context and
-	  Notify WLAN FW about SMMU fault using doorbell registers.
 
 config CNSS2_SSR_DRIVER_DUMP
 	bool "Enable WLAN HOST SSR dump collection"

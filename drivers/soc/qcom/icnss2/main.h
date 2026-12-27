@@ -10,23 +10,15 @@
 #include <linux/irqreturn.h>
 #include <linux/kobject.h>
 #include <linux/platform_device.h>
-#include <linux/ipc_logging.h>
 #include <linux/power_supply.h>
-#if IS_ENABLED(CONFIG_MSM_QMP)
-#include <linux/mailbox/qmp.h>
-#endif
-#ifdef CONFIG_CNSS_OUT_OF_TREE
-#include "icnss2.h"
-#else
+#include <linux/soc/qcom/qcom_aoss.h>
 #include <soc/qcom/icnss2.h>
-#endif
 #if IS_ENABLED(CONFIG_INTERCONNECT)
 #include <linux/interconnect.h>
 #endif
 #include "wlan_firmware_service_v01.h"
-#include "cnss_prealloc.h"
+#include <soc/qcom/cnss_prealloc.h>
 #include "cnss_common.h"
-#include <linux/mailbox_client.h>
 #include <linux/timer.h>
 #include <linux/sched_clock.h>
 #include <linux/version.h>
@@ -261,9 +253,9 @@ struct icnss_pinctrl_info {
 	struct pinctrl_state *sw_ctrl;
 	struct pinctrl_state *wlan_en_active;
 	struct pinctrl_state *wlan_en_sleep;
-	int wlan_en_gpio;
-	int sw_ctrl_gpio;
-	int bt_en_gpio;
+	struct gpio_desc *wlan_en_gpio;
+	struct gpio_desc *sw_ctrl_gpio;
+	struct gpio_desc *bt_en_gpio;
 };
 
 struct icnss_fw_mem {
@@ -753,12 +745,7 @@ struct icnss_priv {
 	struct pdr_handle *pdr_handle;
 	struct pdr_service *pdr_service;
 	bool root_pd_shutdown;
-	struct mbox_client mbox_client_data;
-	struct mbox_chan *mbox_chan;
-#if IS_ENABLED(CONFIG_MSM_QMP)
 	struct qmp *qmp;
-#endif
-	bool use_direct_qmp;
 	const char **pdc_init_table;
 	int pdc_init_table_len;
 	u32 wlan_en_delay_ms;
