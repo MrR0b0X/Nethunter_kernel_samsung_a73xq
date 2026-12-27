@@ -68,7 +68,7 @@ static int s2mu005_fg_get_voltage_now(struct s2mu005_fg *priv, int *value)
 		return ret;
 	}
 
-	*value = (val * MICRO) >> 13;
+	*value = ((u64)val * MICRO) >> 13;
 
 	return 0;
 }
@@ -95,7 +95,7 @@ static int s2mu005_fg_get_voltage_avg(struct s2mu005_fg *priv, int *value)
 		goto unlock;
 	}
 
-	*value = (val * MICRO) >> 12;
+	*value = ((u64)val * MICRO) >> 12;
 
 unlock:
 	mutex_unlock(&priv->monout_mutex);
@@ -114,7 +114,7 @@ static int s2mu005_fg_get_current_now(struct s2mu005_fg *priv, int *value)
 		return ret;
 	}
 
-	*value = -((s16)val * MICRO) >> 12;
+	*value = (-(s64)(s16)val * MICRO) >> 12;
 
 	return 0;
 }
@@ -141,7 +141,7 @@ static int s2mu005_fg_get_current_avg(struct s2mu005_fg *priv, int *value)
 		goto unlock;
 	}
 
-	*value = -((s16)val * MICRO) >> 12;
+	*value = (-(s64)(s16)val * MICRO) >> 12;
 
 unlock:
 	mutex_unlock(&priv->monout_mutex);
