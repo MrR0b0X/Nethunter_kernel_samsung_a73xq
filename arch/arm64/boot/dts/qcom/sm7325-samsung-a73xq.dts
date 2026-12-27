@@ -983,6 +983,4 @@
 	status = "okay";
 };
 
-&wifi {
-	status = "okay";
-};
+#include "sm7325-samsung-wcn6750.dtsi"
