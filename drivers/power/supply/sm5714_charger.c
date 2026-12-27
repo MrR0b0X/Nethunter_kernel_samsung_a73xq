@@ -49,6 +49,9 @@
 #define SM5714_CHG_STATUS3_TRICKLETMROFF BIT(4)
 #define SM5714_CHG_STATUS3_THEMSHDN	BIT(1)
 #define SM5714_CHG_STATUS3_OTGFAIL	BIT(2)
+#define SM5714_CHG_STATUS3_HEALTH	(SM5714_CHG_STATUS3_THEMSHDN | \
+					 SM5714_CHG_STATUS3_FASTTMROFF | \
+					 SM5714_CHG_STATUS3_TRICKLETMROFF)
 #define SM5714_CHG_REG_CNTL1		0x13
 #define SM5714_CHG_CNTL1_AICLEN_VBUS	BIT(6)
 #define SM5714_CHG_CNTL1_ENQ4FET	BIT(3)
@@ -192,6 +195,7 @@ struct sm5714_chg {
 	unsigned int boot_muic_sw;
 	u8 last_status1;
 	u8 last_status2;
+	u8 last_health_flags;
 	enum power_supply_usb_type last_usb_type;
 };
 
@@ -1004,9 +1008,14 @@ static void sm5714_chg_poll(struct work_struct *work)
 		return;
 	}
 
-	if (chg->otg && !sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3) &&
-	    (st3 & SM5714_CHG_STATUS3_OTGFAIL))
-		chg->otg_stopping = true;
+	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3)) {
+		if (chg->otg && (st3 & SM5714_CHG_STATUS3_OTGFAIL))
+			chg->otg_stopping = true;
+
+		st3 &= SM5714_CHG_STATUS3_HEALTH;
+		changed = st3 != chg->last_health_flags;
+		chg->last_health_flags = st3;
+	}
 	if (chg->otg_stopping && sm5714_otg_off(chg))
 		dev_err_ratelimited(chg->dev, "failed to turn off OTG VBUS\n");
 	if (chg->otg_restore)
@@ -1022,7 +1031,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 		usb_type = sm5714_muic_usb_type(chg, vbus);
 		if (!vbus)
 			st1 &= ~SM5714_CHG_STATUS1_VBUSPOK;
-		changed = st1 != chg->last_status1 || st2 != chg->last_status2;
+		changed |= st1 != chg->last_status1 || st2 != chg->last_status2;
 		chg->last_status1 = st1;
 		chg->last_status2 = st2;
 		if (chg->torch_step) {
