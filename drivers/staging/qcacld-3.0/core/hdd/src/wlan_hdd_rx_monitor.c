@@ -64,19 +64,7 @@ void hdd_rx_monitor_callback(ol_osif_vdev_handle context,
 		 */
 		qdf_net_buf_debug_release_skb(skb);
 
-		/*
-		 * If this is not a last packet on the chain
-		 * Just put packet into backlog queue, not scheduling RX sirq
-		 */
-		if (skb->next) {
-			rxstat = netif_rx(skb);
-		} else {
-			/*
-			 * This is the last packet on the chain
-			 * Scheduling rx sirq
-			 */
-			rxstat = netif_rx_ni(skb);
-		}
+		rxstat = netif_rx(skb);
 
 		if (NET_RX_SUCCESS == rxstat)
 			++adapter->

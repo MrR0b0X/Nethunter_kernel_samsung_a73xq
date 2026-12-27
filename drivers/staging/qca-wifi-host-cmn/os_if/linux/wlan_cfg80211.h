@@ -302,7 +302,6 @@ nla_fail:
 #else
 #define VENDOR_NLA_POLICY_MAC_ADDR \
 	{.type = NLA_UNSPEC, .len = QDF_MAC_ADDR_SIZE}
-#define NLA_EXACT_LEN NLA_UNSPEC
 #endif /*End of (LINUX_VERSION_CODE <= KERNEL_VERSION(4, 20, 0) */
 
 #if defined(NBUF_MEMORY_DEBUG) && defined(NETLINK_BUF_TRACK)
