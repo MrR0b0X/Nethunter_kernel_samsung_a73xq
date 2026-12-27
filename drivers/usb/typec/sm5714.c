@@ -44,12 +44,16 @@
 #define  SM5714_TC_INT1_VBUSPOK		BIT(0)
 #define  SM5714_TC_INT1_ATTACH		BIT(3)
 #define  SM5714_TC_INT1_DETACH		BIT(4)
+#define  SM5714_TC_INT2_SRC_ADV_CHG	BIT(4)
+#define  SM5714_TC_INT5_CC_ABNORMAL	BIT(7)
 #define SM5714_TC_STATUS1		0x0b
 #define  SM5714_TC_STATUS1_VBUSPOK	BIT(0)
 #define  SM5714_TC_STATUS1_ATTACH	BIT(3)
 #define SM5714_TC_STATUS3		0x0d
 #define  SM5714_TC_STATUS3_WATER		BIT(0)
 #define  SM5714_TC_INT3_WATER_RELEASE	BIT(4)
+#define SM5714_TC_STATUS5		0x0f
+#define  SM5714_TC_STATUS5_CC_ABNORMAL	BIT(7)
 #define SM5714_TC_CC_STATUS		0x28
 /* what is on the other end */
 #define  SM5714_TC_CC_ATTACH		GENMASK(2, 0)
@@ -58,6 +62,8 @@
 #define   SM5714_TC_PARTNER_AUDIO	3
 #define   SM5714_TC_PARTNER_DEBUG	4
 #define   SM5714_TC_PARTNER_DEBUG_ORI	5
+#define  SM5714_TC_CC_ADV_CURRENT	GENMASK(4, 3)
+#define   SM5714_TC_CC_ADV_1_5A		1
 /* the plug the other way round: CC2 */
 #define  SM5714_TC_CC_FLIP		BIT(5)
 #define SM5714_TC_CC_CNTL1		0x29
@@ -210,6 +216,27 @@ static enum sm5714_tc_state sm5714_tc_state_of(unsigned int st1,
 	}
 }
 
+static int sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
+				      enum sm5714_tc_state st, unsigned int cc)
+{
+	enum typec_pwr_opmode mode = TYPEC_PWR_MODE_USB;
+	unsigned int current_mode, status;
+	int ret = 0;
+
+	if (st == SM5714_TC_SINK) {
+		ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &status);
+		if (!ret && !(status & SM5714_TC_STATUS5_CC_ABNORMAL)) {
+			current_mode = FIELD_GET(SM5714_TC_CC_ADV_CURRENT, cc);
+			if (current_mode == SM5714_TC_CC_ADV_1_5A)
+				mode = TYPEC_PWR_MODE_1_5A;
+			else if (current_mode > SM5714_TC_CC_ADV_1_5A)
+				mode = TYPEC_PWR_MODE_3_0A;
+		}
+	}
+	typec_set_pwr_opmode(tc->port, mode);
+	return ret;
+}
+
 /*
  * What is on the port now, and the port after it (tc->lock held): out of
  * the host role before VBUS goes; VBUS out before the host role starts.
@@ -257,14 +284,16 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 		pm_stay_awake(tc->dev);
 	else
 		pm_relax(tc->dev);
-	if (ret || st == tc->state)
+	if (ret)
 		return ret;
 
-	dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
-		 sm5714_tc_states[st], st1, cc);
-	sm5714_tc_partner(tc, st, cc);
-	tc->state = st;
-	return 0;
+	if (st != tc->state) {
+		dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
+			 sm5714_tc_states[st], st1, cc);
+		sm5714_tc_partner(tc, st, cc);
+		tc->state = st;
+	}
+	return sm5714_tc_update_pwr_opmode(tc, st, cc);
 }
 
 static void sm5714_tc_update_and_queue(struct sm5714_tc *tc)
@@ -413,7 +442,9 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	/* the interrupts listened to; those the bootloader left, cleared */
 	memset(masks, 0xff, sizeof(masks));
 	masks[0] = 0xff & ~SM5714_TC_INT1_OPEN;
+	masks[1] = 0xff & ~SM5714_TC_INT2_SRC_ADV_CHG;
 	masks[2] = 0xff & ~(SM5714_TC_STATUS3_WATER | SM5714_TC_INT3_WATER_RELEASE);
+	masks[4] = 0xff & ~SM5714_TC_INT5_CC_ABNORMAL;
 	ret = regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks,
 				sizeof(masks));
 	if (ret)
