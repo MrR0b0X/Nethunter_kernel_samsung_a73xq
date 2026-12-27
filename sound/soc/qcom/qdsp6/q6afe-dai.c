@@ -426,8 +426,10 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 		}
 		break;
 	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
-		q6afe_tdm_port_prepare(dai_data->port[dai->id],
-					&dai_data->port_config[dai->id].tdm);
+		rc = q6afe_tdm_port_prepare(dai_data->port[dai->id],
+					  &dai_data->port_config[dai->id].tdm);
+		if (rc < 0)
+			return rc;
 		break;
 	case WSA_CODEC_DMA_RX_0 ... RX_CODEC_DMA_RX_7:
 		q6afe_cdc_dma_port_prepare(dai_data->port[dai->id],

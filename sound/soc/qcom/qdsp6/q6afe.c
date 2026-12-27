@@ -1394,11 +1394,17 @@ EXPORT_SYMBOL_GPL(q6afe_slim_port_prepare);
  * @port: Instance of afe port
  * @cfg: TDM configuration for the afe port
  *
+ * Return: 0 on success or a negative error code.
  */
-void q6afe_tdm_port_prepare(struct q6afe_port *port,
-			     struct q6afe_tdm_cfg *cfg)
+int q6afe_tdm_port_prepare(struct q6afe_port *port, struct q6afe_tdm_cfg *cfg)
 {
 	union afe_port_config *pcfg = &port->port_cfg;
+
+	if (!port->scfg) {
+		port->scfg = kzalloc_obj(*port->scfg);
+		if (!port->scfg)
+			return -ENOMEM;
+	}
 
 	pcfg->tdm_cfg.tdm_cfg_minor_version = AFE_API_VERSION_TDM_CONFIG;
 	pcfg->tdm_cfg.num_channels = cfg->num_channels;
@@ -1414,9 +1420,6 @@ void q6afe_tdm_port_prepare(struct q6afe_port *port,
 
 	pcfg->tdm_cfg.slot_width = cfg->slot_width;
 	pcfg->tdm_cfg.slot_mask = cfg->slot_mask;
-	port->scfg = kzalloc_obj(*port->scfg);
-	if (!port->scfg)
-		return;
 
 	port->scfg->minor_version = AFE_API_VERSION_SLOT_MAPPING_CONFIG;
 	port->scfg->num_channels = cfg->num_channels;
@@ -1424,6 +1427,8 @@ void q6afe_tdm_port_prepare(struct q6afe_port *port,
 	port->scfg->data_align_type = cfg->data_align_type;
 	memcpy(port->scfg->ch_mapping, cfg->ch_mapping,
 			sizeof(u16) * AFE_PORT_MAX_AUDIO_CHAN_CNT);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(q6afe_tdm_port_prepare);
 
