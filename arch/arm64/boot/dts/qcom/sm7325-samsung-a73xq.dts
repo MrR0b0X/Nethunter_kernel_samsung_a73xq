@@ -531,6 +531,20 @@
 		pinctrl-0 = <&fg_alert>;
 		power-supplies = <&s2mu106_charger>;
 	};
+
+	typec@3c {
+		compatible = "samsung,s2mu106-typec";
+		reg = <0x3c>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			power-role = "sink";
+			data-role = "device";
+			pd-disable;
+			typec-power-opmode = "default";
+		};
+	};
 };
 
 &i2c9 {
