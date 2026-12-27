@@ -69,6 +69,12 @@ properties:
     $ref: /schemas/types.yaml#/definitions/string
     description: Part name used in the speaker-protection firmware filenames.
 
+  cirrus,mono-speaker-protection:
+    type: boolean
+    description:
+      Feed ASPRX1 to both DSP audio inputs and select the protected DSP output
+      as the initial PCM source.
+
   cirrus,asp-sdout-hiz:
     description:
       Audio serial port SDOUT Hi-Z control. Sets the Hi-Z
