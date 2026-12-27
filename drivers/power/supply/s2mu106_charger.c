@@ -11,6 +11,9 @@
 #define S2MU106_CHGIN_STATUS		GENMASK(2, 0)
 #define S2MU106_STATUS1			0x0f
 #define S2MU106_CHARGE_FAULT		GENMASK(7, 4)
+#define S2MU106_FAULT_WD_SUSPEND		1
+#define S2MU106_FAULT_WD_RESET		2
+#define S2MU106_FAULT_THERMAL_SHUTDOWN	3
 #define S2MU106_CHARGE_DONE		BIT(0)
 #define S2MU106_STATUS3			0x11
 #define S2MU106_BAT_STATUS		GENMASK(3, 1)
@@ -25,6 +28,8 @@
 #define S2MU106_CHARGE_VOLTAGE		GENMASK(6, 0)
 #define S2MU106_CTRL7			0x1f
 #define S2MU106_CHARGE_CURRENT		GENMASK(5, 0)
+#define S2MU106_CTRL10			0x22
+#define S2MU106_FIRST_TOPOFF_CURRENT	GENMASK(7, 4)
 #define S2MU106_POLL_INTERVAL		(5 * HZ)
 
 #define S2MU106_MUIC_ADDRESS		0x3e
@@ -114,6 +119,26 @@ static int s2mu106_charger_status(struct i2c_client *client)
 	       POWER_SUPPLY_STATUS_CHARGING : POWER_SUPPLY_STATUS_NOT_CHARGING;
 }
 
+static int s2mu106_charger_health(struct i2c_client *client)
+{
+	int status = i2c_smbus_read_byte_data(client, S2MU106_STATUS1);
+
+	if (status < 0)
+		return status;
+
+	switch (FIELD_GET(S2MU106_CHARGE_FAULT, status)) {
+	case 0:
+		return POWER_SUPPLY_HEALTH_GOOD;
+	case S2MU106_FAULT_WD_SUSPEND:
+	case S2MU106_FAULT_WD_RESET:
+		return POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
+	case S2MU106_FAULT_THERMAL_SHUTDOWN:
+		return POWER_SUPPLY_HEALTH_OVERHEAT;
+	default:
+		return POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+	}
+}
+
 static int s2mu106_charger_get_property(struct power_supply *psy,
 					enum power_supply_property prop,
 					union power_supply_propval *val)
@@ -134,6 +159,9 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
 		ret = s2mu106_charger_status(client);
+		break;
+	case POWER_SUPPLY_PROP_HEALTH:
+		ret = s2mu106_charger_health(client);
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
@@ -161,6 +189,11 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 		if (ret >= 0)
 			ret = (FIELD_GET(S2MU106_CHARGE_CURRENT, ret) + 1) * 50000;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL10);
+		if (ret >= 0)
+			ret = 100000 + 25000 * FIELD_GET(S2MU106_FIRST_TOPOFF_CURRENT, ret);
+		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL5);
 		if (ret >= 0)
@@ -179,10 +212,12 @@ static const enum power_supply_property s2mu106_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_USB_TYPE,
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
 };
 
