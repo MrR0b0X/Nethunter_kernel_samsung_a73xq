@@ -14,6 +14,7 @@
  */
 
 #include <linux/bits.h>
+#include <linux/devm-helpers.h>
 #include <linux/i2c.h>
 #include <linux/math64.h>
 #include <linux/mod_devicetable.h>
@@ -21,9 +22,12 @@
 #include <linux/mutex.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/workqueue.h>
 
 /* Registers (16 bit, little endian) */
 #define SM5714_FG_REG_DEVICE_ID		0x00
+#define SM5714_FG_REG_STATUS		0x03
+#define SM5714_FG_STATUS_LOW_VOLTAGE	BIT(0)
 #define SM5714_FG_REG_SYSTEM_STATUS	0x10
 #define SM5714_FG_SYSTEM_STATUS_JIG	BIT(15)	/* nENQ4 high (JIG) */
 #define SM5714_FG_SYSTEM_STATUS_INIT	BIT(12)	/* battery model loaded */
@@ -46,11 +50,14 @@
 
 #define SM5714_FG_SIGN			BIT(15)
 #define SM5714_FG_MAGNITUDE		GENMASK(14, 0)
+#define SM5714_FG_ALERT_INTERVAL		(10 * HZ)
 
 struct sm5714_fg {
 	struct device *dev;
 	struct regmap *regmap;
 	struct power_supply *psy;
+	struct delayed_work alert_work;
+	int last_capacity_level;
 	/* SRAM reads are an address write followed by a data read */
 	struct mutex sram_lock;
 };
@@ -215,9 +222,25 @@ static const enum power_supply_property sm5714_fg_properties[] = {
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_CURRENT_AVG,
 	POWER_SUPPLY_PROP_CAPACITY,
+	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_SCOPE,
 };
+
+static int sm5714_fg_get_capacity_level(struct sm5714_fg *fg, int *level)
+{
+	unsigned int status;
+	int ret;
+
+	ret = regmap_read(fg->regmap, SM5714_FG_REG_STATUS, &status);
+	if (ret)
+		return ret;
+
+	*level = status & SM5714_FG_STATUS_LOW_VOLTAGE ?
+		 POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL :
+		 POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
+	return 0;
+}
 
 static int sm5714_fg_get_property(struct power_supply *psy,
 				  enum power_supply_property psp,
@@ -251,6 +274,8 @@ static int sm5714_fg_get_property(struct power_supply *psy,
 					     &val->intval);
 	case POWER_SUPPLY_PROP_CAPACITY:
 		return sm5714_fg_get_capacity(fg, &val->intval);
+	case POWER_SUPPLY_PROP_CAPACITY_LEVEL:
+		return sm5714_fg_get_capacity_level(fg, &val->intval);
 	case POWER_SUPPLY_PROP_TEMP:
 		return sm5714_fg_get_temp(fg, &val->intval);
 	case POWER_SUPPLY_PROP_SCOPE:
@@ -264,6 +289,21 @@ static int sm5714_fg_get_property(struct power_supply *psy,
 static void sm5714_fg_external_power_changed(struct power_supply *psy)
 {
 	power_supply_changed(psy);
+}
+
+static void sm5714_fg_alert_poll(struct work_struct *work)
+{
+	struct sm5714_fg *fg = container_of(to_delayed_work(work), struct sm5714_fg,
+					   alert_work);
+	int level;
+
+	if (!sm5714_fg_get_capacity_level(fg, &level) &&
+	    level != fg->last_capacity_level) {
+		fg->last_capacity_level = level;
+		power_supply_changed(fg->psy);
+	}
+
+	queue_delayed_work(system_freezable_wq, &fg->alert_work, SM5714_FG_ALERT_INTERVAL);
 }
 
 static const struct power_supply_desc sm5714_fg_desc = {
@@ -354,6 +394,11 @@ static int sm5714_fg_probe(struct i2c_client *client)
 	if (IS_ERR(fg->psy))
 		return dev_err_probe(dev, PTR_ERR(fg->psy),
 				     "failed to register power supply\n");
+
+	ret = devm_delayed_work_autocancel(dev, &fg->alert_work, sm5714_fg_alert_poll);
+	if (ret)
+		return ret;
+	queue_delayed_work(system_freezable_wq, &fg->alert_work, 0);
 
 	return 0;
 }
