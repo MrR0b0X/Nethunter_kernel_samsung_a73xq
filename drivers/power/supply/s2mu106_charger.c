@@ -27,12 +27,31 @@
 #define S2MU106_CHARGE_CURRENT		GENMASK(5, 0)
 #define S2MU106_POLL_INTERVAL		(5 * HZ)
 
+#define S2MU106_MUIC_ADDRESS		0x3e
+#define S2MU106_MUIC_DEVICE_TYPE1	0x47
+#define S2MU106_MUIC_TYPE1_DCP		BIT(6)
+#define S2MU106_MUIC_TYPE1_CDP		BIT(5)
+#define S2MU106_MUIC_TYPE1_SDP		BIT(2)
+#define S2MU106_MUIC_DEVICE_TYPE2	0x48
+#define S2MU106_MUIC_TYPE2_JIG		GENMASK(3, 0)
+#define S2MU106_MUIC_VBUS_STATUS	0x4e
+#define S2MU106_MUIC_VBUS_WAKEUP	BIT(1)
+
 struct s2mu106_charger {
 	struct i2c_client *client;
+	struct i2c_client *muic;
 	struct power_supply *psy;
 	struct delayed_work poll;
 	u8 last_state[3];
+	enum power_supply_usb_type last_usb_type;
 };
+
+static bool s2mu106_chgin_online(unsigned int status)
+{
+	unsigned int input = FIELD_GET(S2MU106_CHGIN_STATUS, status);
+
+	return input == 3 || input == 5;
+}
 
 static int s2mu106_charger_online(struct i2c_client *client)
 {
@@ -40,8 +59,37 @@ static int s2mu106_charger_online(struct i2c_client *client)
 
 	if (state < 0)
 		return state;
-	state = FIELD_GET(S2MU106_CHGIN_STATUS, state);
-	return state == 3 || state == 5;
+	return s2mu106_chgin_online(state);
+}
+
+static enum power_supply_usb_type s2mu106_muic_usb_type(struct i2c_client *muic, bool online)
+{
+	int vbus, type1, type2;
+
+	if (!online || !muic)
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	vbus = i2c_smbus_read_byte_data(muic, S2MU106_MUIC_VBUS_STATUS);
+	if (vbus < 0 || !(vbus & S2MU106_MUIC_VBUS_WAKEUP))
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	type2 = i2c_smbus_read_byte_data(muic, S2MU106_MUIC_DEVICE_TYPE2);
+	if (type2 < 0 || (type2 & S2MU106_MUIC_TYPE2_JIG))
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	/* Recognize the same BC1.2 register values as the Samsung MUIC driver. */
+	type1 = i2c_smbus_read_byte_data(muic, S2MU106_MUIC_DEVICE_TYPE1);
+	switch (type1) {
+	case S2MU106_MUIC_TYPE1_DCP:
+	case S2MU106_MUIC_TYPE1_DCP | S2MU106_MUIC_TYPE1_CDP:
+	case S2MU106_MUIC_TYPE1_DCP | S2MU106_MUIC_TYPE1_SDP:
+		return POWER_SUPPLY_USB_TYPE_DCP;
+	case S2MU106_MUIC_TYPE1_CDP:
+		return POWER_SUPPLY_USB_TYPE_CDP;
+	case S2MU106_MUIC_TYPE1_SDP:
+		return POWER_SUPPLY_USB_TYPE_SDP;
+	default:
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	}
 }
 
 static int s2mu106_charger_status(struct i2c_client *client)
@@ -78,6 +126,11 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	switch (prop) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		ret = s2mu106_charger_online(client);
+		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		ret = s2mu106_charger_online(client);
+		if (ret >= 0)
+			ret = s2mu106_muic_usb_type(chg->muic, ret);
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
 		ret = s2mu106_charger_status(client);
@@ -124,6 +177,7 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 
 static const enum power_supply_property s2mu106_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_USB_TYPE,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
@@ -135,6 +189,8 @@ static const enum power_supply_property s2mu106_charger_properties[] = {
 static const struct power_supply_desc s2mu106_charger_desc = {
 	.name = "s2mu106-charger",
 	.type = POWER_SUPPLY_TYPE_USB,
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) | BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_CDP) | BIT(POWER_SUPPLY_USB_TYPE_DCP),
 	.properties = s2mu106_charger_properties,
 	.num_properties = ARRAY_SIZE(s2mu106_charger_properties),
 	.get_property = s2mu106_charger_get_property,
@@ -143,6 +199,8 @@ static const struct power_supply_desc s2mu106_charger_desc = {
 static void s2mu106_charger_poll(struct work_struct *work)
 {
 	struct s2mu106_charger *chg = container_of(work, struct s2mu106_charger, poll.work);
+	enum power_supply_usb_type usb_type;
+	bool changed = false;
 	int input, charge, battery;
 
 	input = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS0);
@@ -154,8 +212,15 @@ static void s2mu106_charger_poll(struct work_struct *work)
 		chg->last_state[0] = input;
 		chg->last_state[1] = charge;
 		chg->last_state[2] = battery;
-		power_supply_changed(chg->psy);
+		changed = true;
 	}
+	usb_type = s2mu106_muic_usb_type(chg->muic, input >= 0 && s2mu106_chgin_online(input));
+	if (usb_type != chg->last_usb_type) {
+		chg->last_usb_type = usb_type;
+		changed = true;
+	}
+	if (changed)
+		power_supply_changed(chg->psy);
 	queue_delayed_work(system_freezable_wq, &chg->poll, S2MU106_POLL_INTERVAL);
 }
 
@@ -176,6 +241,11 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	if (!chg)
 		return -ENOMEM;
 	chg->client = client;
+	chg->muic = devm_i2c_new_dummy_device(dev, client->adapter, S2MU106_MUIC_ADDRESS);
+	if (IS_ERR(chg->muic)) {
+		dev_warn(dev, "MUIC unavailable: %ld\n", PTR_ERR(chg->muic));
+		chg->muic = NULL;
+	}
 	config.drv_data = chg;
 	chg->psy = devm_power_supply_register(dev, &s2mu106_charger_desc, &config);
 	if (IS_ERR(chg->psy))
