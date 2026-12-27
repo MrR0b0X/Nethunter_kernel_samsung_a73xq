@@ -21,11 +21,12 @@
  * it, and a PD source gives its 5 V default. Nor is the role ever swapped
  * once attached.
  *
- * A sink-only connector can report CC state without changing the boot
- * firmware's port configuration or controlling USB roles and VBUS.
+ * A sink-only connector can report CC state without reconfiguring the
+ * USB data role or driving VBUS.
  */
 
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/mod_devicetable.h>
@@ -52,6 +53,8 @@
 #define SM5714_TC_STATUS1		0x0b
 #define  SM5714_TC_STATUS1_VBUSPOK	BIT(0)
 #define  SM5714_TC_STATUS1_ATTACH	BIT(3)
+#define SM5714_TC_STATUS2		0x0c
+#define  SM5714_TC_STATUS2_VBUS_0V	BIT(5)
 #define SM5714_TC_STATUS3		0x0d
 #define  SM5714_TC_STATUS3_WATER		BIT(0)
 #define  SM5714_TC_STATUS3_CC_OVP	GENMASK(2, 1)
@@ -60,6 +63,15 @@
 #define  SM5714_TC_STATUS5_SBU_OVP	GENMASK(1, 0)
 #define  SM5714_TC_STATUS5_CC_ABNORMAL	BIT(7)
 #define SM5714_TC_STATUS3_FAULT		(SM5714_TC_STATUS3_WATER | SM5714_TC_STATUS3_CC_OVP)
+#define SM5714_TC_ADC_CNTL1		0x19
+#define  SM5714_TC_ADC_DONE		BIT(7)
+#define  SM5714_TC_ADC_SBU1		0x09
+#define  SM5714_TC_ADC_SBU2		0x0b
+#define SM5714_TC_ADC_CNTL2		0x1a
+#define SM5714_TC_CORR_CNTL5		0x24
+#define SM5714_TC_CORR_CNTL6		0x25
+#define SM5714_TC_SBU_OFF_THRESHOLD	0x24
+#define SM5714_TC_SBU_ON_THRESHOLD	0x3e
 #define SM5714_TC_CC_STATUS		0x28
 /* what is on the other end */
 #define  SM5714_TC_CC_ATTACH		GENMASK(2, 0)
@@ -125,6 +137,10 @@ struct sm5714_tc {
 	bool polling;
 	bool monitor_only;
 	bool port_fault;
+	bool boot_wet;
+	bool restore_sbu_bias;
+	unsigned int saved_corr5;
+	unsigned int saved_corr6;
 	bool stopped;
 	bool ready;
 	enum typec_port_type port_type;
@@ -312,6 +328,129 @@ static void sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
 	typec_set_pwr_opmode(tc->port, mode);
 }
 
+static int sm5714_tc_read_adc(struct sm5714_tc *tc, unsigned int channel,
+			      unsigned int *value)
+{
+	unsigned int status;
+	int ret;
+
+	ret = regmap_write(tc->regmap, SM5714_TC_ADC_CNTL1, channel);
+	if (ret)
+		return ret;
+	ret = regmap_read_poll_timeout(tc->regmap, SM5714_TC_ADC_CNTL1, status,
+				       status & SM5714_TC_ADC_DONE, 1000, 10000);
+	if (ret)
+		return ret;
+
+	return regmap_read(tc->regmap, SM5714_TC_ADC_CNTL2, value);
+}
+
+static int sm5714_tc_read_sbu(struct sm5714_tc *tc, unsigned int *sbu1,
+			      unsigned int *sbu2)
+{
+	int ret;
+
+	ret = sm5714_tc_read_adc(tc, SM5714_TC_ADC_SBU1, sbu1);
+	if (ret)
+		return ret;
+
+	return sm5714_tc_read_adc(tc, SM5714_TC_ADC_SBU2, sbu2);
+}
+
+static int sm5714_tc_restore_sbu_bias(struct sm5714_tc *tc)
+{
+	int ret, restore6;
+
+	if (!tc->restore_sbu_bias)
+		return 0;
+
+	ret = regmap_write(tc->regmap, SM5714_TC_CORR_CNTL5, tc->saved_corr5);
+	restore6 = regmap_write(tc->regmap, SM5714_TC_CORR_CNTL6, tc->saved_corr6);
+	if (!ret && !restore6)
+		tc->restore_sbu_bias = false;
+
+	return ret ?: restore6;
+}
+
+static int sm5714_tc_read_sbu_biased(struct sm5714_tc *tc, unsigned int *sbu1,
+				     unsigned int *sbu2)
+{
+	int ret, restore;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_CORR_CNTL5, &tc->saved_corr5);
+	if (ret)
+		return ret;
+	ret = regmap_read(tc->regmap, SM5714_TC_CORR_CNTL6, &tc->saved_corr6);
+	if (ret)
+		return ret;
+
+	tc->restore_sbu_bias = true;
+	ret = regmap_write(tc->regmap, SM5714_TC_CORR_CNTL5, 0x98);
+	if (!ret)
+		ret = regmap_write(tc->regmap, SM5714_TC_CORR_CNTL6, 0x40);
+	if (!ret) {
+		usleep_range(5000, 5100);
+		ret = sm5714_tc_read_sbu(tc, sbu1, sbu2);
+	}
+
+	restore = sm5714_tc_restore_sbu_bias(tc);
+	return ret ?: restore;
+}
+
+/* A single sample of Samsung's boot-time SBU moisture check. */
+static int sm5714_tc_sbu_wet(struct sm5714_tc *tc)
+{
+	unsigned int sbu1, sbu2, biased1, biased2;
+	int ret;
+
+	ret = sm5714_tc_read_sbu(tc, &sbu1, &sbu2);
+	if (ret)
+		return ret;
+	if (min(sbu1, sbu2) > SM5714_TC_SBU_OFF_THRESHOLD)
+		return 1;
+	if (max(sbu1, sbu2) <= SM5714_TC_SBU_ON_THRESHOLD)
+		return 0;
+
+	ret = sm5714_tc_read_sbu_biased(tc, &biased1, &biased2);
+	if (ret)
+		return ret;
+
+	return min(sbu1, sbu2) >= 2 || max(biased1, biased2) <= SM5714_TC_SBU_ON_THRESHOLD;
+}
+
+static int sm5714_tc_check_boot_water(struct sm5714_tc *tc)
+{
+	unsigned int status2, status3, adc_control;
+	int ret, restore, sample;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS2, &status2);
+	if (ret)
+		return ret;
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &status3);
+	if (ret)
+		return ret;
+	if (status2 & SM5714_TC_STATUS2_VBUS_0V || status3 & SM5714_TC_STATUS3_FAULT)
+		return 0;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_ADC_CNTL1, &adc_control);
+	if (ret)
+		return ret;
+
+	for (sample = 0; sample < 3; sample++) {
+		if (sample)
+			msleep(100);
+		ret = sm5714_tc_sbu_wet(tc);
+		if (ret <= 0)
+			break;
+	}
+	restore = regmap_write(tc->regmap, SM5714_TC_ADC_CNTL1,
+			       adc_control & ~SM5714_TC_ADC_DONE);
+	if (ret < 0)
+		return ret;
+
+	return restore ?: ret;
+}
+
 /*
  * What is on the port now, and the port after it (tc->lock held): out of
  * the host role before VBUS goes; VBUS out before the host role starts.
@@ -319,18 +458,30 @@ static void sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
 static int sm5714_tc_update(struct sm5714_tc *tc)
 {
 	enum sm5714_tc_state st = SM5714_TC_DETACHED;
-	unsigned int st1 = 0, st3, st5 = 0, cc = 0;
+	unsigned int st1 = 0, st2, st3, st5 = 0, cc = 0;
 	int ret, vbus_ret;
+
+	ret = sm5714_tc_restore_sbu_bias(tc);
+	if (ret)
+		return ret;
 
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3);
 	if (ret)
 		return ret;
+	if (tc->boot_wet && !(st3 & SM5714_TC_STATUS3_FAULT)) {
+		ret = regmap_read(tc->regmap, SM5714_TC_STATUS2, &st2);
+		if (ret)
+			return ret;
+		if (st2 & SM5714_TC_STATUS2_VBUS_0V)
+			tc->boot_wet = false;
+	}
 	if (!(st3 & SM5714_TC_STATUS3_FAULT)) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &st5);
 		if (ret)
 			return ret;
 	}
-	tc->port_fault = (st3 & SM5714_TC_STATUS3_FAULT) || (st5 & SM5714_TC_STATUS5_SBU_OVP);
+	tc->port_fault = tc->boot_wet || (st3 & SM5714_TC_STATUS3_FAULT) ||
+			 (st5 & SM5714_TC_STATUS5_SBU_OVP);
 
 	if (!tc->port_fault) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1);
@@ -448,6 +599,7 @@ static void sm5714_tc_stop(struct sm5714_tc *tc)
 		if (tc->stopped)
 			return;
 		tc->stopped = true;
+		sm5714_tc_restore_sbu_bias(tc);
 		if (!tc->monitor_only) {
 			sm5714_tc_role(tc, USB_ROLE_DEVICE);
 			sm5714_tc_vbus(tc, false);
@@ -546,6 +698,12 @@ static int sm5714_tc_probe(struct i2c_client *client)
 
 	if (tc->monitor_only) {
 		guard(mutex)(&tc->lock);
+		if (device_property_read_bool(dev, "siliconmitus,boot-water-check")) {
+			ret = sm5714_tc_check_boot_water(tc);
+			if (ret < 0)
+				dev_warn(dev, "cannot sample SBU at boot: %d\n", ret);
+			tc->boot_wet = ret > 0;
+		}
 		sm5714_tc_update_and_queue(tc);
 		return 0;
 	}

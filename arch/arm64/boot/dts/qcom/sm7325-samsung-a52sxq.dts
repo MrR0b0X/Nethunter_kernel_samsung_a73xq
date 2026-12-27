@@ -65,6 +65,7 @@
 	typec@33 {
 		compatible = "siliconmitus,sm5714-typec";
 		reg = <0x33>;
+		siliconmitus,boot-water-check;
 
 		connector {
 			compatible = "usb-c-connector";
