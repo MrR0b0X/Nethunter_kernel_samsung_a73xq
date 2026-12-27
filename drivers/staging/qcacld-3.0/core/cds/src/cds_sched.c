@@ -120,17 +120,9 @@ static void cds_rx_thread_log_cpu_affinity_change(unsigned char core_affine_cnt,
 						  struct cpumask *old_mask,
 						  struct cpumask *new_mask)
 {
-	char new_mask_str[10];
-	char old_mask_str[10];
-
-	qdf_mem_zero(new_mask_str, sizeof(new_mask_str));
-	qdf_mem_zero(new_mask_str, sizeof(old_mask_str));
-
-	cpumap_print_to_pagebuf(false, old_mask_str, old_mask);
-	cpumap_print_to_pagebuf(false, new_mask_str, new_mask);
-
-	cds_debug("num online cores %d, high tput req %d, Rx_thread old mask %s new mask %s",
-		  core_affine_cnt, tput_req, old_mask_str, new_mask_str);
+	cds_debug("num online cores %d, high tput req %d, Rx_thread old mask %*pb new mask %*pb",
+		  core_affine_cnt, tput_req, cpumask_pr_args(old_mask),
+		  cpumask_pr_args(new_mask));
 }
 #else
 static void cds_rx_thread_log_cpu_affinity_change(unsigned char core_affine_cnt,
@@ -846,9 +838,7 @@ static int cds_ol_rx_thread(void *arg)
 	}
 
 	cds_debug("Exiting CDS OL rx thread");
-	complete_and_exit(&pSchedContext->ol_rx_shutdown, 0);
-
-	return 0;
+	kthread_complete_and_exit(&pSchedContext->ol_rx_shutdown, 0);
 }
 
 void cds_resume_rx_thread(void)
