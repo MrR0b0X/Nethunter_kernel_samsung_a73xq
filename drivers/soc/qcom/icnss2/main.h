@@ -739,6 +739,7 @@ struct icnss_priv {
 	struct mutex tcdev_lock;
 	struct mutex wpss_lock;
 	bool is_chain1_supported;
+	bool sysfs_ready;
 	u32 hw_trc_override;
 	struct icnss_dms_data dms;
 	u8 use_nv_mac;

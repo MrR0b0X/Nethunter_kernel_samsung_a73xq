@@ -2764,15 +2764,26 @@ out:
 
 static void icnss_wpss_self_recovery(struct work_struct *wpss_load_work)
 {
-	int ret;
 	struct icnss_priv *priv = icnss_get_plat_priv();
+	int ret;
+
+	if (!priv)
+		return;
+
+	mutex_lock(&priv->wpss_lock);
+	if (!priv->rproc)
+		goto out_unlock;
 
 	rproc_shutdown(priv->rproc);
 	ret = rproc_boot(priv->rproc);
 	if (ret) {
-		icnss_pr_err("Failed to self recover wpss rproc, ret: %d", ret);
+		icnss_pr_err("Failed to recover WPSS: %d\n", ret);
 		rproc_put(priv->rproc);
+		priv->rproc = NULL;
 	}
+
+out_unlock:
+	mutex_unlock(&priv->wpss_lock);
 }
 
 /**
@@ -5718,68 +5729,42 @@ static void icnss_remove_sysfs_link(struct icnss_priv *priv)
 }
 
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
-union icnss_device_group_devres {
-	const struct attribute_group *group;
-};
-
-static void devm_icnss_group_remove(struct device *dev, void *res)
-{
-	union icnss_device_group_devres *devres = res;
-	const struct attribute_group *group = devres->group;
-
-	icnss_pr_dbg("%s: removing group %p\n", __func__, group);
-	sysfs_remove_group(&dev->kobj, group);
-}
-
-static int devm_icnss_group_match(struct device *dev, void *res, void *data)
-{
-	return ((union icnss_device_group_devres *)res) == data;
-}
-
-static void icnss_devm_device_remove_group(struct icnss_priv *priv)
-{
-	WARN_ON(devres_release(&priv->pdev->dev,
-			       devm_icnss_group_remove, devm_icnss_group_match,
-			       (void *)&icnss_attr_group));
-}
-#else
-static void icnss_devm_device_remove_group(struct icnss_priv *priv)
-{
-	devm_device_remove_group(&priv->pdev->dev, &icnss_attr_group);
-}
-#endif
-
 static int icnss_sysfs_create(struct icnss_priv *priv)
 {
-	int ret = 0;
+	struct device *dev = &priv->pdev->dev;
+	int ret;
 
-	ret = devm_device_add_group(&priv->pdev->dev,
-				    &icnss_attr_group);
-	if (ret) {
-		icnss_pr_err("Failed to create icnss device group, err = %d\n",
-			     ret);
-		goto out;
-	}
+	ret = device_add_group(dev, &icnss_attr_group);
+	if (ret)
+		return ret;
 
-	icnss_create_sysfs_link(priv);
+	ret = icnss_create_sysfs_link(priv);
+	if (ret)
+		goto remove_group;
 
 	ret = icnss_create_shutdown_sysfs(priv);
 	if (ret)
-		goto remove_icnss_group;
+		goto remove_link;
 
+	priv->sysfs_ready = true;
 	return 0;
-remove_icnss_group:
-	icnss_devm_device_remove_group(priv);
-out:
+
+remove_link:
+	icnss_remove_sysfs_link(priv);
+remove_group:
+	device_remove_group(dev, &icnss_attr_group);
 	return ret;
 }
 
 static void icnss_sysfs_destroy(struct icnss_priv *priv)
 {
+	if (!priv->sysfs_ready)
+		return;
+
 	icnss_destroy_shutdown_sysfs(priv);
 	icnss_remove_sysfs_link(priv);
-	icnss_devm_device_remove_group(priv);
+	device_remove_group(&priv->pdev->dev, &icnss_attr_group);
+	priv->sysfs_ready = false;
 }
 
 static int icnss_get_wcn_ktb_info(struct icnss_priv *priv)
@@ -5816,6 +5801,14 @@ static int icnss_get_wcn_ktb_info(struct icnss_priv *priv)
 	}
 
 	return 0;
+}
+
+static void icnss_unmap_msi(void *data)
+{
+	struct icnss_priv *priv = data;
+
+	dma_unmap_resource(&priv->pdev->dev, priv->msi_addr_iova,
+			   PAGE_SIZE, DMA_FROM_DEVICE, 0);
 }
 
 static int icnss_resource_parse(struct icnss_priv *priv)
@@ -5936,6 +5929,10 @@ static int icnss_resource_parse(struct icnss_priv *priv)
 			ret = -ENOMEM;
 			goto put_clk;
 		}
+		ret = devm_add_action_or_reset(dev, icnss_unmap_msi, priv);
+		if (ret)
+			goto put_clk;
+
 		icnss_pr_dbg("MSI Addr pa: %pa, iova: %lluK\n",
 			     &priv->msi_addr_pa,
 			     priv->msi_addr_iova);
@@ -6204,10 +6201,20 @@ static inline int icnss_dt_parse_iommu_address(struct device *dev, u32 *addr_win
 }
 #endif
 
-static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
+static void icnss_clear_smmu_fault_handler(void *data)
+{
+	struct iommu_domain *domain = data;
+
+	iommu_set_fault_handler(domain, NULL, NULL);
+}
+
+static int icnss_set_smmu_fault_handler(struct icnss_priv *priv)
 {
 	iommu_set_fault_handler(priv->iommu_domain,
 				icnss_smmu_fault_handler, priv);
+	return devm_add_action_or_reset(&priv->pdev->dev,
+					icnss_clear_smmu_fault_handler,
+					priv->iommu_domain);
 }
 
 static int icnss_smmu_dt_parse(struct icnss_priv *priv)
@@ -6264,9 +6271,13 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 			icnss_pr_dbg("SMMU S1 stage enabled\n");
 			priv->smmu_s1_enable = true;
 			if (priv->device_id == WCN6750_DEVICE_ID ||
-			    priv->device_id == WCN6450_DEVICE_ID)
-				icnss_set_smmu_fault_handler(priv);
-			else if (priv->device_id == WCN7750_DEVICE_ID ||
+			    priv->device_id == WCN6450_DEVICE_ID) {
+				ret = icnss_set_smmu_fault_handler(priv);
+				if (ret) {
+					of_node_put(iommu_group_node);
+					return ret;
+				}
+			} else if (priv->device_id == WCN7750_DEVICE_ID ||
 				 priv->device_id == WCN8750_DEVICE_ID)
 				icnss_register_iommu_fault_handler_irq(priv);
 		}
@@ -6808,6 +6819,21 @@ static int icnss_probe(struct platform_device *pdev)
 	if (priv->is_slate_rfa)
 		init_completion(&priv->slate_boot_complete);
 
+	if (priv->wpss_supported || priv->rproc_fw_download)
+		INIT_WORK(&wpss_loader, icnss_wpss_load);
+
+	timer_setup(&priv->recovery_timer,
+		    icnss_recovery_timeout_hdlr, 0);
+
+	if (priv->wpss_self_recovery_enabled) {
+		INIT_WORK(&wpss_ssr_work, icnss_wpss_self_recovery);
+		timer_setup(&priv->wpss_ssr_timer,
+			    icnss_wpss_ssr_timeout_hdlr, 0);
+	}
+
+	init_completion(&priv->unblock_shutdown);
+	INIT_LIST_HEAD(&priv->icnss_tcdev_list);
+
 	ret = icnss_register_fw_service(priv);
 	if (ret < 0) {
 		icnss_pr_err("fw service registration failed: %d\n", ret);
@@ -6815,20 +6841,10 @@ static int icnss_probe(struct platform_device *pdev)
 	}
 	icnss_power_misc_params_init(priv);
 
-	icnss_enable_recovery(priv);
-
-	icnss_debugfs_create(priv);
-
-	icnss_sysfs_create(priv);
-
 	ret = device_init_wakeup(&priv->pdev->dev, true);
 	if (ret)
 		icnss_pr_err("Failed to init platform device wakeup source, err = %d\n",
 			     ret);
-
-	icnss_set_plat_priv(priv);
-
-	init_completion(&priv->unblock_shutdown);
 
 	if (priv->device_id == WCN6750_DEVICE_ID ||
 	    priv->device_id == WCN7750_DEVICE_ID ||
@@ -6851,7 +6867,9 @@ static int icnss_probe(struct platform_device *pdev)
 
 		init_completion(&priv->smp2p_soc_wake_wait);
 		icnss_runtime_pm_init(priv);
-		icnss_aop_interface_init(priv);
+		ret = icnss_aop_interface_init(priv);
+		if (ret)
+			dev_warn(dev, "failed to initialize WLAN AOSS: %d\n", ret);
 		set_bit(ICNSS_COLD_BOOT_CAL, &priv->state);
 		priv->bdf_download_support = true;
 	}
@@ -6871,20 +6889,16 @@ static int icnss_probe(struct platform_device *pdev)
 			     priv->use_nv_mac ? "Mandatory":"Not Mandatory");
 	}
 
-	if (priv->wpss_supported || priv->rproc_fw_download)
-		INIT_WORK(&wpss_loader, icnss_wpss_load);
-
-	timer_setup(&priv->recovery_timer,
-		    icnss_recovery_timeout_hdlr, 0);
-
-	if (priv->wpss_self_recovery_enabled) {
-		INIT_WORK(&wpss_ssr_work, icnss_wpss_self_recovery);
-		timer_setup(&priv->wpss_ssr_timer,
-			    icnss_wpss_ssr_timeout_hdlr, 0);
-	}
-
 	icnss_register_ims_service(priv);
-	INIT_LIST_HEAD(&priv->icnss_tcdev_list);
+	ret = icnss_enable_recovery(priv);
+	if (ret)
+		dev_warn(dev, "failed to initialize recovery: %d\n", ret);
+
+	icnss_set_plat_priv(priv);
+	icnss_debugfs_create(priv);
+	ret = icnss_sysfs_create(priv);
+	if (ret)
+		dev_warn(dev, "failed to create ICNSS sysfs interfaces: %d\n", ret);
 
 	icnss_pr_info("Platform driver probed successfully\n");
 
@@ -6921,7 +6935,7 @@ static void icnss_destroy_ramdump_device(struct icnss_ramdump_info *ramdump_info
 static void icnss_unregister_power_supply_notifier(struct icnss_priv *priv)
 {
 	if (priv->batt_psy)
-		power_supply_put(penv->batt_psy);
+		power_supply_put(priv->batt_psy);
 
 	if (priv->psf_supported) {
 		flush_workqueue(priv->soc_update_wq);
@@ -6942,8 +6956,10 @@ static void icnss_remove(struct platform_device *pdev)
 
 	icnss_timer_delete(&priv->recovery_timer);
 
-	if (priv->wpss_self_recovery_enabled)
-		icnss_timer_delete(&priv->wpss_ssr_timer);
+	if (priv->wpss_self_recovery_enabled) {
+		timer_shutdown_sync(&priv->wpss_ssr_timer);
+		cancel_work_sync(&wpss_ssr_work);
+	}
 
 	device_init_wakeup(&priv->pdev->dev, false);
 
@@ -6951,7 +6967,7 @@ static void icnss_remove(struct platform_device *pdev)
 
 	icnss_debugfs_destroy(priv);
 
-	icnss_unregister_power_supply_notifier(penv);
+	icnss_unregister_power_supply_notifier(priv);
 
 	icnss_sysfs_destroy(priv);
 
@@ -7019,6 +7035,7 @@ static void icnss_remove(struct platform_device *pdev)
 
 	icnss_deinitialize_mem_pool();
 
+	icnss_set_plat_priv(NULL);
 	dev_set_drvdata(&pdev->dev, NULL);
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0))
