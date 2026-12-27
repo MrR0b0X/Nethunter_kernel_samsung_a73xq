@@ -58,6 +58,25 @@
 	};
 };
 
+&i2c8 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	typec@33 {
+		compatible = "siliconmitus,sm5714-typec";
+		reg = <0x33>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			power-role = "sink";
+			data-role = "device";
+			pd-disable;
+			typec-power-opmode = "default";
+		};
+	};
+};
+
 &cci1_i2c0 {
 	camera@2d {
 		compatible = "samsung,s5k3l6";
