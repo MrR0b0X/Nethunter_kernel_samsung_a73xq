@@ -335,7 +335,7 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc)
 
 int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, uint32_t duration,
-	uint64_t *cookie)
+	u64 cookie)
 {
 	struct p2p_roc_req roc_req = {0};
 	struct wlan_objmgr_psoc *psoc;
@@ -397,14 +397,14 @@ int wlan_cfg80211_cancel_roc(struct wlan_objmgr_vdev *vdev,
 	}
 
 	return qdf_status_to_os_return(
-		ucfg_p2p_roc_cancel_req(psoc, cookie));
+		ucfg_p2p_roc_cancel_req(psoc, wlan_vdev_get_id(vdev), cookie));
 }
 
 int wlan_cfg80211_mgmt_tx(struct wlan_objmgr_vdev *vdev,
 		struct ieee80211_channel *chan, bool offchan,
 		unsigned int wait,
 		const uint8_t *buf, uint32_t len, bool no_cck,
-		bool dont_wait_for_ack, uint64_t *cookie)
+		bool dont_wait_for_ack, u64 cookie)
 {
 	struct p2p_mgmt_tx mgmt_tx = {0};
 	struct wlan_objmgr_psoc *psoc;

@@ -817,7 +817,6 @@ hdd_sendactionframe(struct hdd_adapter *adapter, const uint8_t *bssid,
 	int frame_len, ret = 0;
 	uint8_t *frame;
 	struct ieee80211_hdr_3addr *hdr;
-	u64 cookie;
 	struct hdd_station_ctx *sta_ctx;
 	struct hdd_context *hdd_ctx;
 	tpSirMacVendorSpecificFrameHdr vendor =
@@ -926,13 +925,13 @@ hdd_sendactionframe(struct hdd_adapter *adapter, const uint8_t *bssid,
 	params.len = frame_len;
 	params.no_cck = 1;
 	params.dont_wait_for_ack = 1;
-	ret = wlan_hdd_mgmt_tx(NULL, &adapter->wdev, &params, &cookie);
+	ret = wlan_hdd_mgmt_tx(NULL, &adapter->wdev, &params, 0);
 #else
 	ret = wlan_hdd_mgmt_tx(NULL,
 			       &(adapter->wdev),
 			       &chan, 0,
 
-			       dwell_time, frame, frame_len, 1, 1, &cookie);
+			       dwell_time, frame, frame_len, 1, 1, 0);
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0) */
 
 	qdf_mem_free(frame);

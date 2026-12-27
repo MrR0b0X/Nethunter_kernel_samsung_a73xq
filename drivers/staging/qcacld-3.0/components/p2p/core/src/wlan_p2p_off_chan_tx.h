@@ -173,7 +173,7 @@ struct tx_action_context {
 	int vdev_id;
 	int scan_id;
 	uint64_t roc_cookie;
-	int32_t id;
+	u64 id;
 	qdf_freq_t chan_freq;
 	uint8_t *buf;
 	int buf_len;

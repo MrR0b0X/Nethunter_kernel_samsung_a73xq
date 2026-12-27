@@ -101,15 +101,19 @@ struct p2p_roc_context {
 	enum roc_type roc_type;
 	qdf_mc_timer_t roc_timer;
 	enum roc_state roc_state;
-	int32_t id;
+	u64 id;
 };
 
 /**
  * struct cancel_roc_context - p2p cancel roc context
  * @p2p_soc_obj:      Pointer to SoC global p2p private object
- * @cookie:           Cookie which is given by supplicant
+ * @match_id:         Match the cfg80211 identifier instead of a local context pointer
+ * @vdev_id:          Interface for a cfg80211 cancellation
+ * @cookie:           Request identifier or local context pointer
  */
 struct cancel_roc_context {
+	bool match_id;
+	u32 vdev_id;
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	uint64_t cookie;
 };
@@ -153,7 +157,8 @@ struct p2p_roc_context *p2p_find_current_roc_ctx(
 /**
  * p2p_find_roc_by_tx_ctx() - Find out roc context by tx context
  * @p2p_soc_obj: p2p psoc private object
- * @cookie: cookie is the key to find out roc context
+ * @cookie: cfg80211 management TX identifier
+ * @vdev_id: interface that initiated management TX
  *
  * This function finds out roc context by tx context from p2p psoc
  * private object
@@ -162,7 +167,7 @@ struct p2p_roc_context *p2p_find_current_roc_ctx(
  *         NULL                   - failure
  */
 struct p2p_roc_context *p2p_find_roc_by_tx_ctx(
-	struct p2p_soc_priv_obj *p2p_soc_obj, uint64_t cookie);
+	struct p2p_soc_priv_obj *p2p_soc_obj, u64 cookie, u32 vdev_id);
 
 /**
  * p2p_find_roc_by_chan_freq() - Find out roc context by channel

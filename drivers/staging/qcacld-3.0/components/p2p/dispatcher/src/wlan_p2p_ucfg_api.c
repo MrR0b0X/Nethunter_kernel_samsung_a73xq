@@ -111,13 +111,12 @@ QDF_STATUS ucfg_p2p_psoc_stop(struct wlan_objmgr_psoc *soc)
 }
 
 QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
-	struct p2p_roc_req *roc_req, uint64_t *cookie)
+	struct p2p_roc_req *roc_req, u64 cookie)
 {
 	struct scheduler_msg msg = {0};
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	struct p2p_roc_context *roc_ctx;
 	QDF_STATUS status;
-	int32_t id;
 
 	p2p_debug("soc:%pK, vdev_id:%d, chanfreq:%d, phy_mode:%d, duration:%d",
 		  soc, roc_req->vdev_id, roc_req->chan_freq,
@@ -139,14 +138,6 @@ QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
 	if (!roc_ctx)
 		return QDF_STATUS_E_NOMEM;
 
-	status = qdf_idr_alloc(&p2p_soc_obj->p2p_idr, roc_ctx, &id);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		qdf_mem_free(roc_ctx);
-		p2p_err("failed to alloc idr, status %d", status);
-		return status;
-	}
-
-	*cookie = (uint64_t)id;
 	roc_ctx->p2p_soc_obj = p2p_soc_obj;
 	roc_ctx->vdev_id = roc_req->vdev_id;
 	roc_ctx->chan_freq = roc_req->chan_freq;
@@ -154,7 +145,7 @@ QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
 	roc_ctx->duration = roc_req->duration;
 	roc_ctx->roc_state = ROC_STATE_IDLE;
 	roc_ctx->roc_type = USER_REQUESTED;
-	roc_ctx->id = id;
+	roc_ctx->id = cookie;
 	msg.type = P2P_ROC_REQ;
 	msg.bodyptr = roc_ctx;
 	msg.callback = p2p_process_cmd;
@@ -164,21 +155,19 @@ QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
 					&msg);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		qdf_mem_free(roc_ctx);
-		qdf_idr_remove(&p2p_soc_obj->p2p_idr, id);
 		p2p_err("post msg fail:%d", status);
 	}
-	p2p_debug("cookie = 0x%llx", *cookie);
+	p2p_debug("cookie = 0x%llx", cookie);
 
 	return status;
 }
 
 QDF_STATUS ucfg_p2p_roc_cancel_req(struct wlan_objmgr_psoc *soc,
-	uint64_t cookie)
+	u32 vdev_id, u64 cookie)
 {
 	struct scheduler_msg msg = {0};
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	struct cancel_roc_context *cancel_roc;
-	void *roc_ctx = NULL;
 	QDF_STATUS status;
 
 	p2p_debug("soc:%pK, cookie:0x%llx", soc, cookie);
@@ -195,20 +184,14 @@ QDF_STATUS ucfg_p2p_roc_cancel_req(struct wlan_objmgr_psoc *soc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	status = qdf_idr_find(&p2p_soc_obj->p2p_idr,
-			      cookie, &roc_ctx);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		p2p_debug("invalid id for cookie 0x%llx", cookie);
-		return QDF_STATUS_E_INVAL;
-	}
-
 	cancel_roc = qdf_mem_malloc(sizeof(*cancel_roc));
 	if (!cancel_roc)
 		return QDF_STATUS_E_NOMEM;
 
-
 	cancel_roc->p2p_soc_obj = p2p_soc_obj;
-	cancel_roc->cookie = (uintptr_t)roc_ctx;
+	cancel_roc->cookie = cookie;
+	cancel_roc->match_id = true;
+	cancel_roc->vdev_id = vdev_id;
 	msg.type = P2P_CANCEL_ROC_REQ;
 	msg.bodyptr = cancel_roc;
 	msg.callback = p2p_process_cmd;
@@ -317,13 +300,12 @@ QDF_STATUS ucfg_p2p_cleanup_tx_by_psoc(struct wlan_objmgr_psoc *psoc)
 }
 
 QDF_STATUS ucfg_p2p_mgmt_tx(struct wlan_objmgr_psoc *soc,
-	struct p2p_mgmt_tx *mgmt_frm, uint64_t *cookie)
+	struct p2p_mgmt_tx *mgmt_frm, u64 cookie)
 {
 	struct scheduler_msg msg = {0};
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	struct  tx_action_context *tx_action;
 	QDF_STATUS status;
-	int32_t id;
 
 	p2p_debug("soc:%pK, vdev_id:%d, freq:%d, wait:%d, buf_len:%d,"
 		  " cck:%d, no ack:%d, off chan:%d",
@@ -347,20 +329,6 @@ QDF_STATUS ucfg_p2p_mgmt_tx(struct wlan_objmgr_psoc *soc,
 	if (!tx_action)
 		return QDF_STATUS_E_NOMEM;
 
-	/* return cookie just for ota ack frames */
-	if (mgmt_frm->dont_wait_for_ack)
-		id = 0;
-	else {
-		status = qdf_idr_alloc(&p2p_soc_obj->p2p_idr,
-				       tx_action, &id);
-		if (QDF_IS_STATUS_ERROR(status)) {
-			qdf_mem_free(tx_action);
-			p2p_err("failed to alloc idr, status :%d", status);
-			return status;
-		}
-	}
-
-	*cookie = (uint64_t)id;
 	tx_action->p2p_soc_obj = p2p_soc_obj;
 	tx_action->vdev_id = mgmt_frm->vdev_id;
 	tx_action->chan_freq = mgmt_frm->chan_freq;
@@ -376,7 +344,7 @@ QDF_STATUS ucfg_p2p_mgmt_tx(struct wlan_objmgr_psoc *soc,
 	}
 	qdf_mem_copy(tx_action->buf, mgmt_frm->buf, tx_action->buf_len);
 	tx_action->nbuf = NULL;
-	tx_action->id = id;
+	tx_action->id = cookie;
 
 	p2p_rand_mac_tx(tx_action);
 
@@ -389,14 +357,12 @@ QDF_STATUS ucfg_p2p_mgmt_tx(struct wlan_objmgr_psoc *soc,
 					QDF_MODULE_ID_OS_IF,
 					&msg);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		if (id)
-			qdf_idr_remove(&p2p_soc_obj->p2p_idr, id);
 		qdf_mem_free(tx_action->buf);
 		qdf_mem_free(tx_action);
 		p2p_err("post msg fail:%d", status);
 	}
 
-	p2p_debug("cookie = 0x%llx", *cookie);
+	p2p_debug("cookie = 0x%llx", cookie);
 
 	return status;
 }
@@ -407,7 +373,6 @@ QDF_STATUS ucfg_p2p_mgmt_tx_cancel(struct wlan_objmgr_psoc *soc,
 	struct scheduler_msg msg = {0};
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	struct cancel_roc_context *cancel_tx;
-	void *tx_ctx;
 	QDF_STATUS status;
 
 	p2p_debug("soc:%pK, cookie:0x%llx", soc, cookie);
@@ -424,12 +389,6 @@ QDF_STATUS ucfg_p2p_mgmt_tx_cancel(struct wlan_objmgr_psoc *soc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	status = qdf_idr_find(&p2p_soc_obj->p2p_idr,
-			      (int32_t)cookie, &tx_ctx);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		p2p_debug("invalid id for cookie 0x%llx", cookie);
-		return QDF_STATUS_E_INVAL;
-	}
 	p2p_del_random_mac(soc, wlan_vdev_get_id(vdev), cookie);
 
 	cancel_tx = qdf_mem_malloc(sizeof(*cancel_tx));
@@ -437,7 +396,9 @@ QDF_STATUS ucfg_p2p_mgmt_tx_cancel(struct wlan_objmgr_psoc *soc,
 		return QDF_STATUS_E_NOMEM;
 
 	cancel_tx->p2p_soc_obj = p2p_soc_obj;
-	cancel_tx->cookie = (uintptr_t)tx_ctx;
+	cancel_tx->cookie = cookie;
+	cancel_tx->match_id = true;
+	cancel_tx->vdev_id = wlan_vdev_get_id(vdev);
 	msg.type = P2P_MGMT_TX_CANCEL;
 	msg.bodyptr = cancel_tx;
 	msg.callback = p2p_process_cmd;

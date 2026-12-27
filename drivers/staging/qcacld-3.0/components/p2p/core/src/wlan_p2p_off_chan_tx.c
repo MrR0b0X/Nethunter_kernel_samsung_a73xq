@@ -1196,7 +1196,7 @@ static QDF_STATUS p2p_roc_req_for_tx_action(
  */
 static struct tx_action_context *p2p_find_tx_ctx(
 	struct p2p_soc_priv_obj *p2p_soc_obj, uint64_t cookie,
-	bool *is_roc_q, bool *is_ack_q)
+	int vdev_id, bool *is_roc_q, bool *is_ack_q)
 {
 	struct tx_action_context *cur_tx_ctx;
 	qdf_list_node_t *p_node;
@@ -1211,7 +1211,8 @@ static struct tx_action_context *p2p_find_tx_ctx(
 	while (QDF_IS_STATUS_SUCCESS(status)) {
 		cur_tx_ctx = qdf_container_of(p_node,
 				struct tx_action_context, node);
-		if ((uintptr_t) cur_tx_ctx == cookie) {
+		if (vdev_id < 0 ? (uintptr_t)cur_tx_ctx == cookie :
+		    (cur_tx_ctx->id == cookie && cur_tx_ctx->vdev_id == vdev_id)) {
 			*is_roc_q = true;
 			p2p_debug("find tx ctx, cookie:%llx", cookie);
 			return cur_tx_ctx;
@@ -1224,7 +1225,8 @@ static struct tx_action_context *p2p_find_tx_ctx(
 	while (QDF_IS_STATUS_SUCCESS(status)) {
 		cur_tx_ctx = qdf_container_of(p_node,
 				struct tx_action_context, node);
-		if ((uintptr_t) cur_tx_ctx == cookie) {
+		if (vdev_id < 0 ? (uintptr_t)cur_tx_ctx == cookie :
+		    (cur_tx_ctx->id == cookie && cur_tx_ctx->vdev_id == vdev_id)) {
 			*is_ack_q = true;
 			p2p_debug("find tx ctx, cookie:%llx", cookie);
 			return cur_tx_ctx;
@@ -1287,7 +1289,7 @@ static QDF_STATUS p2p_move_tx_context_to_ack_queue(
 	struct tx_action_context *cur_tx_ctx;
 	QDF_STATUS status;
 
-	cur_tx_ctx = p2p_find_tx_ctx(p2p_soc_obj, (uintptr_t)tx_ctx,
+	cur_tx_ctx = p2p_find_tx_ctx(p2p_soc_obj, (uintptr_t)tx_ctx, -1,
 					&is_roc_q, &is_ack_q);
 	if (cur_tx_ctx) {
 		if (is_roc_q) {
@@ -1412,7 +1414,7 @@ static QDF_STATUS p2p_remove_tx_context(
 
 	p2p_debug("tx context:%pK", tx_ctx);
 
-	cur_tx_ctx = p2p_find_tx_ctx(p2p_soc_obj, cookie, &is_roc_q,
+	cur_tx_ctx = p2p_find_tx_ctx(p2p_soc_obj, cookie, -1, &is_roc_q,
 					&is_ack_q);
 
 	/* for not off channel tx case, won't find from queue */
@@ -1438,8 +1440,6 @@ static QDF_STATUS p2p_remove_tx_context(
 	}
 
 end:
-	if (!tx_ctx->roc_cookie)
-		qdf_idr_remove(&p2p_soc_obj->p2p_idr, tx_ctx->id);
 	qdf_mem_free(tx_ctx->buf);
 	qdf_mem_free(tx_ctx);
 
@@ -3108,7 +3108,6 @@ QDF_STATUS p2p_process_mgmt_tx(struct tx_action_context *tx_ctx)
 
 fail:
 	p2p_send_tx_conf(tx_ctx, false);
-	qdf_idr_remove(&p2p_soc_obj->p2p_idr, tx_ctx->id);
 	qdf_mem_free(tx_ctx->buf);
 	qdf_mem_free(tx_ctx);
 
@@ -3122,7 +3121,7 @@ QDF_STATUS p2p_process_mgmt_tx_cancel(
 	bool is_ack_q = false;
 	struct tx_action_context *cur_tx_ctx;
 	struct p2p_roc_context *cur_roc_ctx;
-	struct cancel_roc_context cancel_roc;
+	struct cancel_roc_context cancel_roc = {};
 
 	if (!cancel_tx || !(cancel_tx->cookie)) {
 		p2p_info("invalid cancel info");
@@ -3130,7 +3129,7 @@ QDF_STATUS p2p_process_mgmt_tx_cancel(
 	}
 
 	cur_tx_ctx = p2p_find_tx_ctx(cancel_tx->p2p_soc_obj,
-			cancel_tx->cookie, &is_roc_q, &is_ack_q);
+			cancel_tx->cookie, cancel_tx->vdev_id, &is_roc_q, &is_ack_q);
 	if (cur_tx_ctx) {
 		if (is_roc_q) {
 			cancel_roc.p2p_soc_obj =
@@ -3150,7 +3149,7 @@ QDF_STATUS p2p_process_mgmt_tx_cancel(
 			cancel_tx->cookie);
 
 		cur_roc_ctx = p2p_find_roc_by_tx_ctx(cancel_tx->p2p_soc_obj,
-					cancel_tx->cookie);
+					cancel_tx->cookie, cancel_tx->vdev_id);
 		if (cur_roc_ctx) {
 			p2p_debug("tx ctx:%llx, roc:%pK",
 				cancel_tx->cookie, cur_roc_ctx);

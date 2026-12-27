@@ -18559,13 +18559,12 @@ static int __wlan_hdd_cfg80211_change_iface(struct wiphy *wiphy,
 				 * a randomized MAC address of the
 				 * form 02:1A:11:Fx:xx:xx
 				 */
-				get_random_bytes(&ndev->dev_addr[3], 3);
-				ndev->dev_addr[0] = 0x02;
-				ndev->dev_addr[1] = 0x1A;
-				ndev->dev_addr[2] = 0x11;
-				ndev->dev_addr[3] |= 0xF0;
-				memcpy(adapter->mac_addr.bytes, ndev->dev_addr,
-				       QDF_MAC_ADDR_SIZE);
+				u8 addr[ETH_ALEN] = { 0x02, 0x1a, 0x11 };
+
+				get_random_bytes(addr + 3, 3);
+				addr[3] |= 0xf0;
+				eth_hw_addr_set(ndev, addr);
+				ether_addr_copy(adapter->mac_addr.bytes, addr);
 				pr_info("wlan: Generated HotSpot BSSID "
 					QDF_MAC_ADDR_FMT "\n",
 					QDF_MAC_ADDR_REF(ndev->dev_addr));
@@ -18846,20 +18845,17 @@ static int __wlan_hdd_change_station(struct wiphy *wiphy,
  *
  * Return: 0 for success, error number on failure.
  */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0)) || defined(WITH_BACKPORTS)
 static int wlan_hdd_change_station(struct wiphy *wiphy,
-				   struct net_device *dev,
+				   struct wireless_dev *wdev,
 				   const u8 *mac,
 				   struct station_parameters *params)
-#else
-static int wlan_hdd_change_station(struct wiphy *wiphy,
-				   struct net_device *dev,
-				   u8 *mac,
-				   struct station_parameters *params)
-#endif
 {
+	struct net_device *dev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!dev)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)
@@ -19072,13 +19068,18 @@ static int __wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
 }
 
 static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
-				     struct net_device *ndev,
-				     u8 key_index, bool pairwise,
+				     struct wireless_dev *wdev,
+				     int link_id,
+					     u8 key_index, bool pairwise,
 				     const u8 *mac_addr,
 				     struct key_params *params)
 {
+	struct net_device *ndev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!ndev || link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
 	if (errno)
@@ -19192,15 +19193,20 @@ static int __wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
 }
 
 static int wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
-				     struct net_device *ndev,
-				     u8 key_index, bool pairwise,
+				     struct wireless_dev *wdev,
+				     int link_id,
+					     u8 key_index, bool pairwise,
 				     const u8 *mac_addr, void *cookie,
 				     void (*callback)(void *cookie,
 						      struct key_params *)
 				     )
 {
+	struct net_device *ndev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!ndev || link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
 	if (errno)
@@ -19258,12 +19264,17 @@ static int __wlan_hdd_cfg80211_del_key(struct wiphy *wiphy,
  * Return: 0 for success, error number on failure.
  */
 static int wlan_hdd_cfg80211_del_key(struct wiphy *wiphy,
-					struct net_device *dev,
-					u8 key_index,
+					struct wireless_dev *wdev,
+					int link_id,
+					     u8 key_index,
 					bool pairwise, const u8 *mac_addr)
 {
+	struct net_device *dev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!dev || link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)
@@ -19366,11 +19377,15 @@ out:
 
 static int wlan_hdd_cfg80211_set_default_key(struct wiphy *wiphy,
 					     struct net_device *ndev,
+					     int link_id,
 					     u8 key_index,
 					     bool unicast, bool multicast)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
 	if (errno)
@@ -19395,11 +19410,16 @@ static int _wlan_hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
 }
 
 static int wlan_hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
-						    struct net_device *ndev,
-						    u8 key_index)
+						    struct wireless_dev *wdev,
+						    int link_id,
+					     u8 key_index)
 {
+	struct net_device *ndev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!ndev || link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
 	if (errno)
@@ -22918,10 +22938,14 @@ static int __wlan_hdd_cfg80211_set_wiphy_params(struct wiphy *wiphy,
  *
  * Return: 0 for success, non-zero for failure
  */
-static int wlan_hdd_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
+static int wlan_hdd_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx,
+					 u32 changed)
 {
 	struct osif_psoc_sync *psoc_sync;
 	int errno;
+
+	if (radio_idx > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
 	if (errno)
@@ -22961,11 +22985,16 @@ static int __wlan_hdd_set_default_mgmt_key(struct wiphy *wiphy,
  * Return: 0 on success, error number on failure
  */
 static int wlan_hdd_set_default_mgmt_key(struct wiphy *wiphy,
-					   struct net_device *netdev,
-					   u8 key_index)
+					   struct wireless_dev *wdev,
+					   int link_id,
+					     u8 key_index)
 {
+	struct net_device *netdev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!netdev || link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(netdev, &vdev_sync);
 	if (errno)
@@ -23300,31 +23329,16 @@ fn_end:
 	return 0;
 }
 
-#if defined(USE_CFG80211_DEL_STA_V2)
-/**
- * wlan_hdd_del_station() - delete station wrapper
- * @adapter: pointer to the hdd adapter
- *
- * Return: Errno
- */
+static int _wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
+					 struct net_device *dev, const u8 *mac,
+					 u16 reason, u8 subtype);
+
 int wlan_hdd_del_station(struct hdd_adapter *adapter)
 {
-	struct station_del_parameters del_sta;
-
-	del_sta.mac = NULL;
-	del_sta.subtype = IEEE80211_STYPE_DEAUTH >> 4;
-	del_sta.reason_code = WLAN_REASON_DEAUTH_LEAVING;
-
-	return wlan_hdd_cfg80211_del_station(adapter->wdev.wiphy,
-					     adapter->dev, &del_sta);
+	return _wlan_hdd_cfg80211_del_station(adapter->wdev.wiphy, adapter->dev,
+					      NULL, WLAN_REASON_DEAUTH_LEAVING,
+					      IEEE80211_STYPE_DEAUTH >> 4);
 }
-#else
-int wlan_hdd_del_station(struct hdd_adapter *adapter)
-{
-	return wlan_hdd_cfg80211_del_station(adapter->wdev.wiphy,
-					     adapter->dev, NULL);
-}
-#endif
 
 /**
  * wlan_hdd_cfg80211_del_station() - delete station entry handler
@@ -23359,37 +23373,16 @@ static int _wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
 	return errno;
 }
 
-#ifdef USE_CFG80211_DEL_STA_V2
-int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
-				  struct net_device *dev,
-				  struct station_del_parameters *param)
+static int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
+					struct wireless_dev *wdev,
+					struct station_del_parameters *param)
 {
-	if (!param)
+	if (!wdev->netdev || !param)
 		return -EINVAL;
 
-	return _wlan_hdd_cfg80211_del_station(wiphy, dev, param->mac,
-					      param->reason_code,
-					      param->subtype);
+	return _wlan_hdd_cfg80211_del_station(wiphy, wdev->netdev, param->mac,
+					      param->reason_code, param->subtype);
 }
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
-int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev,
-				  const uint8_t *mac)
-{
-	uint16_t reason = REASON_DEAUTH_NETWORK_LEAVING;
-	uint8_t subtype = SIR_MAC_MGMT_DEAUTH >> 4;
-
-	return _wlan_hdd_cfg80211_del_station(wiphy, dev, mac, reason, subtype);
-}
-#else
-int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev,
-				  uint8_t *mac)
-{
-	uint16_t reason = REASON_DEAUTH_NETWORK_LEAVING;
-	uint8_t subtype = SIR_MAC_MGMT_DEAUTH >> 4;
-
-	return _wlan_hdd_cfg80211_del_station(wiphy, dev, mac, reason, subtype);
-}
-#endif
 
 /**
  * __wlan_hdd_cfg80211_add_station() - add station
@@ -23459,19 +23452,17 @@ static int __wlan_hdd_cfg80211_add_station(struct wiphy *wiphy,
  *
  * Return: 0 for success, non-zero for failure
  */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
 static int wlan_hdd_cfg80211_add_station(struct wiphy *wiphy,
-					 struct net_device *dev,
+					 struct wireless_dev *wdev,
 					 const uint8_t *mac,
 					 struct station_parameters *params)
-#else
-static int wlan_hdd_cfg80211_add_station(struct wiphy *wiphy,
-					 struct net_device *dev, uint8_t *mac,
-					 struct station_parameters *params)
-#endif
 {
+	struct net_device *dev = wdev->netdev;
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (!dev)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)
@@ -24755,10 +24746,14 @@ __wlan_hdd_cfg80211_set_ap_channel_width(struct wiphy *wiphy,
 static int
 wlan_hdd_cfg80211_set_ap_channel_width(struct wiphy *wiphy,
 				       struct net_device *dev,
-				       struct cfg80211_chan_def *chandef)
+				       unsigned int link_id,
+					 struct cfg80211_chan_def *chandef)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)
@@ -25079,6 +25074,7 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
  * Return: 0 success or error code on failure.
  */
 static int wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
+				       struct net_device *dev,
 				       struct cfg80211_chan_def *chandef)
 {
 	struct osif_psoc_sync *psoc_sync;
@@ -25792,11 +25788,15 @@ static int __wlan_hdd_cfg80211_set_chainmask(struct wiphy *wiphy,
 }
 
 static int wlan_hdd_cfg80211_set_chainmask(struct wiphy *wiphy,
-					   uint32_t tx_mask,
+					   int radio_idx,
+					 uint32_t tx_mask,
 					   uint32_t rx_mask)
 {
 	struct osif_psoc_sync *psoc_sync;
 	int errno;
+
+	if (radio_idx > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
 	if (errno)
@@ -25838,11 +25838,15 @@ static int __wlan_hdd_cfg80211_get_chainmask(struct wiphy *wiphy,
 }
 
 static int wlan_hdd_cfg80211_get_chainmask(struct wiphy *wiphy,
-					   uint32_t *tx_mask,
+					   int radio_idx,
+					 uint32_t *tx_mask,
 					   uint32_t *rx_mask)
 {
 	struct osif_psoc_sync *psoc_sync;
 	int errno;
+
+	if (radio_idx > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
 	if (errno)
@@ -26016,10 +26020,14 @@ static int __wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
  */
 static int wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
 					 struct wireless_dev *wdev,
+					 unsigned int link_id,
 					 struct cfg80211_chan_def *chandef)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
 	if (errno)
@@ -26158,11 +26166,15 @@ configure_fw:
 
 static int wlan_hdd_cfg80211_set_bitrate_mask(struct wiphy *wiphy,
 					      struct net_device *netdev,
-					      const u8 *peer,
+					      unsigned int link_id,
+					 const u8 *peer,
 				       const struct cfg80211_bitrate_mask *mask)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (link_id > 0)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(netdev, &vdev_sync);
 	if (errno)

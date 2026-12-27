@@ -323,7 +323,6 @@ static QDF_STATUS p2p_destroy_roc_ctx(struct p2p_roc_context *roc_ctx,
 			p2p_err("Failed to remove roc req, status %d", status);
 	}
 
-	qdf_idr_remove(&p2p_soc_obj->p2p_idr, roc_ctx->id);
 	qdf_mem_free(roc_ctx);
 
 	return status;
@@ -477,19 +476,23 @@ fail:
  *         NULL                   - failure
  */
 static struct p2p_roc_context *p2p_find_roc_ctx(
-	struct p2p_soc_priv_obj *p2p_soc_obj, uint64_t cookie)
+	struct p2p_soc_priv_obj *p2p_soc_obj, const struct cancel_roc_context *req)
 {
 	struct p2p_roc_context *curr_roc_ctx;
 	qdf_list_node_t *p_node;
 	QDF_STATUS status;
 
-	p2p_debug("p2p soc obj:%pK, cookie:%llx", p2p_soc_obj, cookie);
+	p2p_debug("p2p soc obj:%pK, cookie:%llx", p2p_soc_obj, req->cookie);
 
 	status = qdf_list_peek_front(&p2p_soc_obj->roc_q, &p_node);
 	while (QDF_IS_STATUS_SUCCESS(status)) {
 		curr_roc_ctx = qdf_container_of(p_node,
 					struct p2p_roc_context, node);
-		if ((uintptr_t) curr_roc_ctx == cookie)
+		if (req->match_id ?
+		    (curr_roc_ctx->id == req->cookie &&
+		     curr_roc_ctx->vdev_id == req->vdev_id &&
+		     curr_roc_ctx->roc_type == USER_REQUESTED) :
+		    (uintptr_t)curr_roc_ctx == req->cookie)
 			return curr_roc_ctx;
 		status = qdf_list_peek_next(&p2p_soc_obj->roc_q,
 						p_node, &p_node);
@@ -669,7 +672,7 @@ struct p2p_roc_context *p2p_find_current_roc_ctx(
 }
 
 struct p2p_roc_context *p2p_find_roc_by_tx_ctx(
-	struct p2p_soc_priv_obj *p2p_soc_obj, uint64_t cookie)
+	struct p2p_soc_priv_obj *p2p_soc_obj, u64 cookie, u32 vdev_id)
 {
 	struct p2p_roc_context *curr_roc_ctx;
 	qdf_list_node_t *p_node;
@@ -681,7 +684,8 @@ struct p2p_roc_context *p2p_find_roc_by_tx_ctx(
 	while (QDF_IS_STATUS_SUCCESS(status)) {
 		curr_roc_ctx = qdf_container_of(p_node,
 					struct p2p_roc_context, node);
-		if ((uintptr_t) curr_roc_ctx->tx_ctx == cookie)
+		if (curr_roc_ctx->roc_type == OFF_CHANNEL_TX &&
+		    curr_roc_ctx->id == cookie && curr_roc_ctx->vdev_id == vdev_id)
 			return curr_roc_ctx;
 		status = qdf_list_peek_next(&p2p_soc_obj->roc_q,
 						p_node, &p_node);
@@ -918,8 +922,7 @@ QDF_STATUS p2p_process_cancel_roc_req(
 	QDF_STATUS status;
 
 	p2p_soc_obj = cancel_roc_ctx->p2p_soc_obj;
-	curr_roc_ctx = p2p_find_roc_ctx(p2p_soc_obj,
-				cancel_roc_ctx->cookie);
+	curr_roc_ctx = p2p_find_roc_ctx(p2p_soc_obj, cancel_roc_ctx);
 
 	if (!curr_roc_ctx) {
 		p2p_debug("Failed to find roc req by cookie, cookie %llx",

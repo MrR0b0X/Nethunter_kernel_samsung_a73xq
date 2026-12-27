@@ -63,7 +63,7 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc);
  */
 int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, uint32_t duration,
-	uint64_t *cookie);
+	u64 cookie);
 
 /**
  * wlan_cfg80211_cancel_roc() - API to process cfg80211 cancel remain
@@ -97,7 +97,7 @@ int wlan_cfg80211_cancel_roc(struct wlan_objmgr_vdev *vdev,
 int wlan_cfg80211_mgmt_tx(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, bool offchan, uint32_t wait,
 	const uint8_t *buf, uint32_t len, bool no_cck,
-	bool dont_wait_for_ack, uint64_t *cookie);
+	bool dont_wait_for_ack, u64 cookie);
 
 /**
  * wlan_cfg80211_mgmt_tx_cancel() - API to process cfg80211 cancel to

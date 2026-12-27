@@ -182,26 +182,27 @@ QDF_STATUS ucfg_p2p_psoc_stop(struct wlan_objmgr_psoc *soc);
  * ucfg_p2p_roc_req() - Roc request
  * @soc: soc context
  * @roc_req: Roc request parameters
- * @cookie: return cookie to caller
+ * @cookie: cfg80211 remain-on-channel identifier
  *
  * This function delivers roc request to P2P component.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS ucfg_p2p_roc_req(struct wlan_objmgr_psoc *soc,
-	struct p2p_roc_req *roc_req, uint64_t *cookie);
+	struct p2p_roc_req *roc_req, u64 cookie);
 
 /**
  * ucfg_p2p_roc_cancel_req() - Cancel roc request
  * @soc: soc context
- * @cookie: Find out the roc request by cookie
+ * @vdev_id: interface that initiated the request
+ * @cookie: cfg80211 remain-on-channel identifier
  *
  * This function delivers cancel roc request to P2P component.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS ucfg_p2p_roc_cancel_req(struct wlan_objmgr_psoc *soc,
-	uint64_t cookie);
+	u32 vdev_id, u64 cookie);
 
 /**
  * ucfg_p2p_cleanup_roc_by_vdev() - Cleanup roc request by vdev
@@ -247,14 +248,14 @@ QDF_STATUS ucfg_p2p_cleanup_tx_by_psoc(struct wlan_objmgr_psoc *psoc);
  * ucfg_p2p_mgmt_tx() - Mgmt frame tx request
  * @soc: soc context
  * @mgmt_frm: TX mgmt frame parameters
- * @cookie: Return the cookie to caller
+ * @cookie: cfg80211 transmit identifier
  *
  * This function delivers mgmt frame tx request to P2P component.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS ucfg_p2p_mgmt_tx(struct wlan_objmgr_psoc *soc,
-	struct p2p_mgmt_tx *mgmt_frm, uint64_t *cookie);
+	struct p2p_mgmt_tx *mgmt_frm, u64 cookie);
 
 /**
  * ucfg_p2p_mgmt_tx_cancel() - Cancel mgmt frame tx request

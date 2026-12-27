@@ -28,7 +28,6 @@
 #include <qdf_event.h>
 #include <qdf_list.h>
 #include <qdf_lock.h>
-#include <qdf_idr.h>
 #include <qdf_mc_timer.h>
 #include <wlan_scan_public_structs.h>
 
@@ -221,7 +220,6 @@ struct p2p_param {
  * @roc_runtime_lock: Runtime lock for roc request
  * @p2p_cb: Callbacks to protocol stack
  * @cur_roc_vdev_id:  Vdev id of current roc
- * @p2p_idr:          p2p idr
  * @param:            p2p parameters to be used
  * @connection_status:Global P2P connection status
  */
@@ -237,7 +235,6 @@ struct p2p_soc_priv_obj {
 	qdf_runtime_lock_t roc_runtime_lock;
 	struct p2p_protocol_callbacks p2p_cb;
 	uint32_t cur_roc_vdev_id;
-	qdf_idr p2p_idr;
 	struct p2p_param param;
 #ifdef WLAN_FEATURE_P2P_DEBUG
 	enum p2p_connection_status connection_status;

@@ -153,7 +153,7 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 						 struct wireless_dev *wdev,
 						 struct ieee80211_channel *chan,
 						 unsigned int duration,
-						 u64 *cookie)
+						 u64 cookie)
 {
 	struct net_device *dev = wdev->netdev;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
@@ -192,7 +192,7 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 	status = wlan_cfg80211_roc(vdev, chan, duration, cookie);
 	hdd_objmgr_put_vdev(vdev);
 	hdd_debug("remain on channel request, status:%d, cookie:0x%llx",
-		  status, *cookie);
+		  status, cookie);
 
 	return qdf_status_to_os_return(status);
 }
@@ -200,10 +200,14 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 					struct wireless_dev *wdev,
 					struct ieee80211_channel *chan,
-					unsigned int duration, u64 *cookie)
+					unsigned int duration, u64 cookie,
+					const u8 *rx_addr)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (rx_addr && !ether_addr_equal(rx_addr, wdev_address(wdev)))
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
 	if (errno)
@@ -304,7 +308,7 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			      struct ieee80211_channel *chan, bool offchan,
 			      unsigned int wait,
 			      const u8 *buf, size_t len, bool no_cck,
-			      bool dont_wait_for_ack, u64 *cookie)
+			      bool dont_wait_for_ack, u64 cookie)
 {
 	QDF_STATUS status;
 	struct net_device *dev = wdev->netdev;
@@ -377,20 +381,20 @@ static int __wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	status = wlan_cfg80211_mgmt_tx(vdev, chan, offchan, wait, buf,
 				       len, no_cck, dont_wait_for_ack, cookie);
 	hdd_objmgr_put_vdev(vdev);
-	hdd_debug("mgmt tx, status:%d, cookie:0x%llx", status, *cookie);
+	hdd_debug("mgmt tx, status:%d, cookie:0x%llx", status, cookie);
 
-	return 0;
+	return status;
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
 int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
-		     struct cfg80211_mgmt_tx_params *params, u64 *cookie)
+		     struct cfg80211_mgmt_tx_params *params, u64 cookie)
 #else
 int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 		     struct ieee80211_channel *chan, bool offchan,
 		     unsigned int wait,
 		     const u8 *buf, size_t len, bool no_cck,
-		     bool dont_wait_for_ack, u64 *cookie)
+		     bool dont_wait_for_ack, u64 cookie)
 #endif /* LINUX_VERSION_CODE */
 {
 	int errno;

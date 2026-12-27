@@ -1500,19 +1500,7 @@ QDF_STATUS hdd_mon_rx_packet_cbk(void *context, qdf_nbuf_t rxbuf)
 		 */
 		qdf_net_buf_debug_release_skb(skb);
 
-		/*
-		 * If this is not a last packet on the chain
-		 * Just put packet into backlog queue, not scheduling RX sirq
-		 */
-		if (skb->next) {
-			rxstat = netif_rx(skb);
-		} else {
-			/*
-			 * This is the last packet on the chain
-			 * Scheduling rx sirq
-			 */
-			rxstat = netif_rx_ni(skb);
-		}
+		rxstat = netif_rx(skb);
 
 		if (NET_RX_SUCCESS == rxstat)
 			++adapter->
@@ -1575,20 +1563,6 @@ static void hdd_resolve_rx_ol_mode(struct hdd_context *hdd_ctx)
 	}
 }
 
-/**
- * When bus bandwidth is idle, if RX data is delivered with
- * napi_gro_receive, to reduce RX delay related with GRO,
- * check gro_result returned from napi_gro_receive to determine
- * is extra GRO flush still necessary.
- */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
-#define HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(_gro_ret) \
-	((_gro_ret) != GRO_DROP)
-#else
-#define HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(_gro_ret) \
-	((_gro_ret) != GRO_DROP && (_gro_ret) != GRO_NORMAL)
-#endif
-
 #ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
 /**
  * hdd_gro_rx_bh_disable() - GRO RX/flush function.
@@ -1607,9 +1581,7 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 					struct napi_struct *napi_to_use,
 					struct sk_buff *skb)
 {
-	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct hdd_context *hdd_ctx = adapter->hdd_ctx;
-	gro_result_t gro_ret;
 	uint32_t rx_aggregation;
 	uint8_t rx_ctx_id = QDF_NBUF_CB_RX_CTX_ID(skb);
 	int32_t gro_disallowed;
@@ -1620,16 +1592,12 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 	skb_set_hash(skb, QDF_NBUF_CB_RX_FLOW_ID(skb), PKT_HASH_TYPE_L4);
 
 	local_bh_disable();
-	gro_ret = napi_gro_receive(napi_to_use, skb);
+	napi_gro_receive(napi_to_use, skb);
 
 	if (hdd_get_current_throughput_level(hdd_ctx) == PLD_BUS_WIDTH_IDLE ||
 	    !rx_aggregation || gro_disallowed) {
-		if (HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(gro_ret)) {
-			adapter->hdd_stats.tx_rx_stats.
-					rx_gro_low_tput_flush++;
-			dp_rx_napi_gro_flush(napi_to_use,
-					     DP_RX_GRO_NORMAL_FLUSH);
-		}
+		adapter->hdd_stats.tx_rx_stats.rx_gro_low_tput_flush++;
+		dp_rx_napi_gro_flush(napi_to_use, DP_RX_GRO_NORMAL_FLUSH);
 		if (!rx_aggregation)
 			hdd_ctx->dp_agg_param.gro_force_flush[rx_ctx_id] = 1;
 		if (gro_disallowed)
@@ -1637,10 +1605,7 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 	}
 	local_bh_enable();
 
-	if (gro_ret == GRO_DROP)
-		status = QDF_STATUS_E_GRO_DROP;
-
-	return status;
+	return QDF_STATUS_SUCCESS;
 }
 
 #else /* WLAN_FEATURE_DYNAMIC_RX_AGGREGATION */
@@ -1662,28 +1627,20 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 					struct napi_struct *napi_to_use,
 					struct sk_buff *skb)
 {
-	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct hdd_context *hdd_ctx = adapter->hdd_ctx;
-	gro_result_t gro_ret;
 
 	skb_set_hash(skb, QDF_NBUF_CB_RX_FLOW_ID(skb), PKT_HASH_TYPE_L4);
 
 	local_bh_disable();
-	gro_ret = napi_gro_receive(napi_to_use, skb);
+	napi_gro_receive(napi_to_use, skb);
 
 	if (hdd_get_current_throughput_level(hdd_ctx) == PLD_BUS_WIDTH_IDLE) {
-		if (HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(gro_ret)) {
-			adapter->hdd_stats.tx_rx_stats.rx_gro_low_tput_flush++;
-			dp_rx_napi_gro_flush(napi_to_use,
-					     DP_RX_GRO_NORMAL_FLUSH);
-		}
+		adapter->hdd_stats.tx_rx_stats.rx_gro_low_tput_flush++;
+		dp_rx_napi_gro_flush(napi_to_use, DP_RX_GRO_NORMAL_FLUSH);
 	}
 	local_bh_enable();
 
-	if (gro_ret == GRO_DROP)
-		status = QDF_STATUS_E_GRO_DROP;
-
-	return status;
+	return QDF_STATUS_SUCCESS;
 }
 #endif /* WLAN_FEATURE_DYNAMIC_RX_AGGREGATION */
 
@@ -2080,7 +2037,7 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 
 	adapter->hdd_stats.tx_rx_stats.rx_non_aggregated++;
 	hdd_ctx->no_rx_offload_pkt_cnt++;
-	netif_status = netif_rx_ni(skb);
+	netif_status = netif_rx(skb);
 
 	if (netif_status == NET_RX_SUCCESS)
 		status = QDF_STATUS_SUCCESS;
@@ -2186,10 +2143,10 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 		 * Frames before peer is registered to avoid contention with
 		 * NAPI softirq.
 		 * Refer fix:
-		 * qcacld-3.0: Do netif_rx_ni() for frames received before
+		 * qcacld-3.0: Do netif_rx() for frames received before
 		 * peer assoc
 		 */
-		netif_status = netif_rx_ni(skb);
+		netif_status = netif_rx(skb);
 	} else { /* NAPI Context */
 		netif_status = netif_receive_skb(skb);
 	}
@@ -2245,10 +2202,10 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 		 * Frames before peer is registered to avoid contention with
 		 * NAPI softirq.
 		 * Refer fix:
-		 * qcacld-3.0: Do netif_rx_ni() for frames received before
+		 * qcacld-3.0: Do netif_rx() for frames received before
 		 * peer assoc
 		 */
-		netif_status = netif_rx_ni(skb);
+		netif_status = netif_rx(skb);
 	} else { /* NAPI Context */
 		netif_status = netif_receive_skb(skb);
 	}
@@ -2663,7 +2620,7 @@ static void wlan_hdd_update_txq_timestamp(struct net_device *dev)
 		 */
 		if (!hdd_netdev_queue_is_locked(txq)) {
 			if (__netif_tx_trylock(txq)) {
-				txq_trans_update(txq);
+				txq_trans_update(dev, txq);
 				__netif_tx_unlock(txq);
 			}
 		}

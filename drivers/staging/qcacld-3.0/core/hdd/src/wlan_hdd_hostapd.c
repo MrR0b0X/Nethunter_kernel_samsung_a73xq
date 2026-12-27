@@ -6291,10 +6291,13 @@ static enum hw_mode_bandwidth wlan_hdd_get_channel_bw(
  * Return: zero for success non-zero for failure
  */
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
-				struct net_device *dev)
+				struct net_device *dev, unsigned int link_id)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (link_id)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	/*
@@ -7052,16 +7055,19 @@ static int __wlan_hdd_cfg80211_change_beacon(struct wiphy *wiphy,
  */
 int wlan_hdd_cfg80211_change_beacon(struct wiphy *wiphy,
 				struct net_device *dev,
-				struct cfg80211_beacon_data *params)
+				struct cfg80211_ap_update *params)
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+
+	if (params->beacon.link_id)
+		return -EOPNOTSUPP;
 
 	errno = osif_vdev_sync_op_start(dev, &vdev_sync);
 	if (errno)
 		return errno;
 
-	errno = __wlan_hdd_cfg80211_change_beacon(wiphy, dev, params);
+	errno = __wlan_hdd_cfg80211_change_beacon(wiphy, dev, &params->beacon);
 
 	osif_vdev_sync_op_stop(vdev_sync);
 
