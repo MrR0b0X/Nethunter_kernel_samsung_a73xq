@@ -26,28 +26,8 @@
 
 /* Include Files */
 #include <qdf_types.h>
-#include <i_qdf_net_if.h>
 
 struct qdf_net_if;
-
-#ifdef ENHANCED_OS_ABSTRACTION
-/**
- * qdf_net_if_create_dummy_if() - create dummy interface
- * @nif: interface handle
- *
- * This function will create a dummy network interface
- *
- * Return: QDF_STATUS_SUCCESS on success
- */
-QDF_STATUS
-qdf_net_if_create_dummy_if(struct qdf_net_if *nif);
-#else
-static inline QDF_STATUS
-qdf_net_if_create_dummy_if(struct qdf_net_if *nif)
-{
-	return __qdf_net_if_create_dummy_if(nif);
-}
-#endif
 
 /**
  * qdf_net_if_get_devname() - Retrieve netdevice name

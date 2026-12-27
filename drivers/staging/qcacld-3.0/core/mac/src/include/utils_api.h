@@ -19,7 +19,11 @@
 #ifndef __UTILSAPI_H
 #define __UTILSAPI_H
 
+#ifdef __KERNEL__
+#include <linux/stdarg.h>
+#else
 #include <stdarg.h>
+#endif
 #include <sir_common.h>
 #include "ani_global.h"
 #include "sys_wrapper.h"

@@ -29,7 +29,11 @@
 
 /* Include Files */
 #include <i_qdf_types.h>
+#ifdef __KERNEL__
+#include <linux/stdarg.h>
+#else
 #include <stdarg.h>
+#endif
 #ifdef TSOSEG_DEBUG
 #include <qdf_atomic.h>
 #endif

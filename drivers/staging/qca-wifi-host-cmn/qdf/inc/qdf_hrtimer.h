@@ -129,20 +129,6 @@ static inline bool qdf_hrtimer_is_queued(qdf_hrtimer_data_t *timer)
 }
 
 /**
- * qdf_hrtimer_callback_running() - check if callback is running
- * @timer: pointer to the qdf_hrtimer_data_t object
- *
- * check whether the timer is running the callback function
- *
- * Return: false when callback is not running
- *         true when callback is running
- */
-static inline bool qdf_hrtimer_callback_running(qdf_hrtimer_data_t *timer)
-{
-	return __qdf_hrtimer_callback_running(timer);
-}
-
-/**
  * qdf_hrtimer_active() - check if timer is active
  * @timer: pointer to the qdf_hrtimer_data_t object
  *

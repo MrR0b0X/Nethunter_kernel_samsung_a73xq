@@ -67,7 +67,11 @@
 
 #ifdef TXRX_PRINT_ENABLE
 
+#ifdef __KERNEL__
+#include <linux/stdarg.h>
+#else
 #include <stdarg.h>             /* va_list */
+#endif
 #include <qdf_types.h>          /* qdf_vprint */
 
 #define ol_txrx_alert(params...) \

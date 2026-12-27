@@ -174,7 +174,11 @@ enum timer_yield_status {
 };
 
 #if DP_PRINT_ENABLE
+#ifdef __KERNEL__
+#include <linux/stdarg.h>
+#else
 #include <stdarg.h>       /* va_list */
+#endif
 #include <qdf_types.h> /* qdf_vprint */
 #include <cdp_txrx_handle.h>
 

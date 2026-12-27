@@ -1525,7 +1525,7 @@ int hif_pm_runtime_prevent_suspend(struct hif_opaque_softc *ol_sc,
 	if (!context)
 		return -EINVAL;
 
-	if (in_irq())
+	if (in_hardirq())
 		WARN_ON(1);
 
 	spin_lock_bh(&rpm_ctx->runtime_lock);
@@ -1559,7 +1559,7 @@ int hif_pm_runtime_allow_suspend(struct hif_opaque_softc *ol_sc,
 	if (!context)
 		return -EINVAL;
 
-	if (in_irq())
+	if (in_hardirq())
 		WARN_ON(1);
 
 	spin_lock_bh(&rpm_ctx->runtime_lock);

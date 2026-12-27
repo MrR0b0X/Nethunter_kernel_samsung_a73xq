@@ -3896,8 +3896,9 @@ static int hdd_wlan_register_pm_qos_notifier(struct hdd_context *hdd_ctx)
 	}
 
 	hdd_ctx->pm_qos_notifier.notifier_call = wlan_hdd_pm_qos_notify;
-	ret = pm_qos_add_notifier(PM_QOS_CPU_DMA_LATENCY,
-				  &hdd_ctx->pm_qos_notifier);
+	ret = dev_pm_qos_add_notifier(hdd_ctx->parent_dev,
+				      &hdd_ctx->pm_qos_notifier,
+				      DEV_PM_QOS_RESUME_LATENCY);
 	if (ret)
 		hdd_err("Failed to register PM_QOS notifier: %d", ret);
 	else
@@ -3925,8 +3926,9 @@ static void hdd_wlan_unregister_pm_qos_notifier(struct hdd_context *hdd_ctx)
 		return;
 	}
 
-	ret = pm_qos_remove_notifier(PM_QOS_CPU_DMA_LATENCY,
-				     &hdd_ctx->pm_qos_notifier);
+	ret = dev_pm_qos_remove_notifier(hdd_ctx->parent_dev,
+					 &hdd_ctx->pm_qos_notifier,
+				 DEV_PM_QOS_RESUME_LATENCY);
 	if (ret)
 		hdd_warn("Failed to remove qos notifier, err = %d\n", ret);
 
@@ -5568,9 +5570,9 @@ hdd_alloc_station_adapter(struct hdd_context *hdd_ctx, tSirMacAddr mac_addr,
 	qdf_atomic_init(&adapter->cache_sta_count);
 
 	/* Init the net_device structure */
-	strlcpy(dev->name, name, IFNAMSIZ);
+	strscpy(dev->name, name, IFNAMSIZ);
 
-	qdf_mem_copy(dev->dev_addr, mac_addr, sizeof(tSirMacAddr));
+	eth_hw_addr_set(dev, mac_addr);
 	qdf_mem_copy(adapter->mac_addr.bytes, mac_addr, sizeof(tSirMacAddr));
 	dev->watchdog_timeo = HDD_TX_TIMEOUT;
 
@@ -8403,14 +8405,14 @@ static void hdd_connect_done(struct net_device *dev, const u8 *bssid,
 		fils_params.status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 	} else {
 		fils_params.status = status;
-		fils_params.bssid = bssid;
+		fils_params.links[0].bssid = bssid;
 		fils_params.timeout_reason =
 				hdd_convert_timeout_reason(timeout_reason);
 		fils_params.req_ie = req_ie;
 		fils_params.req_ie_len = req_ie_len;
 		fils_params.resp_ie = resp_ie;
 		fils_params.resp_ie_len = resp_ie_len;
-		fils_params.bss = bss;
+		fils_params.links[0].bss = bss;
 		hdd_populate_fils_params(&fils_params, roam_fils_params->kek,
 					 roam_fils_params->kek_len,
 					 roam_fils_params->fils_pmk,
@@ -8737,7 +8739,7 @@ static void hdd_delete_sta(struct hdd_adapter *adapter)
 
 	hdd_debug("[SSR] send restart supplicant");
 	/* event supplicant to restart */
-	cfg80211_del_sta(adapter->dev,
+	cfg80211_del_sta(adapter->dev->ieee80211_ptr,
 			 (const u8 *)&bcast_mac.bytes[0],
 			 GFP_KERNEL);
 }

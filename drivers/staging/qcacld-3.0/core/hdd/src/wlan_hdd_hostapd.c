@@ -833,23 +833,14 @@ static int hdd_stop_bss_link(struct hdd_adapter *adapter)
 	return errno;
 }
 
-QDF_STATUS hdd_chan_change_notify(struct hdd_adapter *adapter,
-		struct net_device *dev,
-		struct hdd_chan_change_params chan_change,
-		bool legacy_phymode)
+static QDF_STATUS
+hdd_get_chandef(struct hdd_adapter *adapter,
+		struct hdd_chan_change_params chan_change, bool legacy_phymode,
+		struct cfg80211_chan_def *chandef)
 {
 	struct ieee80211_channel *chan;
-	struct cfg80211_chan_def chandef;
 	enum nl80211_channel_type channel_type;
-	uint32_t freq;
-	mac_handle_t mac_handle = adapter->hdd_ctx->mac_handle;
-
-	if (!mac_handle) {
-		hdd_err("mac_handle is NULL");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	freq = chan_change.chan_freq;
+	uint32_t freq = chan_change.chan_freq;
 
 	chan = ieee80211_get_channel(adapter->wdev.wiphy, freq);
 
@@ -878,7 +869,7 @@ QDF_STATUS hdd_chan_change_notify(struct hdd_adapter *adapter,
 		}
 	}
 
-	cfg80211_chandef_create(&chandef, chan, channel_type);
+	cfg80211_chandef_create(chandef, chan, channel_type);
 
 	/* cfg80211_chandef_create() does update of width and center_freq1
 	 * only for NL80211_CHAN_NO_HT, NL80211_CHAN_HT20, NL80211_CHAN_HT40PLUS
@@ -886,18 +877,18 @@ QDF_STATUS hdd_chan_change_notify(struct hdd_adapter *adapter,
 	 */
 	switch (chan_change.chan_params.ch_width) {
 	case CH_WIDTH_80MHZ:
-		chandef.width = NL80211_CHAN_WIDTH_80;
+		chandef->width = NL80211_CHAN_WIDTH_80;
 		break;
 	case CH_WIDTH_80P80MHZ:
-		chandef.width = NL80211_CHAN_WIDTH_80P80;
+		chandef->width = NL80211_CHAN_WIDTH_80P80;
 		if (chan_change.chan_params.mhz_freq_seg1)
-			chandef.center_freq2 =
+			chandef->center_freq2 =
 				chan_change.chan_params.mhz_freq_seg1;
 		break;
 	case CH_WIDTH_160MHZ:
-		chandef.width = NL80211_CHAN_WIDTH_160;
+		chandef->width = NL80211_CHAN_WIDTH_160;
 		if (chan_change.chan_params.mhz_freq_seg1)
-			chandef.center_freq1 =
+			chandef->center_freq1 =
 				chan_change.chan_params.mhz_freq_seg1;
 		break;
 	default:
@@ -907,14 +898,78 @@ QDF_STATUS hdd_chan_change_notify(struct hdd_adapter *adapter,
 	if ((chan_change.chan_params.ch_width == CH_WIDTH_80MHZ) ||
 	    (chan_change.chan_params.ch_width == CH_WIDTH_80P80MHZ)) {
 		if (chan_change.chan_params.mhz_freq_seg0)
-			chandef.center_freq1 =
+			chandef->center_freq1 =
 				chan_change.chan_params.mhz_freq_seg0;
 	}
 
-	hdd_debug("notify: chan:%d width:%d freq1:%d freq2:%d",
-		  chandef.chan->center_freq, chandef.width,
-		  chandef.center_freq1, chandef.center_freq2);
-	cfg80211_ch_switch_notify(dev, &chandef);
+	return QDF_STATUS_SUCCESS;
+}
+
+struct hdd_channel_switch_work {
+	struct wiphy_work work;
+	struct net_device *dev;
+	struct cfg80211_chan_def chandef;
+};
+
+static void hdd_channel_switch_work(struct wiphy *wiphy, struct wiphy_work *work)
+{
+	struct hdd_channel_switch_work *event =
+		container_of(work, struct hdd_channel_switch_work, work);
+	struct wireless_dev *wdev = event->dev->ieee80211_ptr;
+
+	if (!wdev->registered)
+		goto out;
+
+	switch (wdev->iftype) {
+	case NL80211_IFTYPE_STATION:
+	case NL80211_IFTYPE_P2P_CLIENT:
+		if (!wdev->links[0].client.current_bss)
+			goto out;
+		break;
+	case NL80211_IFTYPE_AP:
+	case NL80211_IFTYPE_P2P_GO:
+		if (!wdev->links[0].ap.beacon_interval)
+			goto out;
+		break;
+	default:
+		goto out;
+	}
+
+	cfg80211_ch_switch_notify(event->dev, &event->chandef, 0);
+out:
+
+	dev_put(event->dev);
+	kfree(event);
+}
+
+QDF_STATUS hdd_chan_change_notify(struct hdd_adapter *adapter,
+		struct net_device *dev,
+		struct hdd_chan_change_params chan_change,
+		bool legacy_phymode)
+{
+	struct hdd_channel_switch_work *event;
+	QDF_STATUS status;
+
+	if (!adapter->hdd_ctx->mac_handle) {
+		hdd_err("mac_handle is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	event = kzalloc(sizeof(*event), GFP_ATOMIC);
+	if (!event)
+		return QDF_STATUS_E_NOMEM;
+
+	status = hdd_get_chandef(adapter, chan_change, legacy_phymode,
+				&event->chandef);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		kfree(event);
+		return status;
+	}
+
+	event->dev = dev;
+	dev_hold(dev);
+	wiphy_work_init(&event->work, hdd_channel_switch_work);
+	wiphy_work_queue(adapter->wdev.wiphy, &event->work);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -2351,7 +2406,7 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_event *sap_event,
 			 */
 			sta_info->filled |= STATION_INFO_ASSOC_REQ_IES;
 #endif
-			cfg80211_new_sta(dev,
+			cfg80211_new_sta(dev->ieee80211_ptr,
 				(const u8 *)&event->staMac.bytes[0],
 				sta_info, GFP_KERNEL);
 			qdf_mem_free(sta_info);
@@ -2490,7 +2545,7 @@ QDF_STATUS hdd_hostapd_sap_event_cb(struct sap_event *sap_event,
 		 */
 		if ((adapter->device_mode != QDF_P2P_GO_MODE) ||
 		     (!cds_is_driver_recovering())) {
-			cfg80211_del_sta(dev,
+			cfg80211_del_sta(dev->ieee80211_ptr,
 					 (const u8 *)&sap_event->sapevt.
 					 sapStationDisassocCompleteEvent.staMac.
 					 bytes[0], GFP_KERNEL);
@@ -3791,7 +3846,7 @@ struct hdd_adapter *hdd_wlan_create_ap_dev(struct hdd_context *hdd_ctx,
 		(int)policy_mgr_get_concurrency_mode(hdd_ctx->psoc));
 
 	/* Init the net_device structure */
-	strlcpy(dev->name, (const char *)iface_name, IFNAMSIZ);
+	strscpy(dev->name, (const char *)iface_name, IFNAMSIZ);
 
 	hdd_set_ap_ops(dev);
 
@@ -6533,7 +6588,6 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 	qdf_freq_t freq;
 	uint16_t sta_cnt, sap_cnt;
 	bool val;
-	struct wireless_dev *wdev = dev->ieee80211_ptr;
 	struct cfg80211_chan_def new_chandef;
 	struct cfg80211_chan_def *chandef;
 	uint16_t sap_ch;
@@ -6843,9 +6897,18 @@ static int __wlan_hdd_cfg80211_start_ap(struct wiphy *wiphy,
 			goto err_start_bss;
 		}
 
-		if (wdev->chandef.chan->center_freq !=
-				params->chandef.chan->center_freq)
-			params->chandef = wdev->chandef;
+		if (sap_config->chan_freq != chandef->chan->center_freq) {
+			struct hdd_chan_change_params actual = {
+				.chan_freq = sap_config->chan_freq,
+				.chan_params = sap_config->ch_params,
+			};
+			bool legacy = chandef->width == NL80211_CHAN_WIDTH_20_NOHT;
+
+			if (QDF_IS_STATUS_SUCCESS(hdd_get_chandef(adapter, actual,
+								legacy, &new_chandef)))
+				chandef = &new_chandef;
+		}
+		params->chandef = *chandef;
 		/*
 		 * If Do_Not_Break_Stream enabled send avoid channel list
 		 * to application.

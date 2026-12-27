@@ -30,7 +30,11 @@
 #ifndef __UTILS_PARSE_H__
 #define __UTILS_PARSE_H__
 
+#ifdef __KERNEL__
+#include <linux/stdarg.h>
+#else
 #include <stdarg.h>
+#endif
 #include "sir_api.h"
 #include "dot11f.h"
 #include "utils_api.h"

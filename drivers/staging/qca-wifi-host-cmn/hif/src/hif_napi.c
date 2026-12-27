@@ -75,14 +75,17 @@ static int hif_rxthread_napi_poll(struct napi_struct *napi, int budget)
  * hif_init_rx_thread_napi() - Initialize dummy Rx_thread NAPI
  * @napii: Handle to napi_info holding rx_thread napi
  *
- * Return: None
+ * Return: 0 on success or -ENOMEM
  */
-static void hif_init_rx_thread_napi(struct qca_napi_info *napii)
+static int hif_init_rx_thread_napi(struct qca_napi_info *napii)
 {
-	init_dummy_netdev(&napii->rx_thread_netdev);
-	netif_napi_add(&napii->rx_thread_netdev, &napii->rx_thread_napi,
-		       hif_rxthread_napi_poll, 64);
+	napii->rx_thread_netdev = alloc_netdev_dummy(0);
+	if (!napii->rx_thread_netdev)
+		return -ENOMEM;
+	netif_napi_add(napii->rx_thread_netdev, &napii->rx_thread_napi,
+		       hif_rxthread_napi_poll);
 	napi_enable(&napii->rx_thread_napi);
+	return 0;
 }
 
 /**
@@ -93,11 +96,18 @@ static void hif_init_rx_thread_napi(struct qca_napi_info *napii)
  */
 static void hif_deinit_rx_thread_napi(struct qca_napi_info *napii)
 {
+	if (!napii->rx_thread_netdev)
+		return;
+
+	napi_disable(&napii->rx_thread_napi);
 	netif_napi_del(&napii->rx_thread_napi);
+	free_netdev(napii->rx_thread_netdev);
+	napii->rx_thread_netdev = NULL;
 }
 #else /* RECEIVE_OFFLOAD */
-static void hif_init_rx_thread_napi(struct qca_napi_info *napii)
+static int hif_init_rx_thread_napi(struct qca_napi_info *napii)
 {
+	return 0;
 }
 
 static void hif_deinit_rx_thread_napi(struct qca_napi_info *napii)
@@ -183,6 +193,7 @@ int hif_napi_create(struct hif_opaque_softc   *hif_ctx,
 			rc = -ENOMEM;
 			goto napii_free;
 		}
+		memset(napii, 0, sizeof(*napii));
 	}
 
 	for (i = 0; i < hif->ce_count; i++) {
@@ -191,7 +202,6 @@ int hif_napi_create(struct hif_opaque_softc   *hif_ctx,
 			continue;
 
 		NAPI_DEBUG("initializing NAPI for pipe %d", i);
-		memset(napii, 0, sizeof(struct qca_napi_info));
 		napii->scale = scale;
 		napii->id    = NAPI_PIPE2ID(i);
 		napii->hif_ctx = hif_ctx;
@@ -200,23 +210,29 @@ int hif_napi_create(struct hif_opaque_softc   *hif_ctx,
 		if (napii->irq < 0)
 			hif_warn("bad IRQ value for CE %d: %d", i, napii->irq);
 
-		init_dummy_netdev(&(napii->netdev));
+		napii->netdev = alloc_netdev_dummy(0);
+		if (!napii->netdev) {
+			rc = -ENOMEM;
+			goto napii_free;
+		}
 
 		NAPI_DEBUG("adding napi=%pK to netdev=%pK (poll=%pK, bdgt=%d)",
-			   &(napii->napi), &(napii->netdev), poll, budget);
-		netif_napi_add(&(napii->netdev), &(napii->napi), poll, budget);
+			   &napii->napi, napii->netdev, poll, budget);
+		netif_napi_add_weight(napii->netdev, &napii->napi, poll, budget);
 
 		NAPI_DEBUG("after napi_add");
 		NAPI_DEBUG("napi=0x%pK, netdev=0x%pK",
-			   &(napii->napi), &(napii->netdev));
+			   &napii->napi, napii->netdev);
 		NAPI_DEBUG("napi.dev_list.prev=0x%pK, next=0x%pK",
 			   napii->napi.dev_list.prev,
 			   napii->napi.dev_list.next);
 		NAPI_DEBUG("dev.napi_list.prev=0x%pK, next=0x%pK",
-			   napii->netdev.napi_list.prev,
-			   napii->netdev.napi_list.next);
+			   napii->netdev->napi_list.prev,
+			   napii->netdev->napi_list.next);
 
-		hif_init_rx_thread_napi(napii);
+		rc = hif_init_rx_thread_napi(napii);
+		if (rc)
+			goto napii_free;
 		napii->lro_ctx = qdf_lro_init();
 		NAPI_DEBUG("Registering LRO for ce_id %d NAPI callback for %d lro_ctx %pK\n",
 				i, napii->id, napii->lro_ctx);
@@ -243,9 +259,18 @@ napii_free:
 	for (i = 0; i < hif->ce_count; i++) {
 		napii = napid->napis[i];
 		napid->napis[i] = NULL;
-		if (napii)
-			qdf_mem_free(napii);
+		if (!napii)
+			continue;
+		hif_deinit_rx_thread_napi(napii);
+		if (napii->netdev) {
+			netif_napi_del(&napii->napi);
+			free_netdev(napii->netdev);
+		}
+		if (napii->lro_ctx)
+			qdf_lro_deinit(napii->lro_ctx);
+		qdf_mem_free(napii);
 	}
+	napid->ce_map = 0;
 
 hnc_err:
 	NAPI_DEBUG("<--napi_instances_map=%x]", napid->ce_map);
@@ -376,11 +401,12 @@ int hif_napi_destroy(struct hif_opaque_softc *hif_ctx,
 				  napii->napi.dev_list.prev,
 				  napii->napi.dev_list.next);
 			NAPI_DEBUG("dev.napi_l.prv=0x%pK, next=0x%pK",
-				   napii->netdev.napi_list.prev,
-				   napii->netdev.napi_list.next);
+				   napii->netdev->napi_list.prev,
+				   napii->netdev->napi_list.next);
 
 			qdf_lro_deinit(napii->lro_ctx);
 			netif_napi_del(&(napii->napi));
+			free_netdev(napii->netdev);
 			hif_deinit_rx_thread_napi(napii);
 
 			napid->ce_map &= ~(0x01 << ce);

@@ -143,8 +143,7 @@ static inline void  __qdf_hrtimer_init(__qdf_hrtimer_data_t *timer,
 	timer->ctx = ctx;
 
 	if (timer->ctx == QDF_CONTEXT_HARDWARE) {
-		hrtimer_init(hrtimer, clock, hrt_mode);
-		hrtimer->function = cback;
+		hrtimer_setup(hrtimer, cback, clock, hrt_mode);
 	} else if (timer->ctx == QDF_CONTEXT_TASKLET) {
 		QDF_BUG(0);
 	}
@@ -250,35 +249,6 @@ static inline bool __qdf_hrtimer_is_queued(__qdf_hrtimer_data_t *timer)
 		return hrtimer_is_queued(hrtimer);
 	else
 		return hrtimer_is_queued(&tasklet_hrtimer->timer);
-}
-#endif
-
-/**
- * __qdf_hrtimer_callback_running() - check if callback is running
- * @timer: pointer to the hrtimer object
- *
- * check whether the timer is running the callback function
- *
- * Return: false when callback is not running
- *         true when callback is running
- */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 2, 0))
-static inline bool __qdf_hrtimer_callback_running(__qdf_hrtimer_data_t *timer)
-{
-	struct hrtimer *hrtimer = &timer->u.hrtimer;
-
-	return hrtimer_callback_running(hrtimer);
-}
-#else
-static inline bool __qdf_hrtimer_callback_running(__qdf_hrtimer_data_t *timer)
-{
-	struct hrtimer *hrtimer = &timer->u.hrtimer;
-	struct tasklet_hrtimer *tasklet_hrtimer = &timer->u.tasklet_hrtimer;
-
-	if (timer->ctx == QDF_CONTEXT_HARDWARE)
-		return hrtimer_callback_running(hrtimer);
-	else
-		return hrtimer_callback_running(&tasklet_hrtimer->timer);
 }
 #endif
 

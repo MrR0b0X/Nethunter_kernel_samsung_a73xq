@@ -49,6 +49,8 @@ struct dp_txrx_handle {
 	struct dp_txrx_config config;
 };
 
+#include <net/gro.h>
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 /**
  * dp_rx_napi_gro_flush() - do gro flush
@@ -68,11 +70,7 @@ static inline void dp_rx_napi_gro_flush(struct napi_struct *napi,
 		if (flush_code != DP_RX_GRO_LOW_TPUT_FLUSH)
 			napi_gro_flush(napi, false);
 
-		if (napi->rx_count) {
-			netif_receive_skb_list(&napi->rx_list);
-			qdf_init_list_head(&napi->rx_list);
-			napi->rx_count = 0;
-		}
+		gro_normal_list(&napi->gro);
 	}
 }
 #else

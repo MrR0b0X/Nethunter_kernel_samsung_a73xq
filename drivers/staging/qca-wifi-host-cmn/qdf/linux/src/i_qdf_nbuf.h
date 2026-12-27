@@ -1063,7 +1063,7 @@ static inline size_t __qdf_nbuf_get_nr_frags(struct sk_buff *skb)
  * called from interrupt context and then do it or else in
  * normal case use GFP_KERNEL
  *
- * example     use "in_irq() || irqs_disabled()"
+ * example     use "in_hardirq() || irqs_disabled()"
  *
  * Return: cloned skb
  */
