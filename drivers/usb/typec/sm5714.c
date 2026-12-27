@@ -70,6 +70,8 @@
 /* 0: dual role, 1: sink only, 2: source only */
 #define  SM5714_TC_CC_PORT		GENMASK(3, 2)
 #define   SM5714_TC_PORT_DRP		0
+#define   SM5714_TC_PORT_SNK		1
+#define   SM5714_TC_PORT_SRC		2
 
 /* the attach, detach and VBUS interrupts in the first status byte */
 #define SM5714_TC_INT1_OPEN		(SM5714_TC_INT1_ATTACH | \
@@ -80,7 +82,7 @@
 #define SM5714_TC_POLL			HZ
 
 /*
- * Off: the port stays a sink only, as the bootloader leaves it (no OTG):
+ * Off: keep the port in sink mode without OTG:
  * sm5714.dual_role=0 on the command line, should a dual role port on the
  * other end (a PC's USB-C port) take the phone for a host
  */
@@ -116,6 +118,8 @@ struct sm5714_tc {
 	struct delayed_work poll;
 	bool polling;
 	bool stopped;
+	bool ready;
+	enum typec_port_type port_type;
 	enum sm5714_tc_state state;
 	bool vbus_on;
 	enum usb_role role;
@@ -127,6 +131,67 @@ static const struct regmap_config sm5714_tc_regmap = {
 	.reg_bits = 8,
 	.val_bits = 8,
 	.max_register = 0xff,
+};
+
+static int sm5714_tc_set_port_type(struct sm5714_tc *tc,
+				   enum typec_port_type type)
+{
+	unsigned int mode;
+	int ret;
+
+	switch (type) {
+	case TYPEC_PORT_DRP:
+		mode = SM5714_TC_PORT_DRP;
+		break;
+	case TYPEC_PORT_SNK:
+		mode = SM5714_TC_PORT_SNK;
+		break;
+	case TYPEC_PORT_SRC:
+		mode = SM5714_TC_PORT_SRC;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	ret = regmap_update_bits(tc->regmap, SM5714_TC_CC_CNTL1,
+				 SM5714_TC_CC_PORT, FIELD_PREP(SM5714_TC_CC_PORT, mode));
+	if (!ret)
+		tc->port_type = type;
+	return ret;
+}
+
+static int sm5714_tc_port_type_set(struct typec_port *port,
+				   enum typec_port_type type)
+{
+	struct sm5714_tc *tc = typec_get_drvdata(port);
+	unsigned int status;
+	int ret;
+
+	guard(mutex)(&tc->lock);
+	if (tc->stopped)
+		return -ENODEV;
+	if (!tc->ready)
+		return -EAGAIN;
+	if (tc->state != SM5714_TC_DETACHED || tc->vbus_on)
+		return -EBUSY;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &status);
+	if (ret)
+		return ret;
+	if (status & SM5714_TC_STATUS3_WATER)
+		return -EBUSY;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &status);
+	if (ret)
+		return ret;
+	if (status & SM5714_TC_STATUS1_ATTACH)
+		return -EBUSY;
+
+	return sm5714_tc_set_port_type(tc, type);
+}
+
+static const struct typec_operations sm5714_tc_typec_ops = {
+	.port_type_set = sm5714_tc_port_type_set,
 };
 
 static int sm5714_tc_vbus(struct sm5714_tc *tc, bool on)
@@ -262,6 +327,8 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 		}
 	}
 
+	if (st == SM5714_TC_SOURCE && tc->port_type == TYPEC_PORT_SNK)
+		st = SM5714_TC_DETACHED;
 	if (st != SM5714_TC_SOURCE) {
 		ret = sm5714_tc_role(tc, USB_ROLE_DEVICE);
 		/* A failed role switch must not keep VBUS on after detach. */
@@ -385,7 +452,6 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	struct fwnode_handle *connector;
 	u8 masks[SM5714_TC_INT_NUM];
 	struct sm5714_tc *tc;
-	unsigned int cntl1;
 	int ret;
 
 	tc = devm_kzalloc(dev, sizeof(*tc), GFP_KERNEL);
@@ -421,12 +487,15 @@ static int sm5714_tc_probe(struct i2c_client *client)
 				     -EPROBE_DEFER, "no USB role switch\n");
 	}
 
-	cap.type = TYPEC_PORT_DRP;
-	cap.data = TYPEC_PORT_DRD;
+	cap.type = dual_role ? TYPEC_PORT_DRP : TYPEC_PORT_SNK;
+	cap.data = dual_role ? TYPEC_PORT_DRD : TYPEC_PORT_UFP;
 	cap.revision = USB_TYPEC_REV_1_2;
 	cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
 	cap.orientation_aware = true;
 	cap.fwnode = connector;
+	cap.driver_data = tc;
+	if (dual_role)
+		cap.ops = &sm5714_tc_typec_ops;
 	tc->port = typec_register_port(dev, &cap);
 	fwnode_handle_put(connector);
 	if (IS_ERR(tc->port)) {
@@ -451,20 +520,9 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		return dev_err_probe(dev, ret, "cannot set the interrupts\n");
 	sm5714_tc_clear(tc);
 
-	/* a dual role port: the chip toggles between sink and source */
-	if (dual_role) {
-		cntl1 = (tc->boot_cc_cntl1 & ~SM5714_TC_CC_PORT) |
-			FIELD_PREP(SM5714_TC_CC_PORT, SM5714_TC_PORT_DRP);
-		ret = regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, cntl1);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "cannot make the port dual role\n");
-		dev_info(dev, "dual role (CC_CNTL1 %02x, the bootloader's %02x)\n",
-			 cntl1, tc->boot_cc_cntl1);
-	} else {
-		dev_info(dev, "dual_role off: the bootloader's port (CC_CNTL1 %02x), no OTG\n",
-			 tc->boot_cc_cntl1);
-	}
+	ret = sm5714_tc_set_port_type(tc, cap.type);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot configure the CC port type\n");
 
 	ret = devm_device_init_wakeup(dev);
 	if (ret)
@@ -487,6 +545,8 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		dev_info(dev, "no interrupt: CC is looked at every second\n");
 	}
 
+	guard(mutex)(&tc->lock);
+	tc->ready = true;
 	return 0;
 }
 
