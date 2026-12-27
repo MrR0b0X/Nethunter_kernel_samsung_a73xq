@@ -88,6 +88,13 @@ config TYPEC_HD3SS3220
 	  If you choose to build this driver as a dynamically linked module, the
 	  module will be called hd3ss3220.ko.
 
+config TYPEC_S2MU106
+	tristate "Samsung S2MU106 USB Type-C connector status"
+	depends on I2C
+	help
+	  Report cable attachment, orientation and advertised current on
+	  sink-only ports using the Samsung S2MU106 USB Type-C controller.
+
 config TYPEC_SM5714
 	tristate "Silicon Mitus SM5714 USB Type-C port"
 	depends on I2C && POWER_SUPPLY && REGULATOR && USB_ROLE_SWITCH
