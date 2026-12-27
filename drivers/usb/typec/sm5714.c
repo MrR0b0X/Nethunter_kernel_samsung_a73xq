@@ -20,6 +20,9 @@
  * USB PD is not spoken: the chip's PD block is left as the bootloader left
  * it, and a PD source gives its 5 V default. Nor is the role ever swapped
  * once attached.
+ *
+ * A sink-only connector can report CC state without changing the boot
+ * firmware's port configuration or controlling USB roles and VBUS.
  */
 
 #include <linux/bitfield.h>
@@ -117,6 +120,7 @@ struct sm5714_tc {
 	struct mutex lock;
 	struct delayed_work poll;
 	bool polling;
+	bool monitor_only;
 	bool stopped;
 	bool ready;
 	enum typec_port_type port_type;
@@ -329,6 +333,9 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 
 	if (st == SM5714_TC_SOURCE && tc->port_type == TYPEC_PORT_SNK)
 		st = SM5714_TC_DETACHED;
+	if (tc->monitor_only)
+		goto report;
+
 	if (st != SM5714_TC_SOURCE) {
 		ret = sm5714_tc_role(tc, USB_ROLE_DEVICE);
 		/* A failed role switch must not keep VBUS on after detach. */
@@ -354,6 +361,7 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 	if (ret)
 		return ret;
 
+report:
 	if (st != tc->state) {
 		dev_info(tc->dev, "CC: %s (STATUS1 %02x, CC_STATUS %02x)\n",
 			 sm5714_tc_states[st], st1, cc);
@@ -424,12 +432,14 @@ static void sm5714_tc_stop(struct sm5714_tc *tc)
 		if (tc->stopped)
 			return;
 		tc->stopped = true;
-		sm5714_tc_role(tc, USB_ROLE_DEVICE);
-		sm5714_tc_vbus(tc, false);
-		pm_relax(tc->dev);
-		tc->state = SM5714_TC_DETACHED;
-		regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
-		regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
+		if (!tc->monitor_only) {
+			sm5714_tc_role(tc, USB_ROLE_DEVICE);
+			sm5714_tc_vbus(tc, false);
+			pm_relax(tc->dev);
+			tc->state = SM5714_TC_DETACHED;
+			regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
+			regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
+		}
 	}
 	cancel_delayed_work_sync(&tc->poll);
 }
@@ -469,32 +479,42 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	tc->regmap = devm_regmap_init_i2c(client, &sm5714_tc_regmap);
 	if (IS_ERR(tc->regmap))
 		return PTR_ERR(tc->regmap);
-	ret = regmap_read(tc->regmap, SM5714_TC_CC_CNTL1, &tc->boot_cc_cntl1);
-	if (ret)
-		return dev_err_probe(dev, ret, "no answer\n");
-
-	tc->vbus = devm_regulator_get(dev, "vbus");
-	if (IS_ERR(tc->vbus))
-		return dev_err_probe(dev, PTR_ERR(tc->vbus), "no VBUS out\n");
 
 	connector = device_get_named_child_node(dev, "connector");
 	if (!connector)
 		return dev_err_probe(dev, -ENODEV, "no connector node\n");
-	tc->role_sw = fwnode_usb_role_switch_get(connector);
-	if (IS_ERR_OR_NULL(tc->role_sw)) {
-		fwnode_handle_put(connector);
-		return dev_err_probe(dev, tc->role_sw ? PTR_ERR(tc->role_sw) :
-				     -EPROBE_DEFER, "no USB role switch\n");
+
+	tc->monitor_only = fwnode_property_match_string(connector, "power-role", "sink") >= 0;
+	ret = regmap_read(tc->regmap, SM5714_TC_CC_CNTL1, &tc->boot_cc_cntl1);
+	if (ret) {
+		dev_err_probe(dev, ret, "no answer\n");
+		goto put_connector;
+	}
+	if (tc->monitor_only) {
+		tc->port_type = TYPEC_PORT_SNK;
+		tc->polling = true;
+	} else {
+		tc->vbus = devm_regulator_get(dev, "vbus");
+		if (IS_ERR(tc->vbus)) {
+			ret = dev_err_probe(dev, PTR_ERR(tc->vbus), "no VBUS out\n");
+			goto put_connector;
+		}
+		tc->role_sw = fwnode_usb_role_switch_get(connector);
+		if (IS_ERR_OR_NULL(tc->role_sw)) {
+			ret = dev_err_probe(dev, tc->role_sw ? PTR_ERR(tc->role_sw) :
+					    -EPROBE_DEFER, "no USB role switch\n");
+			goto put_connector;
+		}
 	}
 
-	cap.type = dual_role ? TYPEC_PORT_DRP : TYPEC_PORT_SNK;
-	cap.data = dual_role ? TYPEC_PORT_DRD : TYPEC_PORT_UFP;
+	cap.type = dual_role && !tc->monitor_only ? TYPEC_PORT_DRP : TYPEC_PORT_SNK;
+	cap.data = cap.type == TYPEC_PORT_DRP ? TYPEC_PORT_DRD : TYPEC_PORT_UFP;
 	cap.revision = USB_TYPEC_REV_1_2;
 	cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
 	cap.orientation_aware = true;
 	cap.fwnode = connector;
 	cap.driver_data = tc;
-	if (dual_role)
+	if (cap.type == TYPEC_PORT_DRP)
 		cap.ops = &sm5714_tc_typec_ops;
 	tc->port = typec_register_port(dev, &cap);
 	fwnode_handle_put(connector);
@@ -507,6 +527,12 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 	i2c_set_clientdata(client, tc);
+
+	if (tc->monitor_only) {
+		guard(mutex)(&tc->lock);
+		sm5714_tc_update_and_queue(tc);
+		return 0;
+	}
 
 	/* the interrupts listened to; those the bootloader left, cleared */
 	memset(masks, 0xff, sizeof(masks));
@@ -548,6 +574,10 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	guard(mutex)(&tc->lock);
 	tc->ready = true;
 	return 0;
+
+put_connector:
+	fwnode_handle_put(connector);
+	return ret;
 }
 
 static void sm5714_tc_shutdown(struct i2c_client *client)
