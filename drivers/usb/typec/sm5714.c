@@ -54,9 +54,12 @@
 #define  SM5714_TC_STATUS1_ATTACH	BIT(3)
 #define SM5714_TC_STATUS3		0x0d
 #define  SM5714_TC_STATUS3_WATER		BIT(0)
+#define  SM5714_TC_STATUS3_CC_OVP	GENMASK(2, 1)
 #define  SM5714_TC_INT3_WATER_RELEASE	BIT(4)
 #define SM5714_TC_STATUS5		0x0f
+#define  SM5714_TC_STATUS5_SBU_OVP	GENMASK(1, 0)
 #define  SM5714_TC_STATUS5_CC_ABNORMAL	BIT(7)
+#define SM5714_TC_STATUS3_FAULT		(SM5714_TC_STATUS3_WATER | SM5714_TC_STATUS3_CC_OVP)
 #define SM5714_TC_CC_STATUS		0x28
 /* what is on the other end */
 #define  SM5714_TC_CC_ATTACH		GENMASK(2, 0)
@@ -121,6 +124,7 @@ struct sm5714_tc {
 	struct delayed_work poll;
 	bool polling;
 	bool monitor_only;
+	bool port_fault;
 	bool stopped;
 	bool ready;
 	enum typec_port_type port_type;
@@ -182,7 +186,13 @@ static int sm5714_tc_port_type_set(struct typec_port *port,
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &status);
 	if (ret)
 		return ret;
-	if (status & SM5714_TC_STATUS3_WATER)
+	if (status & SM5714_TC_STATUS3_FAULT)
+		return -EBUSY;
+
+	ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &status);
+	if (ret)
+		return ret;
+	if (status & SM5714_TC_STATUS5_SBU_OVP)
 		return -EBUSY;
 
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &status);
@@ -285,25 +295,21 @@ static enum sm5714_tc_state sm5714_tc_state_of(unsigned int st1,
 	}
 }
 
-static int sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
-				      enum sm5714_tc_state st, unsigned int cc)
+static void sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
+				       enum sm5714_tc_state st, unsigned int cc,
+				       unsigned int status5)
 {
 	enum typec_pwr_opmode mode = TYPEC_PWR_MODE_USB;
-	unsigned int current_mode, status;
-	int ret = 0;
+	unsigned int current_mode;
 
-	if (st == SM5714_TC_SINK) {
-		ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &status);
-		if (!ret && !(status & SM5714_TC_STATUS5_CC_ABNORMAL)) {
-			current_mode = FIELD_GET(SM5714_TC_CC_ADV_CURRENT, cc);
-			if (current_mode == SM5714_TC_CC_ADV_1_5A)
-				mode = TYPEC_PWR_MODE_1_5A;
-			else if (current_mode > SM5714_TC_CC_ADV_1_5A)
-				mode = TYPEC_PWR_MODE_3_0A;
-		}
+	if (st == SM5714_TC_SINK && !(status5 & SM5714_TC_STATUS5_CC_ABNORMAL)) {
+		current_mode = FIELD_GET(SM5714_TC_CC_ADV_CURRENT, cc);
+		if (current_mode == SM5714_TC_CC_ADV_1_5A)
+			mode = TYPEC_PWR_MODE_1_5A;
+		else if (current_mode > SM5714_TC_CC_ADV_1_5A)
+			mode = TYPEC_PWR_MODE_3_0A;
 	}
 	typec_set_pwr_opmode(tc->port, mode);
-	return ret;
 }
 
 /*
@@ -313,13 +319,20 @@ static int sm5714_tc_update_pwr_opmode(struct sm5714_tc *tc,
 static int sm5714_tc_update(struct sm5714_tc *tc)
 {
 	enum sm5714_tc_state st = SM5714_TC_DETACHED;
-	unsigned int st1 = 0, st3, cc = 0;
+	unsigned int st1 = 0, st3, st5 = 0, cc = 0;
 	int ret, vbus_ret;
 
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3);
 	if (ret)
 		return ret;
-	if (!(st3 & SM5714_TC_STATUS3_WATER)) {
+	if (!(st3 & SM5714_TC_STATUS3_FAULT)) {
+		ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &st5);
+		if (ret)
+			return ret;
+	}
+	tc->port_fault = (st3 & SM5714_TC_STATUS3_FAULT) || (st5 & SM5714_TC_STATUS5_SBU_OVP);
+
+	if (!tc->port_fault) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1);
 		if (ret)
 			return ret;
@@ -337,9 +350,11 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 		goto report;
 
 	if (st != SM5714_TC_SOURCE) {
+		/* Cut VBUS before changing the USB role on a connector fault. */
+		vbus_ret = tc->port_fault ? sm5714_tc_vbus(tc, false) : 0;
 		ret = sm5714_tc_role(tc, USB_ROLE_DEVICE);
-		/* A failed role switch must not keep VBUS on after detach. */
-		vbus_ret = sm5714_tc_vbus(tc, false);
+		if (!tc->port_fault)
+			vbus_ret = sm5714_tc_vbus(tc, false);
 		if (!ret)
 			ret = vbus_ret;
 	} else {
@@ -368,7 +383,8 @@ report:
 		sm5714_tc_partner(tc, st, cc);
 		tc->state = st;
 	}
-	return sm5714_tc_update_pwr_opmode(tc, st, cc);
+	sm5714_tc_update_pwr_opmode(tc, st, cc, st5);
+	return 0;
 }
 
 static void sm5714_tc_update_and_queue(struct sm5714_tc *tc)
@@ -376,7 +392,7 @@ static void sm5714_tc_update_and_queue(struct sm5714_tc *tc)
 	int ret;
 
 	ret = sm5714_tc_update(tc);
-	if (ret || tc->polling)
+	if (ret || tc->polling || tc->port_fault)
 		queue_delayed_work(system_freezable_wq, &tc->poll, SM5714_TC_POLL);
 }
 
@@ -538,8 +554,8 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	memset(masks, 0xff, sizeof(masks));
 	masks[0] = 0xff & ~SM5714_TC_INT1_OPEN;
 	masks[1] = 0xff & ~SM5714_TC_INT2_SRC_ADV_CHG;
-	masks[2] = 0xff & ~(SM5714_TC_STATUS3_WATER | SM5714_TC_INT3_WATER_RELEASE);
-	masks[4] = 0xff & ~SM5714_TC_INT5_CC_ABNORMAL;
+	masks[2] = 0xff & ~(SM5714_TC_STATUS3_FAULT | SM5714_TC_INT3_WATER_RELEASE);
+	masks[4] = 0xff & ~(SM5714_TC_STATUS5_SBU_OVP | SM5714_TC_INT5_CC_ABNORMAL);
 	ret = regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks,
 				sizeof(masks));
 	if (ret)
