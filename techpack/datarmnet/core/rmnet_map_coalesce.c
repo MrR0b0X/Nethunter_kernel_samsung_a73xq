@@ -61,7 +61,7 @@ static int rmnet_coal_read_flow(const u8 *data, u16 len,
 	case IPPROTO_TCP: {
 		const struct tcphdr *th = (const void *)(data + flow->ip_len);
 
-		if (len - flow->ip_len < sizeof(*th) || th->doff < 5)
+		if (len < flow->ip_len + sizeof(*th) || th->doff < 5)
 			return -EINVAL;
 		flow->hdr_len = flow->ip_len + th->doff * 4;
 		break;
@@ -69,7 +69,7 @@ static int rmnet_coal_read_flow(const u8 *data, u16 len,
 	case IPPROTO_UDP: {
 		const struct udphdr *uh = (const void *)(data + flow->ip_len);
 
-		if (len - flow->ip_len < sizeof(*uh) || (flow->ipv6 && !uh->check))
+		if (len < flow->ip_len + sizeof(*uh) || (flow->ipv6 && !uh->check))
 			return -EINVAL;
 		flow->hdr_len = flow->ip_len + sizeof(*uh);
 		flow->udp_zero_csum = !uh->check;
@@ -142,25 +142,31 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 	}
 }
 
-static struct sk_buff *rmnet_coal_gso(struct net_device *dev,
-				     const struct rmnet_coal_flow *flow,
-				     const u8 *data, u16 len,
-				     u16 gso_size, u8 gso_segs)
+static struct sk_buff *rmnet_coal_packet(struct net_device *dev,
+					const struct rmnet_coal_flow *flow,
+					const u8 *data, unsigned int offset,
+					unsigned int index, u16 size,
+					u8 packets, bool last)
 {
+	unsigned int payload = size * packets;
 	struct sk_buff *skb;
 
-	skb = netdev_alloc_skb_ip_align(dev, len);
+	skb = netdev_alloc_skb_ip_align(dev, flow->hdr_len + payload);
 	if (!skb)
 		return NULL;
 
-	skb_put_data(skb, data, len);
-	rmnet_coal_fixup(skb, flow, 0, 0, true, true);
+	skb_put_data(skb, data, flow->hdr_len);
+	skb_put_data(skb, data + flow->hdr_len + offset, payload);
+	rmnet_coal_fixup(skb, flow, offset, index, last, packets > 1);
+	if (packets == 1)
+		return skb;
+
 	if (flow->protocol == IPPROTO_UDP)
 		skb_shinfo(skb)->gso_type = SKB_GSO_UDP_L4;
 	else
 		skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
-	skb_shinfo(skb)->gso_size = gso_size;
-	skb_shinfo(skb)->gso_segs = gso_segs;
+	skb_shinfo(skb)->gso_size = size;
+	skb_shinfo(skb)->gso_segs = packets;
 	return skb;
 }
 
@@ -197,6 +203,7 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 	struct sk_buff *packet;
 	u8 num_nlos, i;
 	const u8 *data;
+	bool gro;
 
 	if (!len || skb_headlen(skb) < map_len + len)
 		return -EINVAL;
@@ -246,18 +253,8 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 		return -EINVAL;
 	rmnet_coal_count(skb->dev, coal->close_info, flow.protocol, len, num_packets);
 
-	/* A single NLO describes equal-sized segments with a common header. */
-	if (num_nlos == 1 && payload_len && !flow.udp_zero_csum &&
-	    (coal->nlo_info & MAPV5_COAL_CSUM_VALID) &&
-	    !coal->nlo[0].csum_error_bitmap &&
-	    (READ_ONCE(skb->dev->features) & NETIF_F_GRO_HW)) {
-		packet = rmnet_coal_gso(skb->dev, &flow, data, len,
-				       payload_len / num_packets, num_packets);
-		if (packet) {
-			__skb_queue_tail(list, packet);
-			return 0;
-		}
-	}
+	gro = !flow.udp_zero_csum && (coal->nlo_info & MAPV5_COAL_CSUM_VALID) &&
+	      (READ_ONCE(skb->dev->features) & NETIF_F_GRO_HW);
 
 	offset = 0;
 	for (i = 0; i < num_nlos; i++) {
@@ -266,22 +263,43 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 		unsigned int size = pkt_len - flow.hdr_len;
 		unsigned int j;
 
-		for (j = 0; j < nlo->num_packets; j++, index++, offset += size) {
+		for (j = 0; j < nlo->num_packets;) {
+			u8 packets = 1;
+
 			/* Only rebuild checksums for packets the modem validated. */
-			if (nlo->csum_error_bitmap & BIT(j))
+			if (nlo->csum_error_bitmap & BIT(j)) {
+				j++;
+				index++;
+				offset += size;
 				continue;
-			packet = netdev_alloc_skb_ip_align(skb->dev, pkt_len);
-			if (!packet) {
-				__skb_queue_purge(list);
-				return -ENOMEM;
 			}
-			skb_put_data(packet, data, flow.hdr_len);
-			skb_put_data(packet, data + flow.hdr_len + offset, size);
-			rmnet_coal_fixup(packet, &flow, offset, index,
-					 index + 1 == num_packets, false);
+
+			/* GRO can keep each run of equal-sized, valid segments. */
+			while (gro && size && j + packets < nlo->num_packets &&
+			       !(nlo->csum_error_bitmap & BIT(j + packets)))
+				packets++;
+
+			packet = rmnet_coal_packet(skb->dev, &flow, data, offset,
+						   index, size, packets,
+						   index + packets == num_packets);
+			if (!packet && packets > 1) {
+				packets = 1;
+				packet = rmnet_coal_packet(skb->dev, &flow, data, offset,
+							   index, size, packets,
+							   index + packets == num_packets);
+			}
+			if (!packet)
+				goto no_memory;
 			__skb_queue_tail(list, packet);
+			j += packets;
+			index += packets;
+			offset += size * packets;
 		}
 	}
 
 	return 0;
+
+no_memory:
+	__skb_queue_purge(list);
+	return -ENOMEM;
 }
