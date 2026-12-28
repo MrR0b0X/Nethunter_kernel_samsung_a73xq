@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0
+
+obj-$(CONFIG_DRM_PANEL_SAMSUNG_SM7325) += panel-samsung-sm7325.o

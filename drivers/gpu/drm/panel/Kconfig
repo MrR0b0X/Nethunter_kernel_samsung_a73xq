@@ -1010,14 +1010,7 @@ config DRM_PANEL_SAMSUNG_S6E3FC2X01
 
 	    Samsung AMS641RW (found in the OnePlus 6T smartphone)
 
-config DRM_PANEL_SAMSUNG_SM7325
-	bool "Samsung SM7325 AMOLED panels"
-	depends on GPIOLIB && OF
-	depends on DRM_MIPI_DSI
-	depends on BACKLIGHT_CLASS_DEVICE
-	help
-	  Enable support for the command mode AMOLED panels used in
-	  Samsung Galaxy phones based on the Qualcomm SM7325.
+source "techpack/display/msm/samsung/Kconfig"
 
 config DRM_PANEL_SAMSUNG_S6E3HA2
 	tristate "Samsung S6E3HA2 DSI video mode panel"

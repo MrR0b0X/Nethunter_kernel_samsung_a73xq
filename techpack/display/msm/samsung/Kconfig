@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config DRM_PANEL_SAMSUNG_SM7325
+	bool "Samsung SM7325 AMOLED panels"
+	depends on GPIOLIB && OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Enable support for the command mode AMOLED panels used in
+	  Samsung Galaxy phones based on the Qualcomm SM7325.
