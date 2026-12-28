@@ -62,7 +62,7 @@
 	clock-frequency = <400000>;
 	status = "okay";
 
-	typec@33 {
+	sm5714_typec: typec@33 {
 		compatible = "siliconmitus,sm5714-typec";
 		reg = <0x33>;
 		siliconmitus,boot-water-check;
@@ -76,6 +76,10 @@
 			typec-power-opmode = "default";
 		};
 	};
+};
+
+&sm5714_charger {
+	power-supplies = <&sm5714_typec>;
 };
 
 &cci1_i2c0 {
