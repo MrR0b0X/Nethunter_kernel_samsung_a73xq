@@ -501,6 +501,10 @@
 	s2mu106_charger: charger@3d {
 		compatible = "samsung,s2mu106-charger";
 		reg = <0x3d>;
+
+		a73_otg_vbus: usb-otg-vbus {
+			regulator-name = "usb-otg-vbus";
+		};
 	};
 
 	led-controller@74 {
@@ -538,15 +542,22 @@
 		interrupts-extended = <&tlmm 54 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&a73_usbpd_irq>;
+		vbus-supply = <&a73_otg_vbus>;
 		wakeup-source;
 
 		connector {
 			compatible = "usb-c-connector";
 			label = "USB-C";
-			power-role = "sink";
-			data-role = "device";
+			power-role = "dual";
+			data-role = "dual";
 			pd-disable;
 			typec-power-opmode = "default";
+
+			port {
+				a73_usb_c_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
 		};
 	};
 };
@@ -945,12 +956,17 @@
 
 &usb_1 {
 	qcom,select-utmi-as-pipe-clk;
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	role-switch-default-mode = "peripheral";
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
 
 	status = "okay";
+};
+
+&usb_1_dwc3_hs {
+	remote-endpoint = <&a73_usb_c_in>;
 };
 
 &usb_1_hsphy {
