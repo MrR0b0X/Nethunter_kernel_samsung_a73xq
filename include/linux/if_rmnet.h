@@ -74,6 +74,7 @@ struct rmnet_map_v5_csum_header {
 #define RMNET_MAP_HEADER_TYPE_CSUM_OFFLOAD	2
 
 #define MAPV5_COAL_NLOS_MASK	GENMASK(6, 4)
+#define MAPV5_COAL_CSUM_VALID	BIT(7)
 #define RMNET_MAP_V5_MAX_NLOS	6
 #define RMNET_MAP_V5_NLO_PACKETS	8
 

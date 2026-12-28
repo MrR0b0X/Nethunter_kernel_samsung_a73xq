@@ -7,6 +7,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/if_rmnet.h>
+#include <linux/netdev_features.h>
 #include <linux/tcp.h>
 #include <linux/udp.h>
 #include <net/ip.h>
@@ -75,12 +76,12 @@ static int rmnet_coal_read_flow(const u8 *data, u16 len,
 static void rmnet_coal_fixup(struct sk_buff *skb,
 			     const struct rmnet_coal_flow *flow,
 			     unsigned int sequence_offset, unsigned int index,
-			     bool last)
+			     bool last, bool partial)
 {
 	unsigned int l4_len = skb->len - flow->ip_len;
 	void *l4 = skb->data + flow->ip_len;
 	__sum16 *check;
-	__wsum sum;
+	__wsum sum = 0;
 
 	if (flow->protocol == IPPROTO_TCP) {
 		struct tcphdr *th = l4;
@@ -103,7 +104,8 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 
 		ip6h->payload_len = htons(l4_len);
 		*check = 0;
-		sum = csum_partial(l4, l4_len, 0);
+		if (!partial)
+			sum = csum_partial(l4, l4_len, 0);
 		*check = csum_ipv6_magic(&ip6h->saddr, &ip6h->daddr, l4_len,
 					flow->protocol, sum);
 	} else {
@@ -115,13 +117,39 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 		if (flow->protocol == IPPROTO_UDP && !*check)
 			return;
 		*check = 0;
-		sum = csum_partial(l4, l4_len, 0);
+		if (!partial)
+			sum = csum_partial(l4, l4_len, 0);
 		*check = csum_tcpudp_magic(iph->saddr, iph->daddr, l4_len,
 					  flow->protocol, sum);
 	}
 
-	if (flow->protocol == IPPROTO_UDP && !*check)
+	if (partial) {
+		*check = ~*check;
+		skb->ip_summed = CHECKSUM_PARTIAL;
+		skb->csum_start = (u8 *)l4 - skb->head;
+		skb->csum_offset = (u8 *)check - (u8 *)l4;
+	} else if (flow->protocol == IPPROTO_UDP && !*check) {
 		*check = CSUM_MANGLED_0;
+	}
+}
+
+static struct sk_buff *rmnet_coal_tcp_gso(struct net_device *dev,
+					 const struct rmnet_coal_flow *flow,
+					 const u8 *data, u16 len,
+					 u16 gso_size, u8 gso_segs)
+{
+	struct sk_buff *skb;
+
+	skb = netdev_alloc_skb_ip_align(dev, len);
+	if (!skb)
+		return NULL;
+
+	skb_put_data(skb, data, len);
+	rmnet_coal_fixup(skb, flow, 0, 0, true, true);
+	skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
+	skb_shinfo(skb)->gso_size = gso_size;
+	skb_shinfo(skb)->gso_segs = gso_segs;
+	return skb;
 }
 
 int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
@@ -180,6 +208,19 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 	if (offset != payload_len)
 		return -EINVAL;
 
+	/* A single NLO describes equal-sized segments with a common header. */
+	if (num_nlos == 1 && payload_len && flow.protocol == IPPROTO_TCP &&
+	    (coal->nlo_info & MAPV5_COAL_CSUM_VALID) &&
+	    !coal->nlo[0].csum_error_bitmap &&
+	    (READ_ONCE(skb->dev->features) & NETIF_F_GRO_HW)) {
+		packet = rmnet_coal_tcp_gso(skb->dev, &flow, data, len,
+					   payload_len / num_packets, num_packets);
+		if (packet) {
+			__skb_queue_tail(list, packet);
+			return 0;
+		}
+	}
+
 	offset = 0;
 	for (i = 0; i < num_nlos; i++) {
 		const struct rmnet_map_v5_nlo *nlo = &coal->nlo[i];
@@ -199,7 +240,7 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 			skb_put_data(packet, data, flow.hdr_len);
 			skb_put_data(packet, data + flow.hdr_len + offset, size);
 			rmnet_coal_fixup(packet, &flow, offset, index,
-					 index + 1 == num_packets);
+					 index + 1 == num_packets, false);
 			__skb_queue_tail(list, packet);
 		}
 	}
