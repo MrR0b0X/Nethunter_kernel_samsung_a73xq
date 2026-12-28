@@ -35,6 +35,16 @@ struct rmnet_dl_marker_stats {
 	atomic64_t packets;
 };
 
+struct rmnet_coal_stats {
+	atomic64_t coal_pkts;
+	atomic64_t coal_tcp;
+	atomic64_t coal_tcp_bytes;
+	atomic64_t coal_udp;
+	atomic64_t coal_udp_bytes;
+	atomic64_t ip_miss;
+	atomic64_t hw_evict;
+};
+
 /* One instance of this structure is instantiated for each real_dev associated
  * with rmnet.
  */
@@ -97,6 +107,7 @@ struct rmnet_priv {
 	struct rmnet_pcpu_stats __percpu *pcpu_stats;
 	struct gro_cells gro_cells;
 	struct rmnet_priv_stats stats;
+	struct rmnet_coal_stats coal;
 };
 
 struct rmnet_port *rmnet_get_port_rcu(struct net_device *real_dev);

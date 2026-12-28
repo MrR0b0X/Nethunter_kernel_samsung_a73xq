@@ -185,6 +185,13 @@ static const char rmnet_gstrings_stats[][ETH_GSTRING_LEN] = {
 	"Downlink marker ends",
 	"Downlink marker bytes",
 	"Downlink marker packets",
+	"Coalesced packets",
+	"Coalesced TCP frames",
+	"Coalesced TCP bytes",
+	"Coalesced UDP frames",
+	"Coalesced UDP bytes",
+	"Coalescing IP misses",
+	"Coalescing hardware evictions",
 };
 
 static void rmnet_get_strings(struct net_device *dev, u32 stringset, u8 *buf)
@@ -230,6 +237,14 @@ static void rmnet_get_ethtool_stats(struct net_device *dev,
 		memset(data, 0, 4 * sizeof(*data));
 	}
 	rcu_read_unlock();
+	data += 4;
+	data[0] = atomic64_read(&priv->coal.coal_pkts);
+	data[1] = atomic64_read(&priv->coal.coal_tcp);
+	data[2] = atomic64_read(&priv->coal.coal_tcp_bytes);
+	data[3] = atomic64_read(&priv->coal.coal_udp);
+	data[4] = atomic64_read(&priv->coal.coal_udp_bytes);
+	data[5] = atomic64_read(&priv->coal.ip_miss);
+	data[6] = atomic64_read(&priv->coal.hw_evict);
 }
 
 static int rmnet_get_coalesce(struct net_device *dev,

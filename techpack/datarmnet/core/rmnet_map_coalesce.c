@@ -13,7 +13,14 @@
 #include <net/ip.h>
 #include <net/ip6_checksum.h>
 
+#include "rmnet_config.h"
 #include "rmnet_map.h"
+
+#define RMNET_COAL_CLOSE_TYPE	GENMASK(3, 0)
+#define RMNET_COAL_CLOSE_VALUE	GENMASK(7, 4)
+#define RMNET_COAL_IP_MISS	1
+#define RMNET_COAL_HW_CLOSE	3
+#define RMNET_COAL_HW_EVICT	4
 
 struct rmnet_coal_flow {
 	u16 ip_len;
@@ -157,6 +164,29 @@ static struct sk_buff *rmnet_coal_gso(struct net_device *dev,
 	return skb;
 }
 
+static void rmnet_coal_count(struct net_device *dev, u8 close_info,
+			     u8 protocol, u16 len, unsigned int packets)
+{
+	struct rmnet_priv *priv = netdev_priv(dev);
+	struct rmnet_coal_stats *stats = &priv->coal;
+	u8 type = u8_get_bits(close_info, RMNET_COAL_CLOSE_TYPE);
+	u8 value = u8_get_bits(close_info, RMNET_COAL_CLOSE_VALUE);
+
+	atomic64_add(packets, &stats->coal_pkts);
+	if (type == RMNET_COAL_IP_MISS)
+		atomic64_inc(&stats->ip_miss);
+	else if (type == RMNET_COAL_HW_CLOSE && value == RMNET_COAL_HW_EVICT)
+		atomic64_inc(&stats->hw_evict);
+
+	if (protocol == IPPROTO_TCP) {
+		atomic64_inc(&stats->coal_tcp);
+		atomic64_add(len, &stats->coal_tcp_bytes);
+	} else if (protocol == IPPROTO_UDP) {
+		atomic64_inc(&stats->coal_udp);
+		atomic64_add(len, &stats->coal_udp_bytes);
+	}
+}
+
 int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 {
 	const struct rmnet_map_v5_coal_header *coal;
@@ -183,6 +213,8 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 	if (num_nlos == 1 && coal->nlo[0].num_packets == 1) {
 		if (ntohs(coal->nlo[0].pkt_len) != len)
 			return -EINVAL;
+		/* The stock driver classifies only frames it needs to segment. */
+		rmnet_coal_count(skb->dev, coal->close_info, 0, len, 1);
 		packet = skb_clone(skb, GFP_ATOMIC);
 		if (!packet)
 			return -ENOMEM;
@@ -212,6 +244,7 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 	}
 	if (offset != payload_len)
 		return -EINVAL;
+	rmnet_coal_count(skb->dev, coal->close_info, flow.protocol, len, num_packets);
 
 	/* A single NLO describes equal-sized segments with a common header. */
 	if (num_nlos == 1 && payload_len && !flow.udp_zero_csum &&
