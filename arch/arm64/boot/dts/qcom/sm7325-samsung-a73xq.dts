@@ -535,6 +535,10 @@
 	typec@3c {
 		compatible = "samsung,s2mu106-typec";
 		reg = <0x3c>;
+		interrupts-extended = <&tlmm 54 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a73_usbpd_irq>;
+		wakeup-source;
 
 		connector {
 			compatible = "usb-c-connector";
@@ -807,6 +811,14 @@
 };
 
 &tlmm {
+	a73_usbpd_irq: usbpd-irq-state {
+		pins = "gpio54";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
 	speaker_amp_pins: speaker-amp-state {
 		pins = "gpio55", "gpio61", "gpio63";
 		function = "gpio";

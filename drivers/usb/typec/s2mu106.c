@@ -10,14 +10,23 @@
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
+#include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
 #include <linux/property.h>
+#include <linux/string.h>
 #include <linux/usb/typec.h>
 #include <linux/workqueue.h>
 
 #define S2MU106_REG_PLUG_MON1		0xb3
 #define S2MU106_REG_PLUG_MON2		0xb4
 #define S2MU106_REG_PLUG_FSM_MON		0xb7
+#define S2MU106_REG_INT_MASK0		0x3e
+#define S2MU106_REG_INT_STATUS0		0xe0
+#define S2MU106_INT_REGS			7
+#define S2MU106_INT4_ATTACH		BIT(5)
+#define S2MU106_INT4_DETACH		BIT(4)
 #define S2MU106_CC1			GENMASK(2, 0)
 #define S2MU106_CC2			GENMASK(5, 3)
 #define S2MU106_CC_SHORT		1
@@ -33,6 +42,8 @@ struct s2mu106_typec {
 	struct typec_port *port;
 	struct typec_partner *partner;
 	struct delayed_work poll;
+	u8 boot_irq_masks[S2MU106_INT_REGS];
+	bool restore_irq_masks;
 };
 
 static bool s2mu106_valid_rp(unsigned int cc)
@@ -114,6 +125,93 @@ static void s2mu106_typec_poll(struct work_struct *work)
 	queue_delayed_work(system_freezable_wq, &tc->poll, S2MU106_POLL_INTERVAL);
 }
 
+static int s2mu106_typec_read_irqs(struct i2c_client *client, u8 *status)
+{
+	int ret;
+
+	/* Reading all status bytes acknowledges the controller interrupt. */
+	ret = i2c_smbus_read_i2c_block_data(client, S2MU106_REG_INT_STATUS0,
+					  S2MU106_INT_REGS, status);
+	if (ret < 0)
+		return ret;
+	return ret == S2MU106_INT_REGS ? 0 : -EIO;
+}
+
+static irqreturn_t s2mu106_typec_irq(int irq, void *data)
+{
+	struct s2mu106_typec *tc = data;
+	u8 status[S2MU106_INT_REGS];
+
+	if (s2mu106_typec_read_irqs(tc->client, status))
+		return IRQ_NONE;
+	if (status[4] & (S2MU106_INT4_ATTACH | S2MU106_INT4_DETACH))
+		mod_delayed_work(system_freezable_wq, &tc->poll, 0);
+	return memchr_inv(status, 0, sizeof(status)) ? IRQ_HANDLED : IRQ_NONE;
+}
+
+static void s2mu106_typec_restore_irqs(void *data)
+{
+	struct s2mu106_typec *tc = data;
+	int ret;
+
+	if (!tc->restore_irq_masks)
+		return;
+	ret = i2c_smbus_write_i2c_block_data(tc->client, S2MU106_REG_INT_MASK0,
+					   sizeof(tc->boot_irq_masks), tc->boot_irq_masks);
+	if (ret)
+		dev_warn(&tc->client->dev, "cannot restore interrupt masks: %d\n", ret);
+	else
+		tc->restore_irq_masks = false;
+}
+
+static int s2mu106_typec_init_irq(struct s2mu106_typec *tc)
+{
+	struct i2c_client *client = tc->client;
+	struct device *dev = &client->dev;
+	u8 pending[S2MU106_INT_REGS];
+	u8 masks[S2MU106_INT_REGS];
+	int ret;
+
+	if (client->irq <= 0)
+		return 0;
+	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_I2C_BLOCK)) {
+		dev_warn(dev, "block transfers unavailable, polling the connector\n");
+		return 0;
+	}
+
+	ret = i2c_smbus_read_i2c_block_data(client, S2MU106_REG_INT_MASK0,
+					  sizeof(tc->boot_irq_masks), tc->boot_irq_masks);
+	if (ret < 0)
+		return ret;
+	if (ret != sizeof(tc->boot_irq_masks))
+		return -EIO;
+
+	ret = devm_add_action_or_reset(dev, s2mu106_typec_restore_irqs, tc);
+	if (ret)
+		return ret;
+	tc->restore_irq_masks = true;
+	memset(masks, 0xff, sizeof(masks));
+	masks[4] &= ~(S2MU106_INT4_ATTACH | S2MU106_INT4_DETACH);
+	ret = i2c_smbus_write_i2c_block_data(client, S2MU106_REG_INT_MASK0, sizeof(masks), masks);
+	if (ret)
+		return ret;
+	ret = s2mu106_typec_read_irqs(client, pending);
+	if (ret)
+		return ret;
+	ret = devm_request_threaded_irq(dev, client->irq, NULL, s2mu106_typec_irq,
+					IRQF_ONESHOT, dev_name(dev), tc);
+	if (ret)
+		return ret;
+	if (!device_property_read_bool(dev, "wakeup-source"))
+		return 0;
+	ret = devm_device_init_wakeup(dev);
+	if (!ret)
+		ret = devm_pm_set_wake_irq(dev, client->irq);
+	if (ret)
+		dev_warn(dev, "connector IRQ cannot wake the device: %d\n", ret);
+	return 0;
+}
+
 static void s2mu106_typec_unregister(void *data)
 {
 	struct s2mu106_typec *tc = data;
@@ -161,9 +259,23 @@ static int s2mu106_typec_probe(struct i2c_client *client)
 	ret = devm_delayed_work_autocancel(dev, &tc->poll, s2mu106_typec_poll);
 	if (ret)
 		return ret;
+	ret = s2mu106_typec_init_irq(tc);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot configure connector IRQ\n");
 
+	i2c_set_clientdata(client, tc);
 	queue_delayed_work(system_freezable_wq, &tc->poll, 0);
 	return 0;
+}
+
+static void s2mu106_typec_shutdown(struct i2c_client *client)
+{
+	struct s2mu106_typec *tc = i2c_get_clientdata(client);
+
+	if (tc->restore_irq_masks)
+		disable_irq(client->irq);
+	cancel_delayed_work_sync(&tc->poll);
+	s2mu106_typec_restore_irqs(tc);
 }
 
 static const struct of_device_id s2mu106_typec_of_match[] = {
@@ -178,6 +290,7 @@ static struct i2c_driver s2mu106_typec_driver = {
 		.of_match_table = s2mu106_typec_of_match,
 	},
 	.probe = s2mu106_typec_probe,
+	.shutdown = s2mu106_typec_shutdown,
 };
 module_i2c_driver(s2mu106_typec_driver);
 
