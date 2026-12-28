@@ -62,28 +62,48 @@
 	clock-frequency = <400000>;
 	status = "okay";
 
-	sm5714_typec: typec@33 {
+	typec@33 {
 		compatible = "siliconmitus,sm5714-typec";
 		reg = <0x33>;
 		interrupts-extended = <&tlmm 140 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&usbpd_irq_default>;
+		vbus-supply = <&otg_vbus>;
 		wakeup-source;
 		siliconmitus,boot-water-check;
 
 		connector {
 			compatible = "usb-c-connector";
 			label = "USB-C";
-			power-role = "sink";
-			data-role = "device";
+			power-role = "dual";
+			data-role = "dual";
 			pd-disable;
 			typec-power-opmode = "default";
+
+			port {
+				usb_c_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
 		};
 	};
 };
 
 &sm5714_charger {
-	power-supplies = <&sm5714_typec>;
+	supplied-from = "sm5714-usbc";
+
+	otg_vbus: usb-otg-vbus {
+		regulator-name = "usb-otg-vbus";
+	};
+};
+
+&usb_1 {
+	dr_mode = "otg";
+	role-switch-default-mode = "peripheral";
+};
+
+&usb_1_dwc3_hs {
+	remote-endpoint = <&usb_c_in>;
 };
 
 &cci1_i2c0 {
