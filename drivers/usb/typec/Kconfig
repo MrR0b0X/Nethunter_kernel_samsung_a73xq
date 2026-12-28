@@ -89,11 +89,12 @@ config TYPEC_HD3SS3220
 	  module will be called hd3ss3220.ko.
 
 config TYPEC_S2MU106
-	tristate "Samsung S2MU106 USB Type-C connector status"
-	depends on I2C
+	tristate "Samsung S2MU106 USB Type-C port"
+	depends on I2C && REGULATOR && USB_ROLE_SWITCH
 	help
-	  Report cable attachment, orientation and advertised current on
-	  sink-only ports using the Samsung S2MU106 USB Type-C controller.
+	  Report cable attachment, orientation and advertised current for
+	  Samsung S2MU106 USB Type-C ports. USB-only dual-role operation
+	  uses a VBUS regulator and a USB role switch.
 
 config TYPEC_SM5714
 	tristate "Silicon Mitus SM5714 USB Type-C port"
