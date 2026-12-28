@@ -9,6 +9,7 @@
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
+#include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/pm_wakeirq.h>
@@ -26,6 +27,7 @@
 #define S2MU106_CC_OVP_ENABLE		BIT(7)
 #define S2MU106_REG_PLUG_CTRL_PORT	0x18
 #define S2MU106_PORT_MODE		GENMASK(1, 0)
+#define S2MU106_PORT_SINK		0x02
 #define S2MU106_PORT_DRP		0x03
 #define S2MU106_PORT_RP			GENMASK(5, 4)
 #define S2MU106_PORT_RP_DEFAULT		0x10
@@ -55,11 +57,29 @@
 #define S2MU106_OTG_POLL_MS		100
 #define S2MU106_PENDING_DETACH		0
 
+static bool s2mu106_charger_boot __ro_after_init;
+
+#ifndef MODULE
+static int __init s2mu106_parse_boot_mode(char *mode)
+{
+	s2mu106_charger_boot = mode && !strncmp(mode, "charger", 7);
+	return 0;
+}
+early_param("androidboot.mode", s2mu106_parse_boot_mode);
+#endif
+
+enum s2mu106_port_reg {
+	S2MU106_BOOT_PD_CTRL,
+	S2MU106_BOOT_RPRD,
+	S2MU106_BOOT_PORT,
+	S2MU106_BOOT_OVP,
+};
+
 static const u8 s2mu106_drp_regs[] = {
-	S2MU106_REG_PD_CTRL,
-	S2MU106_REG_PLUG_CTRL_RPRD,
-	S2MU106_REG_PLUG_CTRL_PORT,
-	S2MU106_REG_ANALOG_OTP_0A,
+	[S2MU106_BOOT_PD_CTRL] = S2MU106_REG_PD_CTRL,
+	[S2MU106_BOOT_RPRD] = S2MU106_REG_PLUG_CTRL_RPRD,
+	[S2MU106_BOOT_PORT] = S2MU106_REG_PLUG_CTRL_PORT,
+	[S2MU106_BOOT_OVP] = S2MU106_REG_ANALOG_OTP_0A,
 };
 
 struct s2mu106_typec {
@@ -396,6 +416,8 @@ static void s2mu106_restore_drp(struct s2mu106_typec *tc)
 	if (!tc->restore_drp)
 		return;
 	for (int i = ARRAY_SIZE(s2mu106_drp_regs) - 1; i >= 0; i--) {
+		if (s2mu106_charger_boot && i != S2MU106_BOOT_PORT)
+			continue;
 		ret = i2c_smbus_write_byte_data(tc->client, s2mu106_drp_regs[i], tc->boot_drp[i]);
 		if (ret) {
 			dev_warn(&tc->client->dev, "cannot restore port register %#x: %d\n",
@@ -407,32 +429,40 @@ static void s2mu106_restore_drp(struct s2mu106_typec *tc)
 		tc->restore_drp = false;
 }
 
-static int s2mu106_init_drp(struct s2mu106_typec *tc)
+static int s2mu106_init_port_mode(struct s2mu106_typec *tc)
 {
 	struct i2c_client *client = tc->client;
-	u8 port_ctrl;
+	u8 port_ctrl, rprd, pd_ctrl;
 	int ret;
 
 	for (size_t i = 0; i < ARRAY_SIZE(s2mu106_drp_regs); i++) {
+		if (s2mu106_charger_boot && i != S2MU106_BOOT_PORT)
+			continue;
 		ret = i2c_smbus_read_byte_data(client, s2mu106_drp_regs[i]);
 		if (ret < 0)
 			return ret;
 		tc->boot_drp[i] = ret;
 	}
 	tc->restore_drp = true;
-	port_ctrl = tc->boot_drp[2] & ~(S2MU106_PORT_MODE | S2MU106_PORT_RP);
+	if (s2mu106_charger_boot) {
+		port_ctrl = tc->boot_drp[S2MU106_BOOT_PORT] & ~S2MU106_PORT_MODE;
+		port_ctrl |= S2MU106_PORT_SINK;
+		return i2c_smbus_write_byte_data(client, S2MU106_REG_PLUG_CTRL_PORT, port_ctrl);
+	}
+
+	port_ctrl = tc->boot_drp[S2MU106_BOOT_PORT] & ~(S2MU106_PORT_MODE | S2MU106_PORT_RP);
 	port_ctrl |= S2MU106_PORT_DRP | S2MU106_PORT_RP_DEFAULT;
+	rprd = tc->boot_drp[S2MU106_BOOT_RPRD] & ~S2MU106_RPRD_MANUAL;
+	pd_ctrl = tc->boot_drp[S2MU106_BOOT_PD_CTRL] & ~S2MU106_PD_LPM;
 
 	ret = i2c_smbus_write_byte_data(client, S2MU106_REG_ANALOG_OTP_0A,
-					tc->boot_drp[3] | S2MU106_CC_OVP_ENABLE);
+					tc->boot_drp[S2MU106_BOOT_OVP] | S2MU106_CC_OVP_ENABLE);
 	if (!ret)
-		ret = i2c_smbus_write_byte_data(client, S2MU106_REG_PLUG_CTRL_RPRD,
-						tc->boot_drp[1] & ~S2MU106_RPRD_MANUAL);
+		ret = i2c_smbus_write_byte_data(client, S2MU106_REG_PLUG_CTRL_RPRD, rprd);
 	if (!ret)
 		ret = i2c_smbus_write_byte_data(client, S2MU106_REG_PLUG_CTRL_PORT, port_ctrl);
 	if (!ret)
-		ret = i2c_smbus_write_byte_data(client, S2MU106_REG_PD_CTRL,
-						tc->boot_drp[0] & ~S2MU106_PD_LPM);
+		ret = i2c_smbus_write_byte_data(client, S2MU106_REG_PD_CTRL, pd_ctrl);
 	return ret;
 }
 
@@ -459,6 +489,7 @@ static int s2mu106_typec_probe(struct i2c_client *client)
 		.orientation_aware = true,
 	};
 	struct s2mu106_typec *tc;
+	bool dual_role;
 	int ret;
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
@@ -476,7 +507,8 @@ static int s2mu106_typec_probe(struct i2c_client *client)
 	cap.fwnode = device_get_named_child_node(dev, "connector");
 	if (!cap.fwnode)
 		return dev_err_probe(dev, -ENODEV, "no connector node\n");
-	if (fwnode_property_match_string(cap.fwnode, "power-role", "dual") >= 0) {
+	dual_role = fwnode_property_match_string(cap.fwnode, "power-role", "dual") >= 0;
+	if (dual_role && !s2mu106_charger_boot) {
 		tc->vbus = devm_regulator_get(dev, "vbus");
 		if (IS_ERR(tc->vbus)) {
 			ret = dev_err_probe(dev, PTR_ERR(tc->vbus), "cannot get OTG VBUS\n");
@@ -505,10 +537,10 @@ static int s2mu106_typec_probe(struct i2c_client *client)
 	ret = devm_delayed_work_autocancel(dev, &tc->poll, s2mu106_typec_poll);
 	if (ret)
 		return ret;
-	if (tc->vbus) {
-		ret = s2mu106_init_drp(tc);
+	if (dual_role) {
+		ret = s2mu106_init_port_mode(tc);
 		if (ret)
-			return dev_err_probe(dev, ret, "cannot configure the dual-role port\n");
+			return dev_err_probe(dev, ret, "cannot configure the Type-C port\n");
 	}
 	ret = s2mu106_typec_init_irq(tc);
 	if (ret)
