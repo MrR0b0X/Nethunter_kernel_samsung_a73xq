@@ -90,7 +90,7 @@ config TYPEC_HD3SS3220
 
 config TYPEC_SM5714
 	tristate "Silicon Mitus SM5714 USB Type-C port"
-	depends on I2C && REGULATOR && USB_ROLE_SWITCH
+	depends on I2C && POWER_SUPPLY && REGULATOR && USB_ROLE_SWITCH
 	select REGMAP_I2C
 	help
 	  Use the CC interface of the SM5714 to determine the data role

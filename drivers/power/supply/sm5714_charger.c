@@ -174,6 +174,10 @@ struct sm5714_chg {
 	u8 torch_saved_boost;
 	bool torch_restore;
 	bool stopping;
+	bool ready;
+	bool port_monitored;
+	bool buck_suspended;
+	int port_health;
 
 	/* Limits from monitored-battery, 0 if none */
 	int float_uv;
@@ -339,7 +343,7 @@ static int sm5714_chg_get_health(struct sm5714_chg *chg, int *health)
 	else if (st2 & SM5714_CHG_STATUS2_WDTMROFF)
 		*health = POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
 	else
-		*health = POWER_SUPPLY_HEALTH_GOOD;
+		*health = chg->port_health;
 
 	return 0;
 }
@@ -666,7 +670,8 @@ static int sm5714_torch_set(struct led_classdev *led, enum led_brightness step)
 	guard(mutex)(&chg->lock);
 	if (!step)
 		return sm5714_torch_off(chg);
-	if (chg->stopping || chg->otg_restore || chg->otg_settled ||
+	if (chg->stopping || chg->port_health != POWER_SUPPLY_HEALTH_GOOD ||
+	    chg->buck_suspended || chg->otg_restore || chg->otg_settled ||
 	    (chg->torch_restore && !chg->torch_step))
 		return -EBUSY;
 
@@ -949,6 +954,62 @@ static bool sm5714_chg_update_temp(struct sm5714_chg *chg)
 	return chg->temp_ok;
 }
 
+static int sm5714_chg_port_health(struct sm5714_chg *chg)
+{
+	union power_supply_propval val;
+	int ret;
+
+	if (!chg->port_monitored)
+		return POWER_SUPPLY_HEALTH_GOOD;
+	ret = power_supply_get_property_from_supplier(chg->psy,
+						      POWER_SUPPLY_PROP_HEALTH, &val);
+	return ret ? POWER_SUPPLY_HEALTH_UNKNOWN : val.intval;
+}
+
+/* Preserve the boot firmware's charge settings when isolating its input. */
+static int sm5714_chg_sync_port(struct sm5714_chg *chg, int health)
+{
+	bool suspend = health == POWER_SUPPLY_HEALTH_OVERVOLTAGE ||
+		       health == POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+	u8 mode, next_mode;
+	int ret;
+
+	if (suspend && (chg->torch_step || chg->torch_restore)) {
+		ret = sm5714_torch_off(chg);
+		if (ret)
+			return ret;
+	}
+	if (!suspend && (health != POWER_SUPPLY_HEALTH_GOOD || !chg->buck_suspended))
+		return 0;
+
+	ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_CNTL2, SM5714_CHG_CNTL2_OP_MODE, &mode);
+	if (ret)
+		return ret;
+	if (suspend && mode != SM5714_CHG_OP_MODE_CHG_ON_VBUS)
+		return mode == SM5714_CHG_OP_MODE_SUSPEND ? 0 : -EBUSY;
+	if (!suspend && mode != SM5714_CHG_OP_MODE_SUSPEND) {
+		chg->buck_suspended = false;
+		return 0;
+	}
+	if (!suspend && chg->managed) {
+		ret = sm5714_chg_disable(chg);
+		if (ret)
+			return ret;
+		chg->charging = false;
+		chg->resync = false;
+	}
+
+	next_mode = suspend ? SM5714_CHG_OP_MODE_SUSPEND : SM5714_CHG_OP_MODE_CHG_ON_VBUS;
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+				 SM5714_CHG_CNTL2_OP_MODE, next_mode);
+	if (!ret) {
+		chg->buck_suspended = suspend;
+		if (!suspend)
+			usleep_range(10000, 11000);
+	}
+	return ret;
+}
+
 /* Called with chg->lock held */
 static void sm5714_chg_manage(struct sm5714_chg *chg, bool vbus,
 			      bool watchdog_expired)
@@ -1000,7 +1061,7 @@ static void sm5714_chg_poll(struct work_struct *work)
 	enum power_supply_usb_type usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 	u8 st1, st2, st3;
 	bool vbus;
-	int ret;
+	int health, ret;
 
 	mutex_lock(&chg->lock);
 	if (chg->stopping) {
@@ -1008,12 +1069,21 @@ static void sm5714_chg_poll(struct work_struct *work)
 		return;
 	}
 
+	health = sm5714_chg_port_health(chg);
+	changed = health != chg->port_health;
+	chg->port_health = health;
+	ret = sm5714_chg_sync_port(chg, health);
+	if (ret) {
+		dev_err_ratelimited(chg->dev, "failed to apply USB-C input protection: %d\n", ret);
+		interval = SM5714_OTG_SETTLE_MS;
+	}
+
 	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3)) {
 		if (chg->otg && (st3 & SM5714_CHG_STATUS3_OTGFAIL))
 			chg->otg_stopping = true;
 
 		st3 &= SM5714_CHG_STATUS3_HEALTH;
-		changed = st3 != chg->last_health_flags;
+		changed |= st3 != chg->last_health_flags;
 		chg->last_health_flags = st3;
 	}
 	if (chg->otg_stopping && sm5714_otg_off(chg))
@@ -1034,16 +1104,18 @@ static void sm5714_chg_poll(struct work_struct *work)
 		changed |= st1 != chg->last_status1 || st2 != chg->last_status2;
 		chg->last_status1 = st1;
 		chg->last_status2 = st2;
-		if (chg->torch_step) {
+		if (chg->torch_step && health == POWER_SUPPLY_HEALTH_GOOD) {
 			ret = (st1 & SM5714_CHG_STATUS1_VBUSOVP) ? -ERANGE :
 			      sm5714_torch_prepare(chg, vbus);
 			if (ret)
 				sm5714_torch_off(chg);
-		} else if (chg->torch_restore) {
+		} else if (!chg->torch_step && chg->torch_restore &&
+			   health == POWER_SUPPLY_HEALTH_GOOD) {
 			sm5714_torch_restore(chg);
 		}
 
-		sm5714_chg_manage(chg, vbus, st2 & SM5714_CHG_STATUS2_WDTMROFF);
+		sm5714_chg_manage(chg, vbus && health == POWER_SUPPLY_HEALTH_GOOD &&
+				  !chg->buck_suspended, st2 & SM5714_CHG_STATUS2_WDTMROFF);
 	} else {
 		if (chg->torch_step || chg->torch_restore)
 			sm5714_torch_off(chg);
@@ -1184,6 +1256,15 @@ static int sm5714_chg_property_is_writeable(struct power_supply *psy,
 	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
 }
 
+static void sm5714_chg_external_power_changed(struct power_supply *psy)
+{
+	struct sm5714_chg *chg = power_supply_get_drvdata(psy);
+
+	guard(mutex)(&chg->lock);
+	if (chg->ready && !chg->stopping)
+		mod_delayed_work(system_wq, &chg->poll_work, 0);
+}
+
 static const struct power_supply_desc sm5714_chg_desc = {
 	.name = "sm5714-charger",
 	.type = POWER_SUPPLY_TYPE_USB,
@@ -1194,6 +1275,7 @@ static const struct power_supply_desc sm5714_chg_desc = {
 	.get_property = sm5714_chg_get_property,
 	.set_property = sm5714_chg_set_property,
 	.property_is_writeable = sm5714_chg_property_is_writeable,
+	.external_power_changed = sm5714_chg_external_power_changed,
 	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
 			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
 };
@@ -1275,6 +1357,9 @@ static int sm5714_chg_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	chg->dev = dev;
+	chg->port_monitored = device_property_present(dev, "power-supplies");
+	chg->port_health = chg->port_monitored ? POWER_SUPPLY_HEALTH_UNKNOWN :
+			   POWER_SUPPLY_HEALTH_GOOD;
 	chg->battery_temp = devm_iio_channel_get(dev, "battery-temp");
 	if (IS_ERR(chg->battery_temp))
 		return dev_err_probe(dev, PTR_ERR(chg->battery_temp),
@@ -1343,6 +1428,8 @@ static int sm5714_chg_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
+	guard(mutex)(&chg->lock);
+	chg->ready = true;
 	schedule_delayed_work(&chg->poll_work, 0);
 
 	return 0;
@@ -1351,17 +1438,21 @@ static int sm5714_chg_probe(struct i2c_client *client)
 static void sm5714_chg_shutdown(struct i2c_client *client)
 {
 	struct sm5714_chg *chg = i2c_get_clientdata(client);
+	int health;
 
 	sm5714_chg_cancel_work(chg);
 
 	mutex_lock(&chg->lock);
+	health = sm5714_chg_port_health(chg);
+	sm5714_chg_sync_port(chg, health);
 	if (chg->managed) {
 		/* Downstream sm5714_charger_shutdown() */
 		regmap_clear_bits(chg->regmap, SM5714_CHG_REG_CNTL1,
 				  SM5714_CHG_CNTL1_ENQ4FET);
-		regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
-				   SM5714_CHG_CNTL2_OP_MODE,
-				   SM5714_CHG_OP_MODE_CHG_ON_VBUS);
+		if (health == POWER_SUPPLY_HEALTH_GOOD && !chg->buck_suspended)
+			regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
+					   SM5714_CHG_CNTL2_OP_MODE,
+					   SM5714_CHG_OP_MODE_CHG_ON_VBUS);
 		regmap_update_bits(chg->regmap, SM5714_CHG_REG_VBUSCNTL,
 				   SM5714_CHG_VBUSCNTL_LIMIT,
 				   sm5714_chg_vbus_limit_encode(SM5714_CHG_DEFAULT_INPUT_MA));

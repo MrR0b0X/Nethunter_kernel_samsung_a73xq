@@ -30,6 +30,7 @@
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/mod_devicetable.h>
+#include <linux/power_supply.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_wakeirq.h>
@@ -131,6 +132,8 @@ struct sm5714_tc {
 	struct usb_role_switch *role_sw;
 	struct typec_port *port;
 	struct typec_partner *partner;
+	struct power_supply *supply;
+	int health;
 	/* Serialize IRQs, polling and shutdown. */
 	struct mutex lock;
 	struct delayed_work poll;
@@ -138,6 +141,7 @@ struct sm5714_tc {
 	bool monitor_only;
 	bool port_fault;
 	bool boot_wet;
+	bool boot_water_check;
 	bool restore_sbu_bias;
 	unsigned int saved_corr5;
 	unsigned int saved_corr6;
@@ -156,6 +160,38 @@ static const struct regmap_config sm5714_tc_regmap = {
 	.val_bits = 8,
 	.max_register = 0xff,
 };
+
+static int sm5714_tc_get_property(struct power_supply *psy,
+				  enum power_supply_property prop,
+				  union power_supply_propval *value)
+{
+	struct sm5714_tc *tc = power_supply_get_drvdata(psy);
+
+	if (prop != POWER_SUPPLY_PROP_HEALTH)
+		return -EINVAL;
+	value->intval = READ_ONCE(tc->health);
+	return 0;
+}
+
+static const enum power_supply_property sm5714_tc_properties[] = {
+	POWER_SUPPLY_PROP_HEALTH,
+};
+
+static const struct power_supply_desc sm5714_tc_supply_desc = {
+	.name = "sm5714-usbc",
+	.type = POWER_SUPPLY_TYPE_USB,
+	.properties = sm5714_tc_properties,
+	.num_properties = ARRAY_SIZE(sm5714_tc_properties),
+	.get_property = sm5714_tc_get_property,
+};
+
+static void sm5714_tc_set_health(struct sm5714_tc *tc, int health)
+{
+	if (!tc->supply || health == tc->health)
+		return;
+	WRITE_ONCE(tc->health, health);
+	power_supply_changed(tc->supply);
+}
 
 static int sm5714_tc_set_port_type(struct sm5714_tc *tc,
 				   enum typec_port_type type)
@@ -451,10 +487,7 @@ static int sm5714_tc_check_boot_water(struct sm5714_tc *tc)
 	return restore ?: ret;
 }
 
-/*
- * What is on the port now, and the port after it (tc->lock held): out of
- * the host role before VBUS goes; VBUS out before the host role starts.
- */
+/* Called with tc->lock held. */
 static int sm5714_tc_update(struct sm5714_tc *tc)
 {
 	enum sm5714_tc_state st = SM5714_TC_DETACHED;
@@ -463,25 +496,38 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 
 	ret = sm5714_tc_restore_sbu_bias(tc);
 	if (ret)
-		return ret;
+		goto unknown;
+	if (tc->boot_water_check) {
+		ret = sm5714_tc_check_boot_water(tc);
+		if (ret < 0)
+			goto unknown;
+		tc->boot_water_check = false;
+		tc->boot_wet = ret > 0;
+	}
 
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &st3);
 	if (ret)
-		return ret;
+		goto unknown;
 	if (tc->boot_wet && !(st3 & SM5714_TC_STATUS3_FAULT)) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS2, &st2);
 		if (ret)
-			return ret;
+			goto unknown;
 		if (st2 & SM5714_TC_STATUS2_VBUS_0V)
 			tc->boot_wet = false;
 	}
 	if (!(st3 & SM5714_TC_STATUS3_FAULT)) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS5, &st5);
 		if (ret)
-			return ret;
+			goto unknown;
 	}
 	tc->port_fault = tc->boot_wet || (st3 & SM5714_TC_STATUS3_FAULT) ||
 			 (st5 & SM5714_TC_STATUS5_SBU_OVP);
+	if ((st3 & SM5714_TC_STATUS3_CC_OVP) || (st5 & SM5714_TC_STATUS5_SBU_OVP))
+		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_OVERVOLTAGE);
+	else if (tc->port_fault)
+		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_UNSPEC_FAILURE);
+	else
+		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_GOOD);
 
 	if (!tc->port_fault) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1);
@@ -536,6 +582,13 @@ report:
 	}
 	sm5714_tc_update_pwr_opmode(tc, st, cc, st5);
 	return 0;
+
+unknown:
+	if (tc->boot_wet)
+		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_UNSPEC_FAILURE);
+	else if (!tc->port_fault)
+		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_UNKNOWN);
+	return ret;
 }
 
 static void sm5714_tc_update_and_queue(struct sm5714_tc *tc)
@@ -659,8 +712,19 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		goto put_connector;
 	}
 	if (tc->monitor_only) {
+		struct power_supply_config config = {
+			.drv_data = tc,
+			.fwnode = dev_fwnode(dev),
+		};
+
 		tc->port_type = TYPEC_PORT_SNK;
 		tc->polling = true;
+		tc->boot_water_check = device_property_read_bool(dev, "siliconmitus,boot-water-check");
+		tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &config);
+		if (IS_ERR(tc->supply)) {
+			ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
+			goto put_connector;
+		}
 	} else {
 		tc->vbus = devm_regulator_get(dev, "vbus");
 		if (IS_ERR(tc->vbus)) {
@@ -698,12 +762,6 @@ static int sm5714_tc_probe(struct i2c_client *client)
 
 	if (tc->monitor_only) {
 		guard(mutex)(&tc->lock);
-		if (device_property_read_bool(dev, "siliconmitus,boot-water-check")) {
-			ret = sm5714_tc_check_boot_water(tc);
-			if (ret < 0)
-				dev_warn(dev, "cannot sample SBU at boot: %d\n", ret);
-			tc->boot_wet = ret > 0;
-		}
 		sm5714_tc_update_and_queue(tc);
 		return 0;
 	}
