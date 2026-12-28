@@ -90,20 +90,20 @@ config TYPEC_HD3SS3220
 
 config TYPEC_S2MU106
 	tristate "Samsung S2MU106 USB Type-C port"
-	depends on I2C && REGULATOR && USB_ROLE_SWITCH
+	depends on I2C && REGULATOR && TYPEC_TCPM
 	help
 	  Report cable attachment, orientation and advertised current for
-	  Samsung S2MU106 USB Type-C ports. USB-only dual-role operation
-	  uses a VBUS regulator and a USB role switch.
+	  Samsung S2MU106 USB Type-C ports. Firmware-described PD ports use
+	  USB Type-C Port Manager with a VBUS regulator and a USB role switch.
 
 config TYPEC_SM5714
 	tristate "Silicon Mitus SM5714 USB Type-C port"
-	depends on I2C && POWER_SUPPLY && REGULATOR && USB_ROLE_SWITCH
+	depends on I2C && REGULATOR && TYPEC_TCPM
 	select REGMAP_I2C
 	help
 	  Use the CC interface of the SM5714 to determine the data role
 	  of the USB controller and turn on VBUS for USB host mode.
-	  USB Power Delivery is not supported by this driver.
+	  Firmware-described PD ports use USB Type-C Port Manager.
 
 config TYPEC_STUSB160X
 	tristate "STMicroelectronics STUSB160x Type-C controller driver"
