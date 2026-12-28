@@ -34,6 +34,8 @@
 #define S2MU106_CTRL1			0x19
 #define S2MU106_INPUT_CURRENT		GENMASK(6, 0)
 #define S2MU106_INPUT_MAX_CODE		0x76
+#define S2MU106_INPUT_MIN_UA		50000
+#define S2MU106_INPUT_STEP_UA		25000
 #define S2MU106_CTRL3			0x1b
 #define S2MU106_OTG_CURRENT		GENMASK(3, 2)
 #define S2MU106_OTG_CURRENT_1200MA	2
@@ -821,7 +823,7 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 		if (ret >= 0) {
 			state = min_t(unsigned int, FIELD_GET(S2MU106_INPUT_CURRENT, ret),
 				      S2MU106_INPUT_MAX_CODE);
-			ret = 50000 + 25000 * state;
+			ret = S2MU106_INPUT_MIN_UA + S2MU106_INPUT_STEP_UA * state;
 		}
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
@@ -848,6 +850,37 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	return 0;
 }
 
+static int s2mu106_charger_set_property(struct power_supply *psy,
+					enum power_supply_property prop,
+					const union power_supply_propval *val)
+{
+	struct s2mu106_charger *chg = power_supply_get_drvdata(psy);
+	unsigned int code;
+	int ret;
+
+	if (prop != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT || val->intval < 0)
+		return -EINVAL;
+
+	/* Round down so the charger stays within the negotiated current. */
+	code = max(val->intval - S2MU106_INPUT_MIN_UA, 0) / S2MU106_INPUT_STEP_UA;
+	code = min_t(unsigned int, code, S2MU106_INPUT_MAX_CODE);
+
+	{
+		guard(mutex)(&chg->otg_lock);
+
+		if (chg->stopping)
+			return -ESHUTDOWN;
+		if (chg->otg_on || chg->restore_otg)
+			return -EBUSY;
+		ret = s2mu106_update_bits(chg->client, S2MU106_CTRL1,
+					  S2MU106_INPUT_CURRENT,
+					  FIELD_PREP(S2MU106_INPUT_CURRENT, code));
+	}
+	if (!ret)
+		power_supply_changed(psy);
+	return ret;
+}
+
 static const enum power_supply_property s2mu106_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_USB_TYPE,
@@ -871,6 +904,7 @@ static const struct power_supply_desc s2mu106_charger_desc = {
 	.properties = s2mu106_charger_properties,
 	.num_properties = ARRAY_SIZE(s2mu106_charger_properties),
 	.get_property = s2mu106_charger_get_property,
+	.set_property = s2mu106_charger_set_property,
 };
 
 static void s2mu106_charger_poll(struct work_struct *work)

@@ -202,6 +202,15 @@ static int s2mu106_pd_get_current_limit(struct tcpc_dev *tcpc)
 	return 500;
 }
 
+static int s2mu106_pd_set_current_limit(struct tcpc_dev *tcpc, u32 max_ma, u32 mv)
+{
+	struct s2mu106_typec *tc = s2mu106_pd_to_tc(tcpc);
+	union power_supply_propval value = { .intval = max_ma * 1000 };
+
+	return power_supply_set_property(tc->charger, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+					 &value);
+}
+
 static enum typec_cc_status s2mu106_pd_cc_status(unsigned int cc, bool sink)
 {
 	if (!sink) {
@@ -547,6 +556,7 @@ static struct tcpm_port *s2mu106_pd_register(struct s2mu106_typec *tc,
 		.init = s2mu106_pd_init,
 		.get_vbus = s2mu106_pd_get_vbus,
 		.get_current_limit = s2mu106_pd_get_current_limit,
+		.set_current_limit = s2mu106_pd_set_current_limit,
 		.get_cc = s2mu106_pd_get_cc,
 		.set_cc = s2mu106_pd_set_cc,
 		.start_toggling = s2mu106_pd_start_toggling,
