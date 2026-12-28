@@ -22621,7 +22621,7 @@ M:	Sean Tranchetti <sean.tranchetti@oss.qualcomm.com>
 L:	netdev@vger.kernel.org
 S:	Maintained
 F:	Documentation/networking/device_drivers/cellular/qualcomm/rmnet.rst
-F:	drivers/net/ethernet/qualcomm/rmnet/
+F:	techpack/datarmnet/core/
 F:	include/linux/if_rmnet.h
 
 QUALCOMM TEE (QCOMTEE) DRIVER
