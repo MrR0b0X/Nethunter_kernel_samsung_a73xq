@@ -2,10 +2,14 @@
 /* Samsung S2MU106 switching charger status, input measurements and limits. */
 
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/regulator/driver.h>
 
 #define S2MU106_STATUS0			0x0e
 #define S2MU106_CHGIN_STATUS		GENMASK(2, 0)
@@ -15,37 +19,96 @@
 #define S2MU106_FAULT_WD_RESET		2
 #define S2MU106_FAULT_THERMAL_SHUTDOWN	3
 #define S2MU106_CHARGE_DONE		BIT(0)
+#define S2MU106_STATUS2			0x10
+#define S2MU106_OTG_STATUS		GENMASK(7, 6)
+#define S2MU106_OTG_OVERCURRENT		0x80
 #define S2MU106_STATUS3			0x11
 #define S2MU106_BAT_STATUS		GENMASK(3, 1)
 #define S2MU106_BAT_PRESENT		BIT(0)
 #define S2MU106_CTRL0			0x18
 #define S2MU106_CTRL0_MODE		GENMASK(3, 0)
+#define S2MU106_MODE_OFF		0
+#define S2MU106_MODE_BUCK		1
+#define S2MU106_MODE_OTG		6
 #define S2MU106_MODE_CHARGE		3
 #define S2MU106_CTRL1			0x19
 #define S2MU106_INPUT_CURRENT		GENMASK(6, 0)
 #define S2MU106_INPUT_MAX_CODE		0x76
+#define S2MU106_CTRL3			0x1b
+#define S2MU106_OTG_CURRENT		GENMASK(3, 2)
+#define S2MU106_OTG_CURRENT_1200MA	2
+#define S2MU106_OTG_SWITCH		GENMASK(5, 4)
+#define S2MU106_OTG_SWITCH_ALWAYS_ON	0x20
+#define S2MU106_OTG_SWITCH_DEFAULT	0x10
 #define S2MU106_CTRL5			0x1d
 #define S2MU106_CHARGE_VOLTAGE		GENMASK(6, 0)
 #define S2MU106_CTRL7			0x1f
 #define S2MU106_CHARGE_CURRENT		GENMASK(5, 0)
+#define S2MU106_CTRL9			0x21
+#define S2MU106_QBAT_OFF_ON_OCP		BIT(4)
 #define S2MU106_CTRL10			0x22
 #define S2MU106_FIRST_TOPOFF_CURRENT	GENMASK(7, 4)
+#define S2MU106_INPUT_SENSE		0x3b
+#define S2MU106_INPUT_SENSE_MASK		GENMASK(3, 2)
+#define S2MU106_INPUT_SENSE_ON		BIT(2)
+#define S2MU106_OTG_DEBOUNCE		0x94
+#define S2MU106_OTG_DEBOUNCE_MASK	GENMASK(3, 2)
+#define S2MU106_OTG_DEBOUNCE_15MS	0x0c
 #define S2MU106_POLL_INTERVAL		(5 * HZ)
 
 #define S2MU106_MUIC_ADDRESS		0x3e
+#define S2MU106_AFC_INT_MASK		0x08
+#define S2MU106_AFC_STATUS		0x10
+#define S2MU106_AFC_DN_HIGH		BIT(4)
+#define S2MU106_AFC_DN_RESISTOR		BIT(5)
+#define S2MU106_AFC_CTRL1		0x2b
+#define S2MU106_AFC_LINE_MONITOR		(BIT(7) | BIT(0))
+#define S2MU106_AFC_GROUND_LINES		(BIT(3) | BIT(1))
+#define S2MU106_AFC_ID_MONITOR		BIT(6)
+#define S2MU106_AFC_CTRL2		0x2c
+#define S2MU106_AFC_DP_600MV		BIT(1)
+#define S2MU106_AFC_DN_TEST		BIT(2)
 #define S2MU106_MUIC_DEVICE_TYPE1	0x47
 #define S2MU106_MUIC_TYPE1_DCP		BIT(6)
 #define S2MU106_MUIC_TYPE1_CDP		BIT(5)
 #define S2MU106_MUIC_TYPE1_SDP		BIT(2)
 #define S2MU106_MUIC_DEVICE_TYPE2	0x48
 #define S2MU106_MUIC_TYPE2_JIG		GENMASK(3, 0)
+#define S2MU106_MUIC_DEVICE_TYPE3	0x49
+#define S2MU106_MUIC_USB_OVP		BIT(6)
 #define S2MU106_MUIC_VBUS_STATUS	0x4e
 #define S2MU106_MUIC_VBUS_WAKEUP	BIT(1)
 
+#define S2MU106_AFC_OTP3		0x68
+#define S2MU106_AFC_TEST_THRESHOLDS	0x48
+#define S2MU106_AFC_OTP6		0x6b
+#define S2MU106_AFC_IDM_ON		BIT(6)
+#define S2MU106_MUIC_CTRL1		0x6d
+#define S2MU106_MUIC_AUTO_SWITCH	BIT(2)
+#define S2MU106_MUIC_MANUAL_SW		0x70
+#define S2MU106_MUIC_DP_DM		GENMASK(7, 2)
+#define S2MU106_MUIC_DP_DM_USB		0x24
+#define S2MU106_MUIC_RID_DISCHARGE	0x7f
+#define S2MU106_MUIC_USB_OVP_ENABLE	BIT(5)
+#define S2MU106_MUIC_BC12_DISABLE	BIT(6)
+
+#define S2MU106_PM_INT1_MASK		0x0d
 #define S2MU106_PM_VCHGIN		0x12
+#define S2MU106_PM_VGPADC		0x1e
 #define S2MU106_PM_ICHGIN		0x20
 #define S2MU106_PM_REQ_BOX_CO1		0x5f
 #define S2MU106_PM_REQ_BOX_CO2		0x60
+#define S2MU106_PM_CTRL4			0x64
+#define S2MU106_PM_GPADC_MODE		GENMASK(6, 5)
+#define S2MU106_PM_GPADC_VOLTAGE		0x60
+#define S2MU106_PM_GPADC_ENABLE		BIT(1)
+#define S2MU106_PM_GPADC_IRQ		BIT(1)
+#define S2MU106_PM_HYST_LEVEL4		0xa6
+#define S2MU106_PM_GPADC_HYST		GENMASK(6, 4)
+#define S2MU106_PM_SBU_DRY_UV		100000
+#define S2MU106_VSAFE0V_UV		800000
+#define S2MU106_OTG_MIN_UV		4000000
+#define S2MU106_OTG_MAX_UV		5500000
 #define S2MU106_PM_CHGIN_ENABLE		BIT(7)
 
 static const u8 s2mu106_meter_control[] = {
@@ -53,11 +116,51 @@ static const u8 s2mu106_meter_control[] = {
 	S2MU106_PM_REQ_BOX_CO2,
 };
 
+struct s2mu106_otg_register {
+	u8 reg;
+	u8 mask;
+};
+
+/* Turn off boost before restoring switch protection or data routing. */
+static const struct s2mu106_otg_register s2mu106_otg_charger_regs[] = {
+	{ S2MU106_CTRL0, S2MU106_CTRL0_MODE },
+	{ S2MU106_CTRL9, S2MU106_QBAT_OFF_ON_OCP },
+	{ S2MU106_CTRL3, S2MU106_OTG_SWITCH | S2MU106_OTG_CURRENT },
+	{ S2MU106_INPUT_SENSE, S2MU106_INPUT_SENSE_MASK },
+	{ S2MU106_OTG_DEBOUNCE, S2MU106_OTG_DEBOUNCE_MASK },
+};
+
+static const struct s2mu106_otg_register s2mu106_otg_muic_regs[] = {
+	{ S2MU106_MUIC_MANUAL_SW, S2MU106_MUIC_DP_DM },
+	{ S2MU106_MUIC_CTRL1, S2MU106_MUIC_AUTO_SWITCH },
+	{ S2MU106_MUIC_RID_DISCHARGE, S2MU106_MUIC_USB_OVP_ENABLE | S2MU106_MUIC_BC12_DISABLE },
+};
+
+static const struct s2mu106_otg_register s2mu106_otg_probe_regs[] = {
+	{ S2MU106_AFC_CTRL2, U8_MAX },
+	{ S2MU106_AFC_CTRL1, U8_MAX },
+	{ S2MU106_AFC_OTP6, S2MU106_AFC_IDM_ON },
+	{ S2MU106_AFC_OTP3, U8_MAX },
+	{ S2MU106_AFC_INT_MASK, U8_MAX },
+	{ S2MU106_PM_CTRL4, S2MU106_PM_GPADC_MODE },
+	{ S2MU106_PM_REQ_BOX_CO1, S2MU106_PM_GPADC_ENABLE },
+	{ S2MU106_PM_HYST_LEVEL4, S2MU106_PM_GPADC_HYST },
+	{ S2MU106_PM_INT1_MASK, S2MU106_PM_GPADC_IRQ },
+};
+
 struct s2mu106_charger {
 	struct i2c_client *client;
 	struct i2c_client *muic;
 	struct power_supply *psy;
 	struct delayed_work poll;
+	struct mutex otg_lock;
+	u8 charger_saved[ARRAY_SIZE(s2mu106_otg_charger_regs)];
+	u8 muic_saved[ARRAY_SIZE(s2mu106_otg_muic_regs)];
+	u8 probe_saved[ARRAY_SIZE(s2mu106_otg_probe_regs)];
+	bool restore_otg;
+	bool restore_probe;
+	bool otg_on;
+	bool stopping;
 	u8 last_state[3];
 	enum power_supply_usb_type last_usb_type;
 	bool meter_owned[ARRAY_SIZE(s2mu106_meter_control)];
@@ -126,6 +229,444 @@ static int s2mu106_meter_read(struct s2mu106_charger *chg, u8 reg, int scale)
 	/* The 12-bit result occupies the high bits of two consecutive bytes. */
 	ret = i2c_smbus_read_word_swapped(chg->muic, reg);
 	return ret < 0 ? ret : (ret >> 4) * scale;
+}
+
+static int s2mu106_update_bits(struct i2c_client *client, u8 reg, u8 mask, u8 value)
+{
+	int old, next;
+
+	old = i2c_smbus_read_byte_data(client, reg);
+	if (old < 0)
+		return old;
+	next = (old & ~mask) | (value & mask);
+	return next == old ? 0 : i2c_smbus_write_byte_data(client, reg, next);
+}
+
+static int s2mu106_otg_save(struct i2c_client *client,
+			    const struct s2mu106_otg_register *regs, u8 *values, size_t count)
+{
+	int ret;
+
+	for (size_t i = 0; i < count; i++) {
+		ret = i2c_smbus_read_byte_data(client, regs[i].reg);
+		if (ret < 0)
+			return ret;
+		values[i] = ret;
+	}
+	return 0;
+}
+
+static int s2mu106_otg_restore(struct i2c_client *client,
+			       const struct s2mu106_otg_register *regs,
+			       const u8 *values, size_t count)
+{
+	int ret, first_error = 0;
+
+	for (size_t i = 0; i < count; i++) {
+		ret = s2mu106_update_bits(client, regs[i].reg, regs[i].mask, values[i]);
+		if (ret && !first_error)
+			first_error = ret;
+	}
+	return first_error;
+}
+
+static int s2mu106_check_vsafe0v(struct s2mu106_charger *chg)
+{
+	int voltage, vbus;
+
+	vbus = i2c_smbus_read_byte_data(chg->muic, S2MU106_MUIC_VBUS_STATUS);
+	if (vbus < 0)
+		return vbus;
+	voltage = s2mu106_meter_read(chg, S2MU106_PM_VCHGIN, 5000);
+	if (voltage < 0)
+		return voltage;
+	if ((vbus & S2MU106_MUIC_VBUS_WAKEUP) || voltage >= S2MU106_VSAFE0V_UV)
+		return -EBUSY;
+	return 0;
+}
+
+static int s2mu106_sbu_start(struct s2mu106_charger *chg)
+{
+	struct i2c_client *muic = chg->muic;
+	int ret;
+
+	ret = s2mu106_update_bits(muic, S2MU106_PM_INT1_MASK,
+				  S2MU106_PM_GPADC_IRQ, S2MU106_PM_GPADC_IRQ);
+	if (!ret)
+		ret = s2mu106_update_bits(muic, S2MU106_PM_HYST_LEVEL4,
+					  S2MU106_PM_GPADC_HYST, S2MU106_PM_GPADC_HYST);
+	if (!ret)
+		ret = s2mu106_update_bits(muic, S2MU106_PM_CTRL4,
+					  S2MU106_PM_GPADC_MODE, S2MU106_PM_GPADC_VOLTAGE);
+	if (!ret)
+		ret = s2mu106_update_bits(muic, S2MU106_PM_REQ_BOX_CO1,
+					  S2MU106_PM_GPADC_ENABLE, S2MU106_PM_GPADC_ENABLE);
+	return ret;
+}
+
+static int s2mu106_check_sbu(struct s2mu106_charger *chg)
+{
+	int ret;
+
+	ret = s2mu106_sbu_start(chg);
+	if (ret)
+		return ret;
+
+	/*
+	 * Use the stock settling period and dry threshold. For USB-only OTG,
+	 * require all six settled samples to stay below the dry threshold.
+	 */
+	for (int i = 0; i < 10; i++) {
+		usleep_range(5000, 5100);
+		ret = s2mu106_meter_read(chg, S2MU106_PM_VGPADC, 2500);
+		if (ret < 0)
+			return ret;
+		if (i >= 4 && ret >= S2MU106_PM_SBU_DRY_UV)
+			return -EACCES;
+	}
+	return 0;
+}
+
+/* The first AFC test watches D- while applying 0.6 V to D+. */
+static int s2mu106_check_data_lines(struct i2c_client *muic)
+{
+	int ret;
+
+	ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_INT_MASK, U8_MAX);
+	if (!ret)
+		ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL1, S2MU106_AFC_LINE_MONITOR);
+	if (ret)
+		return ret;
+
+	for (int i = 0; i < 10; i++) {
+		ret = i2c_smbus_read_byte_data(muic, S2MU106_AFC_STATUS);
+		if (ret < 0)
+			return ret;
+		if (!(ret & S2MU106_AFC_DN_HIGH))
+			break;
+		ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL1,
+						S2MU106_AFC_LINE_MONITOR |
+						S2MU106_AFC_GROUND_LINES);
+		if (ret)
+			return ret;
+		usleep_range(20000, 21000);
+		ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL1, S2MU106_AFC_LINE_MONITOR);
+		if (ret)
+			return ret;
+		usleep_range(10000, 11000);
+	}
+
+	ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_OTP3, S2MU106_AFC_TEST_THRESHOLDS);
+	if (ret)
+		return ret;
+	usleep_range(10000, 11000);
+	ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL2, S2MU106_AFC_DP_600MV);
+	if (ret)
+		return ret;
+	msleep(80);
+	ret = i2c_smbus_read_byte_data(muic, S2MU106_AFC_STATUS);
+	if (ret < 0)
+		return ret;
+	if (!(ret & S2MU106_AFC_DN_HIGH))
+		return 0;
+
+	/* Samsung confirms a high D- reading with the resistor detector. */
+	ret = s2mu106_update_bits(muic, S2MU106_AFC_OTP6, S2MU106_AFC_IDM_ON, S2MU106_AFC_IDM_ON);
+	if (!ret)
+		ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL2, S2MU106_AFC_DN_TEST);
+	if (!ret)
+		ret = i2c_smbus_write_byte_data(muic, S2MU106_AFC_CTRL1,
+						S2MU106_AFC_LINE_MONITOR | S2MU106_AFC_ID_MONITOR);
+	if (ret)
+		return ret;
+	usleep_range(20000, 21000);
+	ret = i2c_smbus_read_byte_data(muic, S2MU106_AFC_STATUS);
+	return ret < 0 ? ret : (ret & S2MU106_AFC_DN_RESISTOR) ? 0 : -EACCES;
+}
+
+static int s2mu106_restore_probe(struct s2mu106_charger *chg)
+{
+	int ret;
+
+	if (!chg->restore_probe)
+		return 0;
+	ret = s2mu106_otg_restore(chg->muic, s2mu106_otg_probe_regs, chg->probe_saved,
+				  ARRAY_SIZE(s2mu106_otg_probe_regs));
+	if (!ret)
+		chg->restore_probe = false;
+	return ret;
+}
+
+static int s2mu106_otg_off(struct s2mu106_charger *chg)
+{
+	int ret, restore;
+
+	WRITE_ONCE(chg->otg_on, false);
+	if (!chg->restore_otg)
+		return 0;
+	ret = s2mu106_update_bits(chg->client, S2MU106_CTRL0,
+				  S2MU106_CTRL0_MODE, chg->charger_saved[0]);
+	if (ret)
+		return ret;
+	ret = s2mu106_otg_restore(chg->client, s2mu106_otg_charger_regs + 1,
+				  chg->charger_saved + 1, ARRAY_SIZE(s2mu106_otg_charger_regs) - 1);
+	restore = s2mu106_restore_probe(chg);
+	if (!ret)
+		ret = restore;
+	/*
+	 * Leave D+/D- open until the temporary AFC monitor has been restored.
+	 * A failed restore can be retried without bringing VBUS up again.
+	 */
+	if (!restore)
+		restore = s2mu106_otg_restore(chg->muic, s2mu106_otg_muic_regs, chg->muic_saved,
+					      ARRAY_SIZE(s2mu106_otg_muic_regs));
+	if (!ret)
+		ret = restore;
+	if (!ret)
+		chg->restore_otg = false;
+	return ret;
+}
+
+static int s2mu106_otg_preflight(struct s2mu106_charger *chg)
+{
+	struct i2c_client *muic = chg->muic;
+	int ret, restore;
+
+	ret = s2mu106_otg_save(muic, s2mu106_otg_probe_regs, chg->probe_saved,
+			       ARRAY_SIZE(s2mu106_otg_probe_regs));
+	if (ret)
+		return ret;
+	chg->restore_probe = true;
+	ret = s2mu106_update_bits(muic, S2MU106_MUIC_RID_DISCHARGE,
+				  S2MU106_MUIC_USB_OVP_ENABLE | S2MU106_MUIC_BC12_DISABLE,
+				  S2MU106_MUIC_USB_OVP_ENABLE | S2MU106_MUIC_BC12_DISABLE);
+	if (!ret)
+		ret = s2mu106_update_bits(muic, S2MU106_MUIC_MANUAL_SW, S2MU106_MUIC_DP_DM, 0);
+	if (!ret)
+		ret = s2mu106_update_bits(muic, S2MU106_MUIC_CTRL1, S2MU106_MUIC_AUTO_SWITCH, 0);
+	if (!ret)
+		ret = s2mu106_check_sbu(chg);
+	if (!ret)
+		ret = s2mu106_check_data_lines(muic);
+	restore = s2mu106_restore_probe(chg);
+	if (ret || restore)
+		return ret ?: restore;
+
+	ret = i2c_smbus_read_byte_data(muic, S2MU106_MUIC_DEVICE_TYPE3);
+	if (ret < 0)
+		return ret;
+	if (ret & S2MU106_MUIC_USB_OVP)
+		return -EACCES;
+
+	/* Keep SBU voltage monitoring active while we own the source output. */
+	chg->restore_probe = true;
+	return s2mu106_sbu_start(chg);
+}
+
+static int s2mu106_otg_start_boost(struct s2mu106_charger *chg)
+{
+	struct i2c_client *client = chg->client;
+	int ret;
+
+	/* Follow Samsung's switch and current-sense sequence before setting OTG. */
+	ret = s2mu106_update_bits(client, S2MU106_CTRL3, S2MU106_OTG_CURRENT | S2MU106_OTG_SWITCH,
+				  FIELD_PREP(S2MU106_OTG_CURRENT, S2MU106_OTG_CURRENT_1200MA) |
+				  S2MU106_OTG_SWITCH_ALWAYS_ON);
+	if (!ret)
+		ret = s2mu106_update_bits(client, S2MU106_INPUT_SENSE, S2MU106_INPUT_SENSE_MASK, 0);
+	if (ret)
+		return ret;
+	msleep(30);
+	ret = s2mu106_update_bits(client, S2MU106_CTRL9, S2MU106_QBAT_OFF_ON_OCP, 0);
+	if (ret)
+		return ret;
+	usleep_range(10000, 11000);
+
+	ret = s2mu106_check_vsafe0v(chg);
+	if (!ret)
+		ret = s2mu106_update_bits(client, S2MU106_CTRL0,
+					  S2MU106_CTRL0_MODE, S2MU106_MODE_OTG);
+	if (ret)
+		return ret;
+	msleep(20);
+	ret = s2mu106_update_bits(client, S2MU106_OTG_DEBOUNCE, S2MU106_OTG_DEBOUNCE_MASK,
+				  S2MU106_OTG_DEBOUNCE_15MS);
+	if (!ret)
+		ret = s2mu106_update_bits(client, S2MU106_CTRL3, S2MU106_OTG_SWITCH,
+					  S2MU106_OTG_SWITCH_DEFAULT);
+	if (!ret)
+		ret = s2mu106_update_bits(client, S2MU106_INPUT_SENSE,
+					  S2MU106_INPUT_SENSE_MASK, S2MU106_INPUT_SENSE_ON);
+	if (ret)
+		return ret;
+	msleep(20);
+	return 0;
+}
+
+static int s2mu106_otg_faults(struct s2mu106_charger *chg, unsigned int *flags)
+{
+	int ret, voltage, mode;
+
+	*flags = 0;
+	mode = i2c_smbus_read_byte_data(chg->client, S2MU106_CTRL0);
+	if (mode < 0)
+		return mode;
+	if (FIELD_GET(S2MU106_CTRL0_MODE, mode) != S2MU106_MODE_OTG)
+		*flags |= REGULATOR_ERROR_FAIL;
+	ret = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS2);
+	if (ret < 0)
+		return ret;
+	if ((ret & S2MU106_OTG_STATUS) == S2MU106_OTG_OVERCURRENT)
+		*flags |= REGULATOR_ERROR_OVER_CURRENT;
+	ret = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS3);
+	if (ret < 0)
+		return ret;
+	if (!(ret & S2MU106_BAT_PRESENT))
+		*flags |= REGULATOR_ERROR_FAIL;
+
+	ret = i2c_smbus_read_byte_data(chg->muic, S2MU106_MUIC_DEVICE_TYPE3);
+	if (ret < 0)
+		return ret;
+	if (ret & S2MU106_MUIC_USB_OVP)
+		*flags |= REGULATOR_ERROR_FAIL;
+	voltage = s2mu106_meter_read(chg, S2MU106_PM_VGPADC, 2500);
+	if (voltage < 0)
+		return voltage;
+	if (voltage >= S2MU106_PM_SBU_DRY_UV)
+		*flags |= REGULATOR_ERROR_FAIL;
+
+	voltage = s2mu106_meter_read(chg, S2MU106_PM_VCHGIN, 5000);
+	if (voltage < 0)
+		return voltage;
+	if (voltage < S2MU106_OTG_MIN_UV)
+		*flags |= REGULATOR_ERROR_UNDER_VOLTAGE;
+	if (voltage > S2MU106_OTG_MAX_UV)
+		*flags |= REGULATOR_ERROR_REGULATION_OUT;
+	return 0;
+}
+
+static int s2mu106_otg_enable(struct regulator_dev *rdev)
+{
+	struct s2mu106_charger *chg = rdev_get_drvdata(rdev);
+	unsigned int flags, mode;
+	int ret;
+
+	guard(mutex)(&chg->otg_lock);
+	if (!chg->meter_ready)
+		return -ENODATA;
+	if (chg->stopping || chg->restore_otg)
+		return -EBUSY;
+	ret = s2mu106_check_vsafe0v(chg);
+	if (ret)
+		return ret;
+	ret = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS3);
+	if (ret < 0)
+		return ret;
+	if (!(ret & S2MU106_BAT_PRESENT))
+		return -ENODEV;
+
+	ret = s2mu106_otg_save(chg->client, s2mu106_otg_charger_regs, chg->charger_saved,
+			       ARRAY_SIZE(s2mu106_otg_charger_regs));
+	if (ret)
+		return ret;
+	mode = FIELD_GET(S2MU106_CTRL0_MODE, chg->charger_saved[0]);
+	if (mode != S2MU106_MODE_OFF && mode != S2MU106_MODE_BUCK && mode != S2MU106_MODE_CHARGE)
+		return -EBUSY;
+	ret = s2mu106_otg_save(chg->muic, s2mu106_otg_muic_regs, chg->muic_saved,
+			       ARRAY_SIZE(s2mu106_otg_muic_regs));
+	if (ret)
+		return ret;
+
+	chg->restore_otg = true;
+	ret = s2mu106_otg_preflight(chg);
+	if (!ret)
+		ret = s2mu106_otg_start_boost(chg);
+	if (!ret)
+		ret = s2mu106_otg_faults(chg, &flags);
+	if (!ret && flags)
+		ret = -EIO;
+	if (!ret)
+		ret = s2mu106_update_bits(chg->muic, S2MU106_MUIC_MANUAL_SW,
+					  S2MU106_MUIC_DP_DM, S2MU106_MUIC_DP_DM_USB);
+	if (ret) {
+		if (s2mu106_otg_off(chg))
+			mod_delayed_work(system_freezable_wq, &chg->poll, 0);
+		return ret;
+	}
+	WRITE_ONCE(chg->otg_on, true);
+	power_supply_changed(chg->psy);
+	return 0;
+}
+
+static int s2mu106_otg_disable(struct regulator_dev *rdev)
+{
+	struct s2mu106_charger *chg = rdev_get_drvdata(rdev);
+	int ret;
+
+	guard(mutex)(&chg->otg_lock);
+	ret = s2mu106_otg_off(chg);
+	if (ret && !chg->stopping)
+		mod_delayed_work(system_freezable_wq, &chg->poll, 0);
+	power_supply_changed(chg->psy);
+	return ret;
+}
+
+static int s2mu106_otg_is_enabled(struct regulator_dev *rdev)
+{
+	struct s2mu106_charger *chg = rdev_get_drvdata(rdev);
+
+	return READ_ONCE(chg->otg_on);
+}
+
+static int s2mu106_otg_get_error_flags(struct regulator_dev *rdev, unsigned int *flags)
+{
+	struct s2mu106_charger *chg = rdev_get_drvdata(rdev);
+
+	guard(mutex)(&chg->otg_lock);
+	*flags = 0;
+	return chg->otg_on ? s2mu106_otg_faults(chg, flags) : 0;
+}
+
+static const struct regulator_ops s2mu106_otg_ops = {
+	.enable = s2mu106_otg_enable,
+	.disable = s2mu106_otg_disable,
+	.is_enabled = s2mu106_otg_is_enabled,
+	.get_error_flags = s2mu106_otg_get_error_flags,
+};
+
+static const struct regulator_desc s2mu106_otg_desc = {
+	.name = "usb-otg-vbus",
+	.of_match = "usb-otg-vbus",
+	.type = REGULATOR_VOLTAGE,
+	.ops = &s2mu106_otg_ops,
+	.owner = THIS_MODULE,
+	.n_voltages = 1,
+	.fixed_uV = 5000000,
+};
+
+static void s2mu106_otg_stop(void *data)
+{
+	struct s2mu106_charger *chg = data;
+
+	guard(mutex)(&chg->otg_lock);
+	chg->stopping = true;
+	if (s2mu106_otg_off(chg))
+		dev_err(&chg->client->dev, "cannot restore OTG registers\n");
+}
+
+static int s2mu106_otg_register(struct s2mu106_charger *chg)
+{
+	struct device *dev = &chg->client->dev;
+	struct regulator_config config = { .dev = dev, .driver_data = chg };
+	struct device_node *node;
+	struct regulator_dev *rdev;
+
+	node = of_get_available_child_by_name(dev->of_node, "usb-otg-vbus");
+	if (!node)
+		return 0;
+	of_node_put(node);
+	rdev = devm_regulator_register(dev, &s2mu106_otg_desc, &config);
+	return PTR_ERR_OR_ZERO(rdev);
 }
 
 static bool s2mu106_chgin_online(unsigned int status)
@@ -225,6 +766,22 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	unsigned int state;
 	int ret;
 
+	/* The voltage on CHGIN is our own boost output while sourcing VBUS. */
+	if (READ_ONCE(chg->otg_on)) {
+		if (prop == POWER_SUPPLY_PROP_ONLINE) {
+			val->intval = 0;
+			return 0;
+		}
+		if (prop == POWER_SUPPLY_PROP_STATUS) {
+			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+			return 0;
+		}
+		if (prop == POWER_SUPPLY_PROP_USB_TYPE) {
+			val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+			return 0;
+		}
+	}
+
 	switch (prop) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		ret = s2mu106_charger_online(client);
@@ -322,7 +879,14 @@ static void s2mu106_charger_poll(struct work_struct *work)
 	enum power_supply_usb_type usb_type;
 	bool changed = false;
 	int input, charge, battery;
+	unsigned long interval = S2MU106_POLL_INTERVAL;
 
+	scoped_guard(mutex, &chg->otg_lock) {
+		if (chg->stopping)
+			return;
+		if (!chg->otg_on && s2mu106_otg_off(chg))
+			interval = msecs_to_jiffies(100);
+	}
 	input = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS0);
 	charge = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS1);
 	battery = i2c_smbus_read_byte_data(chg->client, S2MU106_STATUS3);
@@ -334,14 +898,15 @@ static void s2mu106_charger_poll(struct work_struct *work)
 		chg->last_state[2] = battery;
 		changed = true;
 	}
-	usb_type = s2mu106_muic_usb_type(chg->muic, input >= 0 && s2mu106_chgin_online(input));
+	usb_type = s2mu106_muic_usb_type(chg->muic, !READ_ONCE(chg->otg_on) &&
+					input >= 0 && s2mu106_chgin_online(input));
 	if (usb_type != chg->last_usb_type) {
 		chg->last_usb_type = usb_type;
 		changed = true;
 	}
 	if (changed)
 		power_supply_changed(chg->psy);
-	queue_delayed_work(system_freezable_wq, &chg->poll, S2MU106_POLL_INTERVAL);
+	queue_delayed_work(system_freezable_wq, &chg->poll, interval);
 }
 
 static int s2mu106_charger_probe(struct i2c_client *client)
@@ -361,6 +926,9 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	if (!chg)
 		return -ENOMEM;
 	chg->client = client;
+	ret = devm_mutex_init(dev, &chg->otg_lock);
+	if (ret)
+		return ret;
 	chg->muic = devm_i2c_new_dummy_device(dev, client->adapter, S2MU106_MUIC_ADDRESS);
 	if (IS_ERR(chg->muic)) {
 		dev_warn(dev, "MUIC unavailable: %ld\n", PTR_ERR(chg->muic));
@@ -374,11 +942,26 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	chg->psy = devm_power_supply_register(dev, &s2mu106_charger_desc, &config);
 	if (IS_ERR(chg->psy))
 		return dev_err_probe(dev, PTR_ERR(chg->psy), "cannot register charger\n");
+	ret = devm_add_action_or_reset(dev, s2mu106_otg_stop, chg);
+	if (ret)
+		return ret;
 	ret = devm_delayed_work_autocancel(dev, &chg->poll, s2mu106_charger_poll);
 	if (ret)
 		return ret;
+	ret = s2mu106_otg_register(chg);
+	if (ret)
+		return ret;
+	i2c_set_clientdata(client, chg);
 	queue_delayed_work(system_freezable_wq, &chg->poll, 0);
 	return 0;
+}
+
+static void s2mu106_charger_shutdown(struct i2c_client *client)
+{
+	struct s2mu106_charger *chg = i2c_get_clientdata(client);
+
+	s2mu106_otg_stop(chg);
+	cancel_delayed_work_sync(&chg->poll);
 }
 
 static const struct of_device_id s2mu106_charger_of_match[] = {
@@ -393,6 +976,7 @@ static struct i2c_driver s2mu106_charger_driver = {
 		.of_match_table = s2mu106_charger_of_match,
 	},
 	.probe = s2mu106_charger_probe,
+	.shutdown = s2mu106_charger_shutdown,
 };
 module_i2c_driver(s2mu106_charger_driver);
 

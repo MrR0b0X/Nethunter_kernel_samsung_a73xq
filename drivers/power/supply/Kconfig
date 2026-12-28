@@ -1062,10 +1062,10 @@ config CHARGER_SM5714
 
 config CHARGER_S2MU106
 	tristate "Samsung S2MU106 USB charger"
-	depends on I2C
+	depends on I2C && REGULATOR
 	help
 	  Report the status and programmed limits of the Samsung S2MU106
-	  switching charger through the power supply class.
+	  switching charger and provide VBUS for USB host mode.
 
 config FUEL_GAUGE_SM5714
 	tristate "Silicon Mitus SM5714 fuel gauge"
