@@ -7,6 +7,7 @@
 #include "rmnet_config.h"
 #include "rmnet_map.h"
 #include "rmnet_private.h"
+#include "rmnet_offload_core.h"
 #include "rmnet_shs_core.h"
 #include "rmnet_vnd.h"
 
@@ -93,6 +94,8 @@ static bool rmnet_map_dl_marker(struct rmnet_port *port,
 			atomic64_inc(&stats->starts);
 			atomic64_add(get_unaligned_le32(&start->bytes), &stats->bytes);
 			atomic64_add(get_unaligned_le32(&start->packets), &stats->packets);
+			rmnet_offload_marker(port, true, get_unaligned_le32(&start->sequence),
+					     get_unaligned_le32(&start->packets));
 			rmnet_shs_marker(port, true, get_unaligned_le32(&start->sequence),
 					 get_unaligned_le32(&start->packets));
 		}
@@ -101,6 +104,7 @@ static bool rmnet_map_dl_marker(struct rmnet_port *port,
 		/* The trailer contains the sequence number. */
 		if (len >= sizeof(__le32)) {
 			atomic64_inc(&stats->ends);
+			rmnet_offload_marker(port, false, get_unaligned_le32(cmd->data), 0);
 			rmnet_shs_marker(port, false, get_unaligned_le32(cmd->data), 0);
 		}
 		return true;

@@ -349,6 +349,8 @@ int rmnet_vnd_newlink(u8 id, struct net_device *rmnet_dev,
 	rmnet_dev->hw_features |= NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM;
 	rmnet_dev->hw_features |= NETIF_F_SG;
 	rmnet_dev->hw_features |= NETIF_F_GRO_HW;
+	if (IS_ENABLED(CONFIG_RMNET_OFFLOAD))
+		rmnet_dev->features |= NETIF_F_RXCSUM;
 
 	priv->real_dev = real_dev;
 

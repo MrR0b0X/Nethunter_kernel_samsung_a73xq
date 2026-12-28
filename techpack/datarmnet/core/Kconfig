@@ -14,3 +14,4 @@ menuconfig RMNET
 	  any IP mode physical device.
 
 source "techpack/datarmnet-ext/shs/Kconfig"
+source "techpack/datarmnet-ext/offload/Kconfig"

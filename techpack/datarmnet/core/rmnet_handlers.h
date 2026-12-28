@@ -12,5 +12,6 @@
 void rmnet_egress_handler(struct sk_buff *skb);
 
 rx_handler_result_t rmnet_rx_handler(struct sk_buff **pskb);
+void rmnet_receive_skb(struct sk_buff *skb);
 
 #endif /* _RMNET_HANDLERS_H_ */

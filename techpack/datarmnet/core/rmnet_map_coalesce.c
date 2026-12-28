@@ -142,6 +142,17 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 	}
 }
 
+static void rmnet_coal_set_gso(struct sk_buff *skb, const struct rmnet_coal_flow *flow,
+			      u16 size, u16 packets)
+{
+	if (flow->protocol == IPPROTO_UDP)
+		skb_shinfo(skb)->gso_type = SKB_GSO_UDP_L4;
+	else
+		skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
+	skb_shinfo(skb)->gso_size = size;
+	skb_shinfo(skb)->gso_segs = packets;
+}
+
 static struct sk_buff *rmnet_coal_packet(struct net_device *dev,
 					const struct rmnet_coal_flow *flow,
 					const u8 *data, unsigned int offset,
@@ -158,17 +169,25 @@ static struct sk_buff *rmnet_coal_packet(struct net_device *dev,
 	skb_put_data(skb, data, flow->hdr_len);
 	skb_put_data(skb, data + flow->hdr_len + offset, payload);
 	rmnet_coal_fixup(skb, flow, offset, index, last, packets > 1);
-	if (packets == 1)
-		return skb;
-
-	if (flow->protocol == IPPROTO_UDP)
-		skb_shinfo(skb)->gso_type = SKB_GSO_UDP_L4;
-	else
-		skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
-	skb_shinfo(skb)->gso_size = size;
-	skb_shinfo(skb)->gso_segs = packets;
+	if (packets > 1)
+		rmnet_coal_set_gso(skb, flow, size, packets);
 	return skb;
 }
+
+#if IS_ENABLED(CONFIG_RMNET_OFFLOAD)
+void rmnet_map_gso_complete(struct sk_buff *skb, u16 ip_len, u8 ip_version, u8 protocol,
+			    u16 size, u16 packets)
+{
+	struct rmnet_coal_flow flow = {
+		.ip_len = ip_len,
+		.protocol = protocol,
+		.ipv6 = ip_version == 6,
+	};
+
+	rmnet_coal_fixup(skb, &flow, 0, 0, true, true);
+	rmnet_coal_set_gso(skb, &flow, size, packets);
+}
+#endif
 
 static void rmnet_coal_count(struct net_device *dev, u8 close_info,
 			     u8 protocol, u16 len, unsigned int packets)

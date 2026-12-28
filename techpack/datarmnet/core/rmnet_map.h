@@ -67,5 +67,7 @@ void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u32 size,
 u32 rmnet_map_validate_packet_len(const struct sk_buff *skb,
 				 const struct rmnet_port *port, u32 offset);
 int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list);
+void rmnet_map_gso_complete(struct sk_buff *skb, u16 ip_len, u8 ip_version, u8 protocol,
+			    u16 size, u16 packets);
 
 #endif /* _RMNET_MAP_H_ */

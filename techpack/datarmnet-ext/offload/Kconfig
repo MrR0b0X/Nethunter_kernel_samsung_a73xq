@@ -1,10 +1,7 @@
-#
-# RMNET_OFFLOAD driver
-#
+# SPDX-License-Identifier: GPL-2.0-only
 
-menuconfig RMNET_OFFLOAD
-    tristate "Rmnet offload support"
-    default m
-    depends on RMNET_CORE
-    ---help---
-        Offload support for the RmNet driver
+config RMNET_OFFLOAD
+	bool "Qualcomm RMNET receive offload"
+	depends on RMNET=y
+	help
+	  Enable Qualcomm TCP and UDP receive coalescing on RMNET links.

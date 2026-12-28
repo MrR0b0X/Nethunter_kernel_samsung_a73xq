@@ -14,6 +14,7 @@
 #include "rmnet_vnd.h"
 #include "rmnet_map.h"
 #include "rmnet_handlers.h"
+#include "rmnet_offload_core.h"
 #include "rmnet_shs_core.h"
 
 #define RMNET_IP_VERSION_4 0x40
@@ -38,26 +39,29 @@ static void rmnet_set_skb_proto(struct sk_buff *skb)
 
 /* Generic handler */
 
-static void
-rmnet_deliver_skb(struct sk_buff *skb)
+void rmnet_receive_skb(struct sk_buff *skb)
 {
 	struct rmnet_priv *priv = netdev_priv(skb->dev);
 
+	if (!rmnet_shs_ingress(skb))
+		gro_cells_receive(&priv->gro_cells, skb);
+}
+
+static void rmnet_deliver_skb(struct sk_buff *skb, struct rmnet_port *port)
+{
 	skb_reset_transport_header(skb);
 	skb_reset_network_header(skb);
 	rmnet_vnd_rx_fixup(skb, skb->dev);
 
 	skb->pkt_type = PACKET_HOST;
 	skb_set_mac_header(skb, 0);
-	if (rmnet_shs_ingress(skb))
-		return;
-
-	gro_cells_receive(&priv->gro_cells, skb);
+	if (!rmnet_offload_ingress(skb, port))
+		rmnet_receive_skb(skb);
 }
 
 /* MAP handler */
 
-static void rmnet_map_ingress_coalesced(struct sk_buff *skb, u16 len)
+static void rmnet_map_ingress_coalesced(struct sk_buff *skb, struct rmnet_port *port, u16 len)
 {
 	struct sk_buff_head packets;
 	struct sk_buff *packet;
@@ -66,7 +70,7 @@ static void rmnet_map_ingress_coalesced(struct sk_buff *skb, u16 len)
 	if (!rmnet_map_coalesce(skb, len, &packets)) {
 		while ((packet = __skb_dequeue(&packets))) {
 			rmnet_set_skb_proto(packet);
-			rmnet_deliver_skb(packet);
+			rmnet_deliver_skb(packet, port);
 		}
 	}
 	consume_skb(skb);
@@ -112,7 +116,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 		if (u8_get_bits(hdr, MAPV5_HDRINFO_HDR_TYPE_FMASK) ==
 		    RMNET_MAP_HEADER_TYPE_COALESCING)
-			return rmnet_map_ingress_coalesced(skb, len);
+			return rmnet_map_ingress_coalesced(skb, port, len);
 
 		if (rmnet_map_process_next_hdr_packet(skb, len))
 			goto free_skb;
@@ -128,7 +132,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	}
 
 	skb_trim(skb, len);
-	rmnet_deliver_skb(skb);
+	rmnet_deliver_skb(skb, port);
 	return;
 
 free_skb:
@@ -257,6 +261,7 @@ rx_handler_result_t rmnet_rx_handler(struct sk_buff **pskb)
 	switch (port->rmnet_mode) {
 	case RMNET_EPMODE_VND:
 		rmnet_map_ingress_handler(skb, port);
+		rmnet_offload_chain_end(port);
 		break;
 	case RMNET_EPMODE_BRIDGE:
 		rmnet_bridge_handler(skb, port->bridge_ep);
