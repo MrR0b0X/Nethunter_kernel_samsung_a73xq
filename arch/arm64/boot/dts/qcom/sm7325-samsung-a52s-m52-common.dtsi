@@ -349,6 +349,14 @@
 };
 
 &tlmm {
+	usbpd_irq_default: usbpd-irq-state {
+		pins = "gpio140";
+		function = "gpio";
+		drive-strength = <8>;
+		input-enable;
+		bias-disable;
+	};
+
 	bt_en_default: bt-en-state {
 		pins = "gpio85";
 		function = "gpio";

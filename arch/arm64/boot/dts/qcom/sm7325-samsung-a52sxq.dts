@@ -65,6 +65,10 @@
 	sm5714_typec: typec@33 {
 		compatible = "siliconmitus,sm5714-typec";
 		reg = <0x33>;
+		interrupts-extended = <&tlmm 140 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&usbpd_irq_default>;
+		wakeup-source;
 		siliconmitus,boot-water-check;
 
 		connector {

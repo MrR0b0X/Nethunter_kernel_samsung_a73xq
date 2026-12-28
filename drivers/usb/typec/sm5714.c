@@ -50,6 +50,7 @@
 #define  SM5714_TC_INT1_ATTACH		BIT(3)
 #define  SM5714_TC_INT1_DETACH		BIT(4)
 #define  SM5714_TC_INT2_SRC_ADV_CHG	BIT(4)
+#define  SM5714_TC_INT2_VBUS_0V		BIT(5)
 #define  SM5714_TC_INT5_CC_ABNORMAL	BIT(7)
 #define SM5714_TC_STATUS1		0x0b
 #define  SM5714_TC_STATUS1_VBUSPOK	BIT(0)
@@ -153,6 +154,8 @@ struct sm5714_tc {
 	enum usb_role role;
 	/* CC_CNTL1 as the bootloader left it, to give back */
 	unsigned int boot_cc_cntl1;
+	u8 boot_irq_masks[SM5714_TC_INT_NUM];
+	bool restore_irq_masks;
 };
 
 static const struct regmap_config sm5714_tc_regmap = {
@@ -653,6 +656,9 @@ static void sm5714_tc_stop(struct sm5714_tc *tc)
 			return;
 		tc->stopped = true;
 		sm5714_tc_restore_sbu_bias(tc);
+		if (tc->restore_irq_masks)
+			regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1,
+					  tc->boot_irq_masks, sizeof(tc->boot_irq_masks));
 		if (!tc->monitor_only) {
 			sm5714_tc_role(tc, USB_ROLE_DEVICE);
 			sm5714_tc_vbus(tc, false);
@@ -760,16 +766,24 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		return ret;
 	i2c_set_clientdata(client, tc);
 
-	if (tc->monitor_only) {
+	if (tc->monitor_only && client->irq <= 0) {
 		guard(mutex)(&tc->lock);
 		sm5714_tc_update_and_queue(tc);
 		return 0;
 	}
 
+	if (tc->monitor_only) {
+		ret = regmap_bulk_read(tc->regmap, SM5714_TC_INT_MASK1,
+				       tc->boot_irq_masks, sizeof(tc->boot_irq_masks));
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot save interrupt masks\n");
+		tc->restore_irq_masks = true;
+	}
+
 	/* the interrupts listened to; those the bootloader left, cleared */
 	memset(masks, 0xff, sizeof(masks));
 	masks[0] = 0xff & ~SM5714_TC_INT1_OPEN;
-	masks[1] = 0xff & ~SM5714_TC_INT2_SRC_ADV_CHG;
+	masks[1] = 0xff & ~(SM5714_TC_INT2_SRC_ADV_CHG | SM5714_TC_INT2_VBUS_0V);
 	masks[2] = 0xff & ~(SM5714_TC_STATUS3_FAULT | SM5714_TC_INT3_WATER_RELEASE);
 	masks[4] = 0xff & ~(SM5714_TC_STATUS5_SBU_OVP | SM5714_TC_INT5_CC_ABNORMAL);
 	ret = regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks,
@@ -778,9 +792,11 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		return dev_err_probe(dev, ret, "cannot set the interrupts\n");
 	sm5714_tc_clear(tc);
 
-	ret = sm5714_tc_set_port_type(tc, cap.type);
-	if (ret)
-		return dev_err_probe(dev, ret, "cannot configure the CC port type\n");
+	if (!tc->monitor_only) {
+		ret = sm5714_tc_set_port_type(tc, cap.type);
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot configure the CC port type\n");
+	}
 
 	ret = devm_device_init_wakeup(dev);
 	if (ret)
@@ -795,7 +811,7 @@ static int sm5714_tc_probe(struct i2c_client *client)
 						dev_name(dev), tc);
 		if (ret)
 			return dev_err_probe(dev, ret, "no interrupt\n");
-		/* an OTG device plugged in wakes the phone */
+		/* Let a connector event wake the phone. */
 		ret = devm_pm_set_wake_irq(dev, client->irq);
 		if (ret)
 			dev_warn(dev, "no wake-up by the interrupt (%d)\n", ret);
