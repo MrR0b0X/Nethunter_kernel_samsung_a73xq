@@ -195,7 +195,7 @@ static int rmnet_map_egress_handler(struct sk_buff *skb,
 
 	map_header->mux_id = mux_id;
 
-	if (READ_ONCE(port->egress_agg_params.count) > 1) {
+	if (rmnet_map_ul_agg_enabled(port) || READ_ONCE(port->skbagg_head)) {
 		unsigned int len;
 
 		len = rmnet_map_tx_aggregate(skb, port, orig_dev);

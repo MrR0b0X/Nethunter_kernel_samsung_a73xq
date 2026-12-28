@@ -16,10 +16,43 @@
 
 /* Local Definitions and Declarations */
 
-static const struct nla_policy rmnet_policy[IFLA_RMNET_MAX + 1] = {
+/* Qualcomm's private extensions follow the common RMNET attributes. */
+enum {
+	IFLA_RMNET_DFC_QOS = __IFLA_RMNET_MAX,
+	IFLA_RMNET_UL_AGG_PARAMS,
+	__IFLA_RMNET_EXT_MAX,
+};
+
+struct rmnet_ul_agg_params {
+	u16 agg_size;
+	u8 agg_count;
+	u8 agg_features;
+	u32 agg_time;
+};
+
+static const struct nla_policy rmnet_policy[__IFLA_RMNET_EXT_MAX] = {
 	[IFLA_RMNET_MUX_ID]	= { .type = NLA_U16 },
 	[IFLA_RMNET_FLAGS]	= { .len = sizeof(struct ifla_rmnet_flags) },
+	[IFLA_RMNET_UL_AGG_PARAMS] = NLA_POLICY_EXACT_LEN(sizeof(struct rmnet_ul_agg_params)),
 };
+
+static void rmnet_set_ul_agg(struct rmnet_port *port, const struct nlattr *attr,
+			     u32 old_format)
+{
+	if (attr) {
+		const struct rmnet_ul_agg_params *agg = nla_data(attr);
+
+		/* The page-recycling hint is unnecessary for skb aggregation. */
+		rmnet_map_update_ul_agg_config(port, agg->agg_size, agg->agg_count,
+					       agg->agg_time, true);
+	} else if (!(old_format & RMNET_EGRESS_FORMAT_AGGREGATION) &&
+		   (port->data_format & RMNET_EGRESS_FORMAT_AGGREGATION) &&
+		   !port->egress_agg_params.legacy) {
+		rmnet_map_update_ul_agg_config(port, min_t(u32, PAGE_SIZE - 1,
+							   RMNET_MAX_AGG_BYTES),
+					       20, 3 * NSEC_PER_MSEC, true);
+	}
+}
 
 static int rmnet_is_real_dev_registered(const struct net_device *real_dev)
 {
@@ -73,6 +106,7 @@ static int rmnet_register_real_device(struct net_device *real_dev,
 		return -ENOMEM;
 
 	port->dev = real_dev;
+	port->data_format = RMNET_FLAGS_INGRESS_DEAGGREGATION;
 	rc = netdev_rx_handler_register(real_dev, rmnet_rx_handler, port);
 	if (rc) {
 		kfree(port);
@@ -122,13 +156,13 @@ static int rmnet_newlink(struct net_device *dev,
 			 struct netlink_ext_ack *extack)
 {
 	struct net *link_net = rtnl_newlink_link_net(params);
-	u32 data_format = RMNET_FLAGS_INGRESS_DEAGGREGATION;
 	struct nlattr **data = params->data;
 	struct nlattr **tb = params->tb;
 	struct net_device *real_dev;
 	int mode = RMNET_EPMODE_VND;
 	struct rmnet_endpoint *ep;
 	struct rmnet_port *port;
+	u32 old_format;
 	int err = 0;
 	u16 mux_id;
 
@@ -141,6 +175,11 @@ static int rmnet_newlink(struct net_device *dev,
 	if (!real_dev) {
 		NL_SET_ERR_MSG_MOD(extack, "link does not exist");
 		return -ENODEV;
+	}
+
+	if (!data || !data[IFLA_RMNET_MUX_ID]) {
+		NL_SET_ERR_MSG_MOD(extack, "MUX ID not specified");
+		return -EINVAL;
 	}
 
 	ep = kzalloc_obj(*ep);
@@ -167,16 +206,16 @@ static int rmnet_newlink(struct net_device *dev,
 
 	hlist_add_head_rcu(&ep->hlnode, &port->muxed_ep[mux_id]);
 
+	old_format = port->data_format;
 	if (data[IFLA_RMNET_FLAGS]) {
-		struct ifla_rmnet_flags *flags;
+		const struct ifla_rmnet_flags *flags = nla_data(data[IFLA_RMNET_FLAGS]);
+		u32 format = (old_format & ~flags->mask) | (flags->flags & flags->mask);
 
-		flags = nla_data(data[IFLA_RMNET_FLAGS]);
-		data_format &= ~flags->mask;
-		data_format |= flags->flags & flags->mask;
+		netdev_dbg(dev, "data format [0x%08X]\n", format);
+		WRITE_ONCE(port->data_format, format);
 	}
 
-	netdev_dbg(dev, "data format [0x%08X]\n", data_format);
-	port->data_format = data_format;
+	rmnet_set_ul_agg(port, data[IFLA_RMNET_UL_AGG_PARAMS], old_format);
 
 	return 0;
 
@@ -280,17 +319,24 @@ static struct notifier_block rmnet_dev_notifier __read_mostly = {
 static int rmnet_rtnl_validate(struct nlattr *tb[], struct nlattr *data[],
 			       struct netlink_ext_ack *extack)
 {
-	u16 mux_id;
+	if (!data)
+		return 0;
 
-	if (!data || !data[IFLA_RMNET_MUX_ID]) {
-		NL_SET_ERR_MSG_MOD(extack, "MUX ID not specified");
-		return -EINVAL;
-	}
-
-	mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
-	if (mux_id > (RMNET_MAX_LOGICAL_EP - 1)) {
+	if (data[IFLA_RMNET_MUX_ID] &&
+	    nla_get_u16(data[IFLA_RMNET_MUX_ID]) >= RMNET_MAX_LOGICAL_EP) {
 		NL_SET_ERR_MSG_MOD(extack, "invalid MUX ID");
 		return -ERANGE;
+	}
+
+	if (data[IFLA_RMNET_UL_AGG_PARAMS]) {
+		const struct rmnet_ul_agg_params *agg = nla_data(data[IFLA_RMNET_UL_AGG_PARAMS]);
+
+		if (agg->agg_size > RMNET_MAX_AGG_BYTES || agg->agg_count > RMNET_MAX_AGG_FRAMES ||
+		    agg->agg_time < NSEC_PER_MSEC) {
+			NL_SET_ERR_MSG_ATTR(extack, data[IFLA_RMNET_UL_AGG_PARAMS],
+					  "invalid uplink aggregation parameters");
+			return -EINVAL;
+		}
 	}
 
 	return 0;
@@ -302,11 +348,15 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 	struct net_device *real_dev;
+	struct rmnet_endpoint *ep = NULL;
 	struct rmnet_port *port;
-	u16 mux_id;
+	u32 old_format;
+	u16 mux_id = priv->mux_id;
 
 	if (!dev)
 		return -ENODEV;
+	if (!data)
+		return 0;
 
 	real_dev = priv->real_dev;
 	if (!rmnet_is_real_dev_registered(real_dev))
@@ -314,46 +364,42 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 
 	port = rmnet_get_port_rtnl(real_dev);
 
-	if (data[IFLA_RMNET_MUX_ID]) {
+	if (data[IFLA_RMNET_MUX_ID])
 		mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
 
-		if (mux_id != priv->mux_id) {
-			struct rmnet_endpoint *ep;
+	if (mux_id != priv->mux_id) {
+		ep = rmnet_get_endpoint(port, priv->mux_id);
+		if (!ep)
+			return -ENODEV;
 
-			ep = rmnet_get_endpoint(port, priv->mux_id);
-			if (!ep)
-				return -ENODEV;
-
-			if (rmnet_get_endpoint(port, mux_id)) {
-				NL_SET_ERR_MSG_MOD(extack,
-						   "MUX ID already exists");
-				return -EINVAL;
-			}
-
-			hlist_del_init_rcu(&ep->hlnode);
-			hlist_add_head_rcu(&ep->hlnode,
-					   &port->muxed_ep[mux_id]);
-
-			ep->mux_id = mux_id;
-			priv->mux_id = mux_id;
+		if (rmnet_get_endpoint(port, mux_id)) {
+			NL_SET_ERR_MSG_MOD(extack, "MUX ID already exists");
+			return -EINVAL;
 		}
 	}
 
+	old_format = port->data_format;
 	if (data[IFLA_RMNET_FLAGS]) {
-		struct ifla_rmnet_flags *flags;
-		u32 old_data_format;
+		const struct ifla_rmnet_flags *flags = nla_data(data[IFLA_RMNET_FLAGS]);
+		u32 format = (old_format & ~flags->mask) | (flags->flags & flags->mask);
 
-		old_data_format = port->data_format;
-		flags = nla_data(data[IFLA_RMNET_FLAGS]);
-		port->data_format &= ~flags->mask;
-		port->data_format |= flags->flags & flags->mask;
+		WRITE_ONCE(port->data_format, format);
 
 		if (rmnet_vnd_update_dev_mtu(port, real_dev)) {
-			port->data_format = old_data_format;
+			WRITE_ONCE(port->data_format, old_format);
 			NL_SET_ERR_MSG_MOD(extack, "Invalid MTU on real dev");
 			return -EINVAL;
 		}
 	}
+
+	if (ep) {
+		hlist_del_init_rcu(&ep->hlnode);
+		hlist_add_head_rcu(&ep->hlnode, &port->muxed_ep[mux_id]);
+		ep->mux_id = mux_id;
+		priv->mux_id = mux_id;
+	}
+
+	rmnet_set_ul_agg(port, data[IFLA_RMNET_UL_AGG_PARAMS], old_format);
 
 	return 0;
 }
@@ -364,7 +410,8 @@ static size_t rmnet_get_size(const struct net_device *dev)
 		/* IFLA_RMNET_MUX_ID */
 		nla_total_size(2) +
 		/* IFLA_RMNET_FLAGS */
-		nla_total_size(sizeof(struct ifla_rmnet_flags));
+		nla_total_size(sizeof(struct ifla_rmnet_flags)) +
+		nla_total_size(sizeof(struct rmnet_ul_agg_params));
 }
 
 static int rmnet_fill_info(struct sk_buff *skb, const struct net_device *dev)
@@ -372,7 +419,7 @@ static int rmnet_fill_info(struct sk_buff *skb, const struct net_device *dev)
 	struct rmnet_priv *priv = netdev_priv(dev);
 	struct net_device *real_dev;
 	struct ifla_rmnet_flags f;
-	struct rmnet_port *port;
+	struct rmnet_port *port = NULL;
 
 	real_dev = priv->real_dev;
 
@@ -391,6 +438,17 @@ static int rmnet_fill_info(struct sk_buff *skb, const struct net_device *dev)
 	if (nla_put(skb, IFLA_RMNET_FLAGS, sizeof(f), &f))
 		goto nla_put_failure;
 
+	if (port) {
+		struct rmnet_ul_agg_params agg = {
+			.agg_size = port->egress_agg_params.bytes,
+			.agg_count = port->egress_agg_params.count,
+			.agg_time = min_t(u64, port->egress_agg_params.time_nsec, U32_MAX),
+		};
+
+		if (nla_put(skb, IFLA_RMNET_UL_AGG_PARAMS, sizeof(agg), &agg))
+			goto nla_put_failure;
+	}
+
 	return 0;
 
 nla_put_failure:
@@ -399,7 +457,7 @@ nla_put_failure:
 
 struct rtnl_link_ops rmnet_link_ops __read_mostly = {
 	.kind		= "rmnet",
-	.maxtype	= IFLA_RMNET_MAX,
+	.maxtype	= __IFLA_RMNET_EXT_MAX - 1,
 	.priv_size	= sizeof(struct rmnet_priv),
 	.setup		= rmnet_vnd_setup,
 	.validate	= rmnet_rtnl_validate,

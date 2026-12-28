@@ -11,6 +11,10 @@
 #define RMNET_DFLT_PACKET_SIZE     1500
 #define RMNET_NEEDED_HEADROOM      16
 #define RMNET_TX_QUEUE_LEN         1000
+#define RMNET_MAX_AGG_FRAMES       64U
+#define RMNET_MAX_AGG_BYTES        32768U
+
+#define RMNET_EGRESS_FORMAT_AGGREGATION BIT(31)
 
 /* Replace skb->dev to a virtual rmnet device and pass up the stack */
 #define RMNET_EPMODE_VND (1)

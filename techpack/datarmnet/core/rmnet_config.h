@@ -25,6 +25,7 @@ struct rmnet_egress_agg_params {
 	u32 bytes;
 	u32 count;
 	u64 time_nsec;
+	bool legacy;
 };
 
 /* One instance of this structure is instantiated for each real_dev associated
@@ -47,8 +48,8 @@ struct rmnet_port {
 	struct sk_buff *skbagg_tail;
 	int agg_state;
 	u8 agg_count;
-	struct timespec64 agg_time;
-	struct timespec64 agg_last;
+	u64 agg_started_ns;
+	u64 agg_last_ns;
 	struct hrtimer hrtimer;
 	struct work_struct agg_wq;
 };

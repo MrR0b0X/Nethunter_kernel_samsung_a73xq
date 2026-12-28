@@ -544,10 +544,9 @@ int rmnet_map_process_next_hdr_packet(struct sk_buff *skb,
 
 static void reset_aggr_params(struct rmnet_port *port)
 {
-	port->skbagg_head = NULL;
+	WRITE_ONCE(port->skbagg_head, NULL);
 	port->agg_count = 0;
 	port->agg_state = 0;
-	memset(&port->agg_time, 0, sizeof(struct timespec64));
 }
 
 static void rmnet_send_skb(struct rmnet_port *port, struct sk_buff *skb)
@@ -599,55 +598,56 @@ static enum hrtimer_restart rmnet_map_flush_tx_packet_queue(struct hrtimer *t)
 	return HRTIMER_NORESTART;
 }
 
+bool rmnet_map_ul_agg_enabled(const struct rmnet_port *port)
+{
+	return READ_ONCE(port->egress_agg_params.count) > 1 &&
+	       (!READ_ONCE(port->egress_agg_params.legacy) ||
+		(READ_ONCE(port->data_format) & RMNET_EGRESS_FORMAT_AGGREGATION));
+}
+
 unsigned int rmnet_map_tx_aggregate(struct sk_buff *skb, struct rmnet_port *port,
 				    struct net_device *orig_dev)
 {
-	struct timespec64 diff, last;
 	unsigned int len = skb->len;
 	struct sk_buff *agg_skb;
-	int size;
+	u64 now, idle_ns;
+	bool enabled;
+	u32 size;
 
 	spin_lock_bh(&port->agg_lock);
-	memcpy(&last, &port->agg_last, sizeof(struct timespec64));
-	ktime_get_real_ts64(&port->agg_last);
+	now = ktime_get_ns();
+	idle_ns = now - port->agg_last_ns;
+	port->agg_last_ns = now;
 
+new_packet:
+	enabled = rmnet_map_ul_agg_enabled(port);
 	if (!port->skbagg_head) {
 		/* Check to see if we should agg first. If the traffic is very
 		 * sparse, don't aggregate.
 		 */
-new_packet:
-		diff = timespec64_sub(port->agg_last, last);
-		size = port->egress_agg_params.bytes - skb->len;
-
-		if (size < 0) {
-			/* dropped */
-			spin_unlock_bh(&port->agg_lock);
-			return 0;
-		}
-
-		if (diff.tv_sec > 0 || diff.tv_nsec > RMNET_AGG_BYPASS_TIME_NSEC ||
-		    size == 0)
+		if (!enabled || idle_ns > RMNET_AGG_BYPASS_TIME_NSEC ||
+		    skb->len >= port->egress_agg_params.bytes)
 			goto no_aggr;
 
-		port->skbagg_head = skb_copy_expand(skb, 0, size, GFP_ATOMIC);
-		if (!port->skbagg_head)
+		size = port->egress_agg_params.bytes - skb->len;
+		agg_skb = skb_copy_expand(skb, 0, size, GFP_ATOMIC);
+		if (!agg_skb)
 			goto no_aggr;
 
 		dev_kfree_skb_any(skb);
-		port->skbagg_head->protocol = htons(ETH_P_MAP);
+		agg_skb->protocol = htons(ETH_P_MAP);
 		port->agg_count = 1;
-		ktime_get_real_ts64(&port->agg_time);
-		skb_frag_list_init(port->skbagg_head);
+		port->agg_started_ns = ktime_get_ns();
+		skb_frag_list_init(agg_skb);
+		WRITE_ONCE(port->skbagg_head, agg_skb);
 		goto schedule;
 	}
-	diff = timespec64_sub(port->agg_last, port->agg_time);
-	size = port->egress_agg_params.bytes - port->skbagg_head->len;
-
-	if (skb->len > size) {
+	if (!enabled || port->skbagg_head->len > port->egress_agg_params.bytes ||
+	    skb->len > port->egress_agg_params.bytes - port->skbagg_head->len) {
 		agg_skb = port->skbagg_head;
 		reset_aggr_params(port);
+		hrtimer_try_to_cancel(&port->hrtimer);
 		spin_unlock_bh(&port->agg_lock);
-		hrtimer_cancel(&port->hrtimer);
 		rmnet_send_skb(port, agg_skb);
 		spin_lock_bh(&port->agg_lock);
 		goto new_packet;
@@ -664,19 +664,19 @@ new_packet:
 	port->skbagg_tail = skb;
 	port->agg_count++;
 
-	if (diff.tv_sec > 0 || diff.tv_nsec > port->egress_agg_params.time_nsec ||
+	if (ktime_get_ns() - port->agg_started_ns >= port->egress_agg_params.time_nsec ||
 	    port->agg_count >= port->egress_agg_params.count ||
 	    port->skbagg_head->len == port->egress_agg_params.bytes) {
 		agg_skb = port->skbagg_head;
 		reset_aggr_params(port);
+		hrtimer_try_to_cancel(&port->hrtimer);
 		spin_unlock_bh(&port->agg_lock);
-		hrtimer_cancel(&port->hrtimer);
 		rmnet_send_skb(port, agg_skb);
 		return len;
 	}
 
 schedule:
-	if (!hrtimer_active(&port->hrtimer) && port->agg_state != -EINPROGRESS) {
+	if (port->agg_state != -EINPROGRESS) {
 		port->agg_state = -EINPROGRESS;
 		hrtimer_start(&port->hrtimer,
 			      ns_to_ktime(port->egress_agg_params.time_nsec),
@@ -695,12 +695,13 @@ no_aggr:
 }
 
 void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u32 size,
-				    u32 count, u32 time)
+				    u32 count, u64 time_nsec, bool legacy)
 {
 	spin_lock_bh(&port->agg_lock);
 	port->egress_agg_params.bytes = size;
+	port->egress_agg_params.time_nsec = time_nsec;
+	WRITE_ONCE(port->egress_agg_params.legacy, legacy);
 	WRITE_ONCE(port->egress_agg_params.count, count);
-	port->egress_agg_params.time_nsec = time * NSEC_PER_USEC;
 	spin_unlock_bh(&port->agg_lock);
 }
 
@@ -709,7 +710,7 @@ void rmnet_map_tx_aggregate_init(struct rmnet_port *port)
 	hrtimer_setup(&port->hrtimer, rmnet_map_flush_tx_packet_queue, CLOCK_MONOTONIC,
 		      HRTIMER_MODE_REL);
 	spin_lock_init(&port->agg_lock);
-	rmnet_map_update_ul_agg_config(port, 4096, 1, 800);
+	rmnet_map_update_ul_agg_config(port, 4096, 1, 800 * NSEC_PER_USEC, false);
 	INIT_WORK(&port->agg_wq, rmnet_map_flush_tx_packet_work);
 }
 
