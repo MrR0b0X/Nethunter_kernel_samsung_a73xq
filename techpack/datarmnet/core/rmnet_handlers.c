@@ -4,6 +4,7 @@
  * RMNET Data ingress/egress handler
  */
 
+#include <linux/bitfield.h>
 #include <linux/netdevice.h>
 #include <linux/netdev_features.h>
 #include <linux/if_arp.h>
@@ -52,6 +53,21 @@ rmnet_deliver_skb(struct sk_buff *skb)
 
 /* MAP handler */
 
+static void rmnet_map_ingress_coalesced(struct sk_buff *skb, u16 len)
+{
+	struct sk_buff_head packets;
+	struct sk_buff *packet;
+
+	__skb_queue_head_init(&packets);
+	if (!rmnet_map_coalesce(skb, len, &packets)) {
+		while ((packet = __skb_dequeue(&packets))) {
+			rmnet_set_skb_proto(packet);
+			rmnet_deliver_skb(packet);
+		}
+	}
+	consume_skb(skb);
+}
+
 static void
 __rmnet_map_ingress_handler(struct sk_buff *skb,
 			    struct rmnet_port *port)
@@ -84,6 +100,12 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	if ((port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV5) &&
 	    (map_header->flags & MAP_NEXT_HEADER_FLAG)) {
+		u8 hdr = skb->data[sizeof(*map_header)];
+
+		if (u8_get_bits(hdr, MAPV5_HDRINFO_HDR_TYPE_FMASK) ==
+		    RMNET_MAP_HEADER_TYPE_COALESCING)
+			return rmnet_map_ingress_coalesced(skb, len);
+
 		if (rmnet_map_process_next_hdr_packet(skb, len))
 			goto free_skb;
 		skb_pull(skb, sizeof(*map_header));

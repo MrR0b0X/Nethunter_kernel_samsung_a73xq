@@ -6,6 +6,8 @@
 #define _RMNET_MAP_H_
 #include <linux/if_rmnet.h>
 
+struct rmnet_port;
+
 struct rmnet_map_control_command {
 	u8  command_name;
 	u8  cmd_type:2;
@@ -60,5 +62,6 @@ void rmnet_map_tx_aggregate_exit(struct rmnet_port *port);
 void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u32 size,
 				    u32 count, u32 time);
 u32 rmnet_map_validate_packet_len(struct sk_buff *skb, struct rmnet_port *port);
+int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list);
 
 #endif /* _RMNET_MAP_H_ */

@@ -16,7 +16,7 @@ struct rmnet_map_header {
 /* rmnet_map_header flags field:
  *  PAD_LEN:	  number of pad bytes following packet data
  *  CMD:	  1 = packet contains a MAP command; 0 = packet contains data
- *  NEXT_HEADER: 1 = packet contains V5 CSUM header 0 = no V5 CSUM header
+ *  NEXT_HEADER: 1 = packet contains a MAPv5 header
  */
 #define MAP_PAD_LEN_MASK		GENMASK(5, 0)
 #define MAP_NEXT_HEADER_FLAG		BIT(6)
@@ -70,5 +70,24 @@ struct rmnet_map_v5_csum_header {
 #define MAPV5_HDRINFO_HDR_TYPE_FMASK	GENMASK(7, 1)
 #define MAPV5_CSUMINFO_VALID_FLAG	BIT(7)
 
-#define RMNET_MAP_HEADER_TYPE_CSUM_OFFLOAD 2
+#define RMNET_MAP_HEADER_TYPE_COALESCING	1
+#define RMNET_MAP_HEADER_TYPE_CSUM_OFFLOAD	2
+
+#define MAPV5_COAL_NLOS_MASK	GENMASK(6, 4)
+#define RMNET_MAP_V5_MAX_NLOS	6
+#define RMNET_MAP_V5_NLO_PACKETS	8
+
+struct rmnet_map_v5_nlo {
+	__be16 pkt_len;
+	u8 csum_error_bitmap;
+	u8 num_packets;
+} __packed;
+
+struct rmnet_map_v5_coal_header {
+	u8 header_info;
+	u8 nlo_info;
+	u8 close_info;
+	u8 channel_info;
+	struct rmnet_map_v5_nlo nlo[RMNET_MAP_V5_MAX_NLOS];
+} __packed;
 #endif /* !(_LINUX_IF_RMNET_H_) */
