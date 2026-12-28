@@ -11175,6 +11175,7 @@ QDF_STATUS hdd_init_adapter_ops_wq(struct hdd_context *hdd_ctx)
 	if (!hdd_ctx->adapter_ops_wq)
 		return QDF_STATUS_E_NOMEM;
 
+	hdd_monitor_restore_work_init(hdd_ctx);
 	hdd_exit();
 
 	return QDF_STATUS_SUCCESS;
@@ -11184,8 +11185,15 @@ void hdd_deinit_adapter_ops_wq(struct hdd_context *hdd_ctx)
 {
 	hdd_enter();
 
+	if (!hdd_ctx->adapter_ops_wq)
+		return;
+
+	disable_delayed_work_sync(&hdd_ctx->monitor_restore_work);
+	hdd_ctx->monitor_restore_pending = false;
+	hdd_ctx->monitor_restore_iface[0] = '\0';
 	qdf_flush_workqueue(0, hdd_ctx->adapter_ops_wq);
 	qdf_destroy_workqueue(0, hdd_ctx->adapter_ops_wq);
+	hdd_ctx->adapter_ops_wq = NULL;
 
 	hdd_exit();
 }

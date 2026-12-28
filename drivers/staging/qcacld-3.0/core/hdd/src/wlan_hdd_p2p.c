@@ -36,6 +36,7 @@
 #include "wlan_hdd_main.h"
 #include "qdf_trace.h"
 #include <linux/netdevice.h>
+#include <linux/rtnetlink.h>
 #include <linux/skbuff.h>
 #include <linux/etherdevice.h>
 #include <net/ieee80211_radiotap.h>
@@ -941,6 +942,69 @@ void hdd_clean_up_interface(struct hdd_context *hdd_ctx,
 	hdd_close_adapter(hdd_ctx, adapter, true);
 }
 
+static void hdd_monitor_restore_work_handler(struct work_struct *work)
+{
+	struct hdd_context *hdd_ctx = container_of(to_delayed_work(work),
+						   struct hdd_context, monitor_restore_work);
+	struct hdd_adapter *adapter;
+	int ret;
+
+	/* Adapter workqueue teardown can run with RTNL already held. */
+	if (!rtnl_trylock()) {
+		queue_delayed_work(hdd_ctx->adapter_ops_wq, &hdd_ctx->monitor_restore_work,
+				   msecs_to_jiffies(20));
+		return;
+	}
+
+	if (!hdd_ctx->monitor_restore_pending)
+		goto unlock;
+
+	adapter = hdd_get_adapter_by_iface_name(hdd_ctx, hdd_ctx->monitor_restore_iface);
+	hdd_ctx->monitor_restore_pending = false;
+	hdd_ctx->monitor_restore_iface[0] = '\0';
+	if (!adapter || adapter->device_mode != QDF_STA_MODE ||
+	    adapter->delete_in_progress || netif_running(adapter->dev))
+		goto unlock;
+
+	ret = dev_open(adapter->dev, NULL);
+	if (ret)
+		hdd_err("Failed to reopen preserved station %s: %d", adapter->dev->name, ret);
+unlock:
+	rtnl_unlock();
+}
+
+void hdd_monitor_restore_work_init(struct hdd_context *hdd_ctx)
+{
+	INIT_DELAYED_WORK(&hdd_ctx->monitor_restore_work, hdd_monitor_restore_work_handler);
+}
+
+static bool hdd_preserve_station_for_monitor(struct hdd_context *hdd_ctx,
+					     struct hdd_adapter *adapter)
+{
+	struct hdd_adapter *monitor;
+
+	if (adapter->device_mode != QDF_STA_MODE || !hdd_ctx->adapter_ops_wq)
+		return false;
+
+	monitor = hdd_get_adapter(hdd_ctx, QDF_MONITOR_MODE);
+	if (!monitor || monitor->delete_in_progress)
+		return false;
+
+	if (hdd_ctx->monitor_restore_pending &&
+	    qdf_str_cmp(hdd_ctx->monitor_restore_iface, adapter->dev->name))
+		return false;
+
+	strscpy(hdd_ctx->monitor_restore_iface, adapter->dev->name, IFNAMSIZ);
+	hdd_ctx->monitor_restore_pending = true;
+	return true;
+}
+
+static void hdd_queue_monitor_station_restore(struct hdd_context *hdd_ctx)
+{
+	if (hdd_ctx->monitor_restore_pending && hdd_ctx->adapter_ops_wq)
+		queue_delayed_work(hdd_ctx->adapter_ops_wq, &hdd_ctx->monitor_restore_work, 0);
+}
+
 int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	struct net_device *dev = wdev->netdev;
@@ -999,10 +1063,16 @@ int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 
 int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(wdev->netdev);
+	bool restore_station;
 
+	if (hdd_preserve_station_for_monitor(hdd_ctx, adapter))
+		return 0;
+
+	restore_station = wlan_hdd_is_session_type_monitor(adapter->device_mode);
 	adapter->delete_in_progress = true;
 	errno = osif_vdev_sync_trans_start_wait(wdev->netdev, &vdev_sync);
 	if (errno)
@@ -1016,6 +1086,9 @@ int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 	osif_vdev_sync_trans_stop(vdev_sync);
 	osif_vdev_sync_destroy(vdev_sync);
 
+	if (!errno && restore_station) {
+		hdd_queue_monitor_station_restore(hdd_ctx);
+	}
 	return errno;
 }
 

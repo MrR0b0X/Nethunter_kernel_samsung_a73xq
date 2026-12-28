@@ -126,6 +126,7 @@ void hdd_clean_up_interface(struct hdd_context *hdd_ctx,
 			    struct hdd_adapter *adapter);
 int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev);
 int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev);
+void hdd_monitor_restore_work_init(struct hdd_context *hdd_ctx);
 
 
 void wlan_hdd_cleanup_remain_on_channel_ctx(struct hdd_adapter *adapter);
