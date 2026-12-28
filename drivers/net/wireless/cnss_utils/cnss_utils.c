@@ -12,6 +12,7 @@
 #include <linux/etherdevice.h>
 #include <linux/debugfs.h>
 #include <linux/of.h>
+#include <linux/spinlock.h>
 #include <net/cnss_utils.h>
 
 #ifdef CONFIG_FEATURE_SMEM_MAILBOX
@@ -40,6 +41,8 @@ enum mac_type {
 	CNSS_MAC_PROVISIONED,
 	CNSS_MAC_DERIVED,
 };
+
+static DEFINE_SPINLOCK(cnss_mac_lock);
 
 #define CNSS_UTILS_NOTIFIER_MAX_USER	2
 struct cnss_utils_status_notifier {
@@ -303,6 +306,7 @@ static int set_wlan_mac_address(const u8 *mac_list, const uint32_t len,
 	struct cnss_utils_priv *priv = cnss_utils_priv;
 	u32 no_of_mac_addr;
 	struct cnss_wlan_mac_addr *addr = NULL;
+	unsigned long flags;
 	int iter;
 	u8 *temp = NULL;
 
@@ -326,13 +330,14 @@ static int set_wlan_mac_address(const u8 *mac_list, const uint32_t len,
 	else
 		addr = &priv->wlan_der_mac_addr;
 
+	spin_lock_irqsave(&cnss_mac_lock, flags);
 	if (addr->no_of_mac_addr_set) {
 		pr_err("WLAN MAC address is already set, num %d type %d\n",
 		       addr->no_of_mac_addr_set, type);
+		spin_unlock_irqrestore(&cnss_mac_lock, flags);
 		return 0;
 	}
 
-	addr->no_of_mac_addr_set = no_of_mac_addr;
 	temp = &addr->mac_addr[0][0];
 
 	for (iter = 0; iter < no_of_mac_addr;
@@ -342,6 +347,8 @@ static int set_wlan_mac_address(const u8 *mac_list, const uint32_t len,
 			 temp[0], temp[1], temp[2],
 			 temp[3], temp[4], temp[5]);
 	}
+	smp_store_release(&addr->no_of_mac_addr_set, no_of_mac_addr);
+	spin_unlock_irqrestore(&cnss_mac_lock, flags);
 	return 0;
 }
 
@@ -372,11 +379,11 @@ static u8 *get_wlan_mac_address(struct device *dev,
 	else
 		addr = &priv->wlan_der_mac_addr;
 
-	if (!addr->no_of_mac_addr_set) {
+	*num = smp_load_acquire(&addr->no_of_mac_addr_set);
+	if (!*num) {
 		pr_err("WLAN MAC address is not set, type %d\n", type);
 		goto out;
 	}
-	*num = addr->no_of_mac_addr_set;
 	return &addr->mac_addr[0][0];
 
 out:
@@ -511,13 +518,15 @@ static int cnss_utils_mac_show(struct seq_file *s, void *data)
 {
 	u8 mac[6];
 	int i;
+	u32 count;
 	struct cnss_utils_priv *priv = s->private;
 	struct cnss_wlan_mac_addr *addr = NULL;
 
 	addr = &priv->wlan_mac_addr;
-	if (addr->no_of_mac_addr_set) {
+	count = smp_load_acquire(&addr->no_of_mac_addr_set);
+	if (count) {
 		seq_puts(s, "\nProvisioned MAC addresseses\n");
-		for (i = 0; i < addr->no_of_mac_addr_set; i++) {
+		for (i = 0; i < count; i++) {
 			ether_addr_copy(mac, addr->mac_addr[i]);
 			seq_printf(s, "MAC_ADDR:%02x:%02x:%02x:%02x:%02x:%02x\n",
 				   mac[0], mac[1], mac[2],
@@ -526,9 +535,10 @@ static int cnss_utils_mac_show(struct seq_file *s, void *data)
 	}
 
 	addr = &priv->wlan_der_mac_addr;
-	if (addr->no_of_mac_addr_set) {
+	count = smp_load_acquire(&addr->no_of_mac_addr_set);
+	if (count) {
 		seq_puts(s, "\nDerived MAC addresseses\n");
-		for (i = 0; i < addr->no_of_mac_addr_set; i++) {
+		for (i = 0; i < count; i++) {
 			ether_addr_copy(mac, addr->mac_addr[i]);
 			seq_printf(s, "MAC_ADDR:%02x:%02x:%02x:%02x:%02x:%02x\n",
 				   mac[0], mac[1], mac[2],
