@@ -22664,7 +22664,7 @@ L:	linux-arm-msm@vger.kernel.org
 S:	Maintained
 T:	git git://linuxtv.org/media.git
 F:	Documentation/devicetree/bindings/media/*venus*
-F:	drivers/media/platform/qcom/venus/
+F:	techpack/video/msm/vidc/
 
 QUALCOMM WCN36XX WIRELESS DRIVER
 M:	Loic Poulain <loic.poulain@oss.qualcomm.com>

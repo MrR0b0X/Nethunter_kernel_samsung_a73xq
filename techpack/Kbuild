@@ -2,3 +2,4 @@
 
 obj-y += camera/
 obj-y += display/
+obj-y += video/
