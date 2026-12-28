@@ -4558,47 +4558,59 @@ static int tcpm_pd_select_pdo(struct tcpm_port *port, int *sink_pdo,
 
 static unsigned int tcpm_pd_select_pps_apdo(struct tcpm_port *port)
 {
-	unsigned int i, src_ma, max_temp_mw = 0, max_op_ma, op_mw;
+	unsigned int requested_mv = port->pps_data.req_out_volt;
+	unsigned int min_mv, max_mv, max_ma, op_mw, best_mw = 0;
+	unsigned int sink_min_mv = 0, sink_max_mv = UINT_MAX, sink_max_ma = UINT_MAX;
+	bool has_sink_pps = false;
+	unsigned int i;
 	unsigned int src_pdo = 0;
-	u32 pdo, src;
+	u32 sink_apdo = 0;
+	u32 pdo;
+
+	/* A declared sink APDO limits the requested voltage and current. */
+	for (i = 0; i < port->nr_snk_pdo; i++) {
+		pdo = port->snk_pdo[i];
+		if (pdo_type(pdo) != PDO_TYPE_APDO || pdo_apdo_type(pdo) != APDO_TYPE_PPS)
+			continue;
+		has_sink_pps = true;
+		if (requested_mv < pdo_pps_apdo_min_voltage(pdo) ||
+		    requested_mv > pdo_pps_apdo_max_voltage(pdo))
+			continue;
+		if (!sink_apdo ||
+		    pdo_pps_apdo_max_current(pdo) > pdo_pps_apdo_max_current(sink_apdo))
+			sink_apdo = pdo;
+	}
+	if (sink_apdo) {
+		sink_min_mv = pdo_pps_apdo_min_voltage(sink_apdo);
+		sink_max_mv = pdo_pps_apdo_max_voltage(sink_apdo);
+		sink_max_ma = pdo_pps_apdo_max_current(sink_apdo);
+	} else if (has_sink_pps) {
+		return 0;
+	}
 
 	for (i = 1; i < port->nr_source_caps; ++i) {
 		pdo = port->source_caps[i];
-
-		switch (pdo_type(pdo)) {
-		case PDO_TYPE_APDO:
-			if (pdo_apdo_type(pdo) != APDO_TYPE_PPS) {
-				tcpm_log(port, "Not PPS APDO (source), ignoring");
-				continue;
-			}
-
-			if (port->pps_data.req_out_volt > pdo_pps_apdo_max_voltage(pdo) ||
-			    port->pps_data.req_out_volt < pdo_pps_apdo_min_voltage(pdo))
-				continue;
-
-			src_ma = pdo_pps_apdo_max_current(pdo);
-			max_op_ma = min(src_ma, port->pps_data.req_op_curr);
-			op_mw = max_op_ma * port->pps_data.req_out_volt / 1000;
-			if (op_mw > max_temp_mw) {
-				src_pdo = i;
-				max_temp_mw = op_mw;
-			}
-			break;
-		default:
-			tcpm_log(port, "Not APDO type (source), ignoring");
+		if (pdo_type(pdo) != PDO_TYPE_APDO || pdo_apdo_type(pdo) != APDO_TYPE_PPS)
 			continue;
-		}
+		min_mv = max(sink_min_mv, pdo_pps_apdo_min_voltage(pdo));
+		max_mv = min(sink_max_mv, pdo_pps_apdo_max_voltage(pdo));
+		if (requested_mv < min_mv || requested_mv > max_mv)
+			continue;
+
+		max_ma = min(sink_max_ma, pdo_pps_apdo_max_current(pdo));
+		op_mw = min(max_ma, port->pps_data.req_op_curr) * requested_mv / 1000;
+		if (op_mw <= best_mw)
+			continue;
+
+		best_mw = op_mw;
+		src_pdo = i;
+		port->pps_data.req_min_volt = min_mv;
+		port->pps_data.req_max_volt = max_mv;
+		port->pps_data.req_max_curr = max_ma;
 	}
-
-	if (src_pdo) {
-		src = port->source_caps[src_pdo];
-
-		port->pps_data.req_min_volt = pdo_pps_apdo_min_voltage(src);
-		port->pps_data.req_max_volt = pdo_pps_apdo_max_voltage(src);
-		port->pps_data.req_max_curr = pdo_pps_apdo_max_current(src);
+	if (src_pdo)
 		port->pps_data.req_op_curr = min(port->pps_data.req_max_curr,
 						 port->pps_data.req_op_curr);
-	}
 
 	return src_pdo;
 }
