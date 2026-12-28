@@ -3,10 +3,8 @@
 
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <linux/clk.h>
-#include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <sound/cs35l41.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/pcm.h>
@@ -18,12 +16,9 @@
 #include "common.h"
 #include "usb_offload_utils.h"
 #include "sdw.h"
+#include "../../../techpack/audio/asoc/a73xq.h"
 
 #define MI2S_BCLK_RATE		1536000
-#define A73_SPEAKER_RATE	48000
-#define A73_SPEAKER_SLOTS	4
-#define A73_SPEAKER_SLOT_WIDTH	32
-#define A73_SPEAKER_BCLK	(A73_SPEAKER_RATE * A73_SPEAKER_SLOTS * A73_SPEAKER_SLOT_WIDTH)
 
 struct sm8250_snd_data {
 	bool stream_prepared[AFE_PORT_MAX];
@@ -168,88 +163,12 @@ static const struct snd_soc_ops sm8250_be_ops = {
 	.prepare = sm8250_snd_prepare,
 };
 
-static int a73_speaker_init(struct snd_soc_pcm_runtime *rtd)
+struct clk *sm8250_speaker_bclk(struct snd_soc_card *card)
 {
-	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
-	const unsigned int cpu_offsets[] = { 0, A73_SPEAKER_SLOT_WIDTH / 8 };
-	const unsigned int codec_slots[][2] = { { 0, 1 }, { 1, 0 } };
-	struct snd_soc_dai *codec_dai;
-	int i, ret;
+	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
 
-	if (rtd->dai_link->num_codecs != ARRAY_SIZE(codec_slots))
-		return -EINVAL;
-
-	ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, GENMASK(1, 0),
-				       A73_SPEAKER_SLOTS, A73_SPEAKER_SLOT_WIDTH);
-	if (ret)
-		return ret;
-
-	ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL, ARRAY_SIZE(cpu_offsets), cpu_offsets);
-	if (ret)
-		return ret;
-
-	for_each_rtd_codec_dais(rtd, i, codec_dai) {
-		ret = snd_soc_dai_set_fmt(codec_dai, SND_SOC_DAIFMT_DSP_A |
-					 SND_SOC_DAIFMT_IB_NF | SND_SOC_DAIFMT_CBC_CFC);
-		if (ret)
-			return ret;
-
-		ret = snd_soc_dai_set_tdm_slot(codec_dai, 0, GENMASK(1, 0),
-					       A73_SPEAKER_SLOTS, A73_SPEAKER_SLOT_WIDTH);
-		if (ret)
-			return ret;
-
-		ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL,
-						  ARRAY_SIZE(codec_slots[i]), codec_slots[i]);
-		if (ret)
-			return ret;
-
-		ret = snd_soc_dai_set_sysclk(codec_dai, CS35L41_CLKID_SCLK,
-					    A73_SPEAKER_BCLK, SND_SOC_CLOCK_IN);
-		if (ret)
-			return ret;
-
-		ret = snd_soc_component_set_sysclk(codec_dai->component, CS35L41_CLKID_SCLK,
-						    0, A73_SPEAKER_BCLK, SND_SOC_CLOCK_IN);
-		if (ret)
-			return ret;
-	}
-
-	return clk_set_rate(data->speaker_bclk, A73_SPEAKER_BCLK);
+	return data->speaker_bclk;
 }
-
-static int a73_speaker_fixup(struct snd_soc_pcm_runtime *rtd, struct snd_pcm_hw_params *params)
-{
-	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
-
-	sm8250_be_hw_params_fixup(rtd, params);
-	snd_mask_none(fmt);
-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S24_LE);
-
-	return 0;
-}
-
-static int a73_speaker_startup(struct snd_pcm_substream *substream)
-{
-	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
-
-	return clk_prepare_enable(data->speaker_bclk);
-}
-
-static void a73_speaker_shutdown(struct snd_pcm_substream *substream)
-{
-	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
-
-	clk_disable_unprepare(data->speaker_bclk);
-}
-
-static const struct snd_soc_ops a73_speaker_ops = {
-	.startup = a73_speaker_startup,
-	.shutdown = a73_speaker_shutdown,
-};
 
 static void sm8250_add_be_ops(struct snd_soc_card *card)
 {
@@ -259,9 +178,7 @@ static void sm8250_add_be_ops(struct snd_soc_card *card)
 
 	for_each_card_prelinks(card, i, link) {
 		if (link->no_pcm && link->id == QUATERNARY_TDM_RX_0 && data->speaker_bclk) {
-			link->init = a73_speaker_init;
-			link->be_hw_params_fixup = a73_speaker_fixup;
-			link->ops = &a73_speaker_ops;
+			samsung_a73_speaker_link(link);
 		} else if (link->no_pcm) {
 			link->init = sm8250_snd_init;
 			link->exit = sm8250_snd_exit;
