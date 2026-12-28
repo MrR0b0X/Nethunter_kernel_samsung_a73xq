@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Samsung S2MU106 switching charger status and programmed limits. */
+/* Samsung S2MU106 switching charger status, input measurements and limits. */
 
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
@@ -42,6 +42,17 @@
 #define S2MU106_MUIC_VBUS_STATUS	0x4e
 #define S2MU106_MUIC_VBUS_WAKEUP	BIT(1)
 
+#define S2MU106_PM_VCHGIN		0x12
+#define S2MU106_PM_ICHGIN		0x20
+#define S2MU106_PM_REQ_BOX_CO1		0x5f
+#define S2MU106_PM_REQ_BOX_CO2		0x60
+#define S2MU106_PM_CHGIN_ENABLE		BIT(7)
+
+static const u8 s2mu106_meter_control[] = {
+	S2MU106_PM_REQ_BOX_CO1,
+	S2MU106_PM_REQ_BOX_CO2,
+};
+
 struct s2mu106_charger {
 	struct i2c_client *client;
 	struct i2c_client *muic;
@@ -49,7 +60,73 @@ struct s2mu106_charger {
 	struct delayed_work poll;
 	u8 last_state[3];
 	enum power_supply_usb_type last_usb_type;
+	bool meter_owned[ARRAY_SIZE(s2mu106_meter_control)];
+	bool meter_ready;
 };
+
+static void s2mu106_meter_stop(void *data)
+{
+	struct s2mu106_charger *chg = data;
+	unsigned int i;
+	int state, ret;
+
+	for (i = 0; i < ARRAY_SIZE(s2mu106_meter_control); i++) {
+		if (!chg->meter_owned[i])
+			continue;
+		state = i2c_smbus_read_byte_data(chg->muic, s2mu106_meter_control[i]);
+		ret = state < 0 ? state :
+		      i2c_smbus_write_byte_data(chg->muic, s2mu106_meter_control[i],
+						state & ~S2MU106_PM_CHGIN_ENABLE);
+		if (ret)
+			dev_warn(&chg->client->dev, "cannot restore power meter register %#x: %d\n",
+				 s2mu106_meter_control[i], ret);
+		else
+			chg->meter_owned[i] = false;
+	}
+}
+
+static int s2mu106_meter_start(struct s2mu106_charger *chg)
+{
+	unsigned int i;
+	int ret;
+
+	if (!i2c_check_functionality(chg->client->adapter, I2C_FUNC_SMBUS_READ_WORD_DATA))
+		return -EOPNOTSUPP;
+	ret = devm_add_action_or_reset(&chg->client->dev, s2mu106_meter_stop, chg);
+	if (ret)
+		return ret;
+
+	/* Request only the original CHGIN voltage and current conversions. */
+	for (i = 0; i < ARRAY_SIZE(s2mu106_meter_control); i++) {
+		ret = i2c_smbus_read_byte_data(chg->muic, s2mu106_meter_control[i]);
+		if (ret < 0)
+			goto stop;
+		if (ret & S2MU106_PM_CHGIN_ENABLE)
+			continue;
+		chg->meter_owned[i] = true;
+		ret = i2c_smbus_write_byte_data(chg->muic, s2mu106_meter_control[i],
+						ret | S2MU106_PM_CHGIN_ENABLE);
+		if (ret)
+			goto stop;
+	}
+	chg->meter_ready = true;
+	return 0;
+
+stop:
+	s2mu106_meter_stop(chg);
+	return ret;
+}
+
+static int s2mu106_meter_read(struct s2mu106_charger *chg, u8 reg, int scale)
+{
+	int ret;
+
+	if (!chg->meter_ready)
+		return -ENODATA;
+	/* The 12-bit result occupies the high bits of two consecutive bytes. */
+	ret = i2c_smbus_read_word_swapped(chg->muic, reg);
+	return ret < 0 ? ret : (ret >> 4) * scale;
+}
 
 static bool s2mu106_chgin_online(unsigned int status)
 {
@@ -168,6 +245,12 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 		if (ret >= 0)
 			ret = !!(ret & S2MU106_BAT_PRESENT);
 		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		ret = s2mu106_meter_read(chg, S2MU106_PM_VCHGIN, 5000);
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		ret = s2mu106_meter_read(chg, S2MU106_PM_ICHGIN, 1000);
+		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
 		if (ret < 0)
@@ -214,6 +297,8 @@ static const enum power_supply_property s2mu106_charger_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_PRESENT,
+	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
@@ -280,6 +365,10 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	if (IS_ERR(chg->muic)) {
 		dev_warn(dev, "MUIC unavailable: %ld\n", PTR_ERR(chg->muic));
 		chg->muic = NULL;
+	} else {
+		ret = s2mu106_meter_start(chg);
+		if (ret)
+			dev_warn(dev, "power meter unavailable: %d\n", ret);
 	}
 	config.drv_data = chg;
 	chg->psy = devm_power_supply_register(dev, &s2mu106_charger_desc, &config);
