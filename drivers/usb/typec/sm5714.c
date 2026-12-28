@@ -731,6 +731,7 @@ static void sm5714_tc_remove_action(void *data)
 static int sm5714_tc_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
+	struct power_supply_config supply_config = {};
 	struct typec_capability cap = {};
 	struct fwnode_handle *connector;
 	u8 masks[SM5714_TC_INT_NUM];
@@ -781,17 +782,12 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		}
 	}
 
-	if (tc->monitor_only || tc->boot_water_check) {
-		struct power_supply_config config = {
-			.drv_data = tc,
-			.fwnode = dev_fwnode(dev),
-		};
-
-		tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &config);
-		if (IS_ERR(tc->supply)) {
-			ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
-			goto put_role_switch;
-		}
+	supply_config.drv_data = tc;
+	supply_config.fwnode = dev_fwnode(dev);
+	tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &supply_config);
+	if (IS_ERR(tc->supply)) {
+		ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
+		goto put_role_switch;
 	}
 	if (tc->boot_water_check) {
 		ret = sm5714_tc_enable_water_detection(tc);
@@ -828,13 +824,11 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		return 0;
 	}
 
-	if (tc->supply) {
-		ret = regmap_bulk_read(tc->regmap, SM5714_TC_INT_MASK1,
-				       tc->boot_irq_masks, sizeof(tc->boot_irq_masks));
-		if (ret)
-			return dev_err_probe(dev, ret, "cannot save interrupt masks\n");
-		tc->restore_irq_masks = true;
-	}
+	ret = regmap_bulk_read(tc->regmap, SM5714_TC_INT_MASK1,
+			       tc->boot_irq_masks, sizeof(tc->boot_irq_masks));
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot save interrupt masks\n");
+	tc->restore_irq_masks = true;
 
 	/* the interrupts listened to; those the bootloader left, cleared */
 	memset(masks, 0xff, sizeof(masks));
