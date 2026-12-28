@@ -96,6 +96,12 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	skb->dev = ep->egress_dev;
 
+	/* The lower device's checksum state belongs to the outer frame. */
+	skb_reset_csum_not_inet(skb);
+	skb->csum_level = 0;
+	skb->csum_valid = 0;
+	skb->csum_complete_sw = 0;
+
 	if (rmnet_map_v5_rx(port->data_format) &&
 	    (map_header->flags & MAP_NEXT_HEADER_FLAG)) {
 		u8 hdr = skb->data[sizeof(*map_header)];
