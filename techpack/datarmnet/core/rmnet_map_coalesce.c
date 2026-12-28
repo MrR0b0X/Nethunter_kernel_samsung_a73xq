@@ -20,6 +20,7 @@ struct rmnet_coal_flow {
 	u16 hdr_len;
 	u8 protocol;
 	bool ipv6;
+	bool udp_zero_csum;
 };
 
 static int rmnet_coal_read_flow(const u8 *data, u16 len,
@@ -64,6 +65,7 @@ static int rmnet_coal_read_flow(const u8 *data, u16 len,
 		if (len - flow->ip_len < sizeof(*uh) || (flow->ipv6 && !uh->check))
 			return -EINVAL;
 		flow->hdr_len = flow->ip_len + sizeof(*uh);
+		flow->udp_zero_csum = !uh->check;
 		break;
 	}
 	default:
@@ -114,7 +116,7 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 		iph->tot_len = htons(skb->len);
 		iph->id = htons(ntohs(iph->id) + index);
 		ip_send_check(iph);
-		if (flow->protocol == IPPROTO_UDP && !*check)
+		if (flow->udp_zero_csum)
 			return;
 		*check = 0;
 		if (!partial)
@@ -133,10 +135,10 @@ static void rmnet_coal_fixup(struct sk_buff *skb,
 	}
 }
 
-static struct sk_buff *rmnet_coal_tcp_gso(struct net_device *dev,
-					 const struct rmnet_coal_flow *flow,
-					 const u8 *data, u16 len,
-					 u16 gso_size, u8 gso_segs)
+static struct sk_buff *rmnet_coal_gso(struct net_device *dev,
+				     const struct rmnet_coal_flow *flow,
+				     const u8 *data, u16 len,
+				     u16 gso_size, u8 gso_segs)
 {
 	struct sk_buff *skb;
 
@@ -146,7 +148,10 @@ static struct sk_buff *rmnet_coal_tcp_gso(struct net_device *dev,
 
 	skb_put_data(skb, data, len);
 	rmnet_coal_fixup(skb, flow, 0, 0, true, true);
-	skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
+	if (flow->protocol == IPPROTO_UDP)
+		skb_shinfo(skb)->gso_type = SKB_GSO_UDP_L4;
+	else
+		skb_shinfo(skb)->gso_type = flow->ipv6 ? SKB_GSO_TCPV6 : SKB_GSO_TCPV4;
 	skb_shinfo(skb)->gso_size = gso_size;
 	skb_shinfo(skb)->gso_segs = gso_segs;
 	return skb;
@@ -209,12 +214,12 @@ int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list)
 		return -EINVAL;
 
 	/* A single NLO describes equal-sized segments with a common header. */
-	if (num_nlos == 1 && payload_len && flow.protocol == IPPROTO_TCP &&
+	if (num_nlos == 1 && payload_len && !flow.udp_zero_csum &&
 	    (coal->nlo_info & MAPV5_COAL_CSUM_VALID) &&
 	    !coal->nlo[0].csum_error_bitmap &&
 	    (READ_ONCE(skb->dev->features) & NETIF_F_GRO_HW)) {
-		packet = rmnet_coal_tcp_gso(skb->dev, &flow, data, len,
-					   payload_len / num_packets, num_packets);
+		packet = rmnet_coal_gso(skb->dev, &flow, data, len,
+				       payload_len / num_packets, num_packets);
 		if (packet) {
 			__skb_queue_tail(list, packet);
 			return 0;
