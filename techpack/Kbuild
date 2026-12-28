@@ -3,3 +3,4 @@
 obj-y += camera/
 obj-y += display/
 obj-y += video/
+obj-$(CONFIG_QCOM_IPA) += dataipa/

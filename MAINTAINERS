@@ -22147,7 +22147,7 @@ QCOM IPA DRIVER
 M:	Alex Elder <elder@kernel.org>
 L:	netdev@vger.kernel.org
 S:	Maintained
-F:	drivers/net/ipa/
+F:	techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/
 
 QEMU MACHINE EMULATOR AND VIRTUALIZER SUPPORT
 M:	"Michael S. Tsirkin" <mst@redhat.com>
