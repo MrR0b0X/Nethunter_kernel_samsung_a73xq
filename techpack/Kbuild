@@ -5,3 +5,4 @@ obj-y += display/
 obj-y += video/
 obj-$(CONFIG_QCOM_IPA) += dataipa/
 obj-$(CONFIG_RMNET) += datarmnet/
+obj-$(CONFIG_RMNET_SHS) += datarmnet-ext/

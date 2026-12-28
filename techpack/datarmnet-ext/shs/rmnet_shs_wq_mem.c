@@ -26,224 +26,86 @@ DATARMNETe4d15b9332];struct list_head DATARMNET6c23f11e81=LIST_HEAD_INIT(
 DATARMNET6c23f11e81);struct list_head DATARMNETf91b305f4e=LIST_HEAD_INIT(
 DATARMNETf91b305f4e);struct list_head DATARMNETe46ae760db=LIST_HEAD_INIT(
 DATARMNETe46ae760db);struct list_head DATARMNET3208cd0982=LIST_HEAD_INIT(
-DATARMNET3208cd0982);struct DATARMNETa41d4c4a12*DATARMNET410036d5ac;struct 
+DATARMNET3208cd0982);struct DATARMNETa41d4c4a12*DATARMNET410036d5ac;struct
 DATARMNETa41d4c4a12*DATARMNET19c47a9f3a;struct DATARMNETa41d4c4a12*
-DATARMNET22e796eff3;struct DATARMNETa41d4c4a12*DATARMNET9b8000d2a7;struct 
-DATARMNETa41d4c4a12*DATARMNET67d31dc40a;static void DATARMNET6069bf201a(struct 
-vm_area_struct*vma){return;}static void DATARMNET0f6b7f3f93(struct 
-vm_area_struct*vma){return;}static vm_fault_t DATARMNET9efe8a3d18(struct 
-vm_fault*DATARMNETca901b4e1f){struct page*page=NULL;struct DATARMNETa41d4c4a12*
-DATARMNET54338da2ff;DATARMNET6bf538fa23();if(DATARMNET410036d5ac){
-DATARMNET54338da2ff=(struct DATARMNETa41d4c4a12*)DATARMNETca901b4e1f->vma->
-vm_private_data;if(DATARMNET54338da2ff->data){page=virt_to_page(
-DATARMNET54338da2ff->data);get_page(page);DATARMNETca901b4e1f->page=page;}else{
-DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}}else{DATARMNETaea4c85748();
-return VM_FAULT_SIGSEGV;}DATARMNETaea4c85748();return(0xd2d+202-0xdf7);}static 
-vm_fault_t DATARMNETd005aa7157(struct vm_fault*DATARMNETca901b4e1f){struct page*
-page=NULL;struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;DATARMNET6bf538fa23();
-if(DATARMNET19c47a9f3a){DATARMNET54338da2ff=(struct DATARMNETa41d4c4a12*)
-DATARMNETca901b4e1f->vma->vm_private_data;if(DATARMNET54338da2ff->data){page=
-virt_to_page(DATARMNET54338da2ff->data);get_page(page);DATARMNETca901b4e1f->page
-=page;}else{DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}}else{
-DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}DATARMNETaea4c85748();return
-(0xd2d+202-0xdf7);}static vm_fault_t DATARMNETb3a7180954(struct vm_fault*
-DATARMNETca901b4e1f){struct page*page=NULL;struct DATARMNETa41d4c4a12*
-DATARMNET54338da2ff;DATARMNET6bf538fa23();if(DATARMNET22e796eff3){
-DATARMNET54338da2ff=(struct DATARMNETa41d4c4a12*)DATARMNETca901b4e1f->vma->
-vm_private_data;if(DATARMNET54338da2ff->data){page=virt_to_page(
-DATARMNET54338da2ff->data);get_page(page);DATARMNETca901b4e1f->page=page;}else{
-DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}}else{DATARMNETaea4c85748();
-return VM_FAULT_SIGSEGV;}DATARMNETaea4c85748();return(0xd2d+202-0xdf7);}static 
-vm_fault_t DATARMNETe35719979c(struct vm_fault*DATARMNETca901b4e1f){struct page*
-page=NULL;struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;DATARMNET6bf538fa23();
-if(DATARMNET9b8000d2a7){DATARMNET54338da2ff=(struct DATARMNETa41d4c4a12*)
-DATARMNETca901b4e1f->vma->vm_private_data;if(DATARMNET54338da2ff->data){page=
-virt_to_page(DATARMNET54338da2ff->data);get_page(page);DATARMNETca901b4e1f->page
-=page;}else{DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}}else{
-DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}DATARMNETaea4c85748();return
-(0xd2d+202-0xdf7);}static vm_fault_t DATARMNETe421c4e1db(struct vm_fault*
-DATARMNETca901b4e1f){struct page*page=NULL;struct DATARMNETa41d4c4a12*
-DATARMNET54338da2ff;DATARMNET6bf538fa23();if(DATARMNET67d31dc40a){
-DATARMNET54338da2ff=(struct DATARMNETa41d4c4a12*)DATARMNETca901b4e1f->vma->
-vm_private_data;if(DATARMNET54338da2ff->data){page=virt_to_page(
-DATARMNET54338da2ff->data);get_page(page);DATARMNETca901b4e1f->page=page;}else{
-DATARMNETaea4c85748();return VM_FAULT_SIGSEGV;}}else{DATARMNETaea4c85748();
-return VM_FAULT_SIGSEGV;}DATARMNETaea4c85748();return(0xd2d+202-0xdf7);}static 
-const struct vm_operations_struct DATARMNETfa4e968e7d={.close=
-DATARMNET0f6b7f3f93,.open=DATARMNET6069bf201a,.fault=DATARMNET9efe8a3d18,};
-static const struct vm_operations_struct DATARMNETe9c0626068={.close=
-DATARMNET0f6b7f3f93,.open=DATARMNET6069bf201a,.fault=DATARMNETd005aa7157,};
-static const struct vm_operations_struct DATARMNET9a89317a86={.close=
-DATARMNET0f6b7f3f93,.open=DATARMNET6069bf201a,.fault=DATARMNETb3a7180954,};
-static const struct vm_operations_struct DATARMNET5462c2ce60={.close=
-DATARMNET0f6b7f3f93,.open=DATARMNET6069bf201a,.fault=DATARMNETe35719979c,};
-static const struct vm_operations_struct DATARMNET41944cc550={.close=
-DATARMNET0f6b7f3f93,.open=DATARMNET6069bf201a,.fault=DATARMNETe421c4e1db,};
-static int DATARMNET54418f934d(struct file*DATARMNET3cc114dce0,struct 
-vm_area_struct*vma){vma->vm_ops=&DATARMNETfa4e968e7d;vma->vm_flags|=
-VM_DONTEXPAND|VM_DONTDUMP;vma->vm_private_data=DATARMNET3cc114dce0->private_data
-;return(0xd2d+202-0xdf7);}static int DATARMNETc55748448d(struct file*
-DATARMNET3cc114dce0,struct vm_area_struct*vma){vma->vm_ops=&DATARMNETe9c0626068;
-vma->vm_flags|=VM_DONTEXPAND|VM_DONTDUMP;vma->vm_private_data=
-DATARMNET3cc114dce0->private_data;return(0xd2d+202-0xdf7);}static int 
-DATARMNET43c6d751a2(struct file*DATARMNET3cc114dce0,struct vm_area_struct*vma){
-vma->vm_ops=&DATARMNET9a89317a86;vma->vm_flags|=VM_DONTEXPAND|VM_DONTDUMP;vma->
-vm_private_data=DATARMNET3cc114dce0->private_data;return(0xd2d+202-0xdf7);}
-static int DATARMNET7cc042bdf3(struct file*DATARMNET3cc114dce0,struct 
-vm_area_struct*vma){vma->vm_ops=&DATARMNET5462c2ce60;vma->vm_flags|=
-VM_DONTEXPAND|VM_DONTDUMP;vma->vm_private_data=DATARMNET3cc114dce0->private_data
-;return(0xd2d+202-0xdf7);}static int DATARMNET444e2eb654(struct file*
-DATARMNET3cc114dce0,struct vm_area_struct*vma){vma->vm_ops=&DATARMNET41944cc550;
-vma->vm_flags|=VM_DONTEXPAND|VM_DONTDUMP;vma->vm_private_data=
-DATARMNET3cc114dce0->private_data;return(0xd2d+202-0xdf7);}static int 
-DATARMNET33a80d3bf7(struct inode*inode,struct file*DATARMNET3cc114dce0){struct 
-DATARMNETa41d4c4a12*DATARMNET54338da2ff;rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(!DATARMNET410036d5ac){DATARMNET54338da2ff=kzalloc(
-sizeof(struct DATARMNETa41d4c4a12),GFP_ATOMIC);if(!DATARMNET54338da2ff)goto 
-DATARMNET1d7e728ddf;DATARMNET54338da2ff->data=(char*)get_zeroed_page(GFP_ATOMIC)
-;if(!DATARMNET54338da2ff->data){kfree(DATARMNET54338da2ff);goto 
-DATARMNET1d7e728ddf;}DATARMNET410036d5ac=DATARMNET54338da2ff;refcount_set(&
-DATARMNET410036d5ac->refcnt,(0xd26+209-0xdf6));rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x76\x69\x72\x74\x5f\x74\x6f\x5f\x70\x68\x79\x73\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x63\x61\x70\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET54338da2ff),(unsigned long 
-long)virt_to_phys((void*)DATARMNET410036d5ac));}else{refcount_inc(&
-DATARMNET410036d5ac->refcnt);}DATARMNET3cc114dce0->private_data=
-DATARMNET410036d5ac;DATARMNETaea4c85748();rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x4f\x4b" "\n"
-);return(0xd2d+202-0xdf7);DATARMNET1d7e728ddf:DATARMNETaea4c85748();rm_err(
-"\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x46\x41\x49\x4c\x45\x44" "\n"
-);return-ENOMEM;}static int DATARMNET0935e3beb9(struct inode*inode,struct file*
-DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;rm_err(
-"\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x67\x5f\x66\x6c\x6f\x77\x73\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(!DATARMNET19c47a9f3a){DATARMNET54338da2ff=kzalloc(
-sizeof(struct DATARMNETa41d4c4a12),GFP_ATOMIC);if(!DATARMNET54338da2ff)goto 
-DATARMNET1d7e728ddf;DATARMNET54338da2ff->data=(char*)get_zeroed_page(GFP_ATOMIC)
-;if(!DATARMNET54338da2ff->data){kfree(DATARMNET54338da2ff);goto 
-DATARMNET1d7e728ddf;}DATARMNET19c47a9f3a=DATARMNET54338da2ff;refcount_set(&
-DATARMNET19c47a9f3a->refcnt,(0xd26+209-0xdf6));rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x76\x69\x72\x74\x5f\x74\x6f\x5f\x70\x68\x79\x73\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x67\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET54338da2ff),(unsigned long 
-long)virt_to_phys((void*)DATARMNET19c47a9f3a));}else{refcount_inc(&
-DATARMNET19c47a9f3a->refcnt);}DATARMNET3cc114dce0->private_data=
-DATARMNET19c47a9f3a;DATARMNETaea4c85748();return(0xd2d+202-0xdf7);
-DATARMNET1d7e728ddf:DATARMNETaea4c85748();rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x46\x41\x49\x4c\x45\x44" "\n"
-);return-ENOMEM;}static int DATARMNETfbd34e70a2(struct inode*inode,struct file*
-DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;rm_err(
-"\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x73\x73\x5f\x66\x6c\x6f\x77\x73\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(!DATARMNET22e796eff3){DATARMNET54338da2ff=kzalloc(
-sizeof(struct DATARMNETa41d4c4a12),GFP_ATOMIC);if(!DATARMNET54338da2ff)goto 
-DATARMNET1d7e728ddf;DATARMNET54338da2ff->data=(char*)get_zeroed_page(GFP_ATOMIC)
-;if(!DATARMNET54338da2ff->data){kfree(DATARMNET54338da2ff);goto 
-DATARMNET1d7e728ddf;}DATARMNET22e796eff3=DATARMNET54338da2ff;refcount_set(&
-DATARMNET22e796eff3->refcnt,(0xd26+209-0xdf6));rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x76\x69\x72\x74\x5f\x74\x6f\x5f\x70\x68\x79\x73\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x73\x73\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET54338da2ff),(unsigned long 
-long)virt_to_phys((void*)DATARMNET22e796eff3));}else{refcount_inc(&
-DATARMNET22e796eff3->refcnt);}DATARMNET3cc114dce0->private_data=
-DATARMNET22e796eff3;DATARMNETaea4c85748();return(0xd2d+202-0xdf7);
-DATARMNET1d7e728ddf:DATARMNETaea4c85748();rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x46\x41\x49\x4c\x45\x44" "\n"
-);return-ENOMEM;}static int DATARMNET57bcb932f3(struct inode*inode,struct file*
-DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;rm_err(
-"\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x66\x66\x6c\x6f\x77\x73\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(!DATARMNET9b8000d2a7){DATARMNET54338da2ff=kzalloc(
-sizeof(struct DATARMNETa41d4c4a12),GFP_ATOMIC);if(!DATARMNET54338da2ff)goto 
-DATARMNET1d7e728ddf;DATARMNET54338da2ff->data=(char*)get_zeroed_page(GFP_ATOMIC)
-;if(!DATARMNET54338da2ff->data){kfree(DATARMNET54338da2ff);goto 
-DATARMNET1d7e728ddf;}DATARMNET9b8000d2a7=DATARMNET54338da2ff;refcount_set(&
-DATARMNET9b8000d2a7->refcnt,(0xd26+209-0xdf6));rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x76\x69\x72\x74\x5f\x74\x6f\x5f\x70\x68\x79\x73\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x66\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET54338da2ff),(unsigned long 
-long)virt_to_phys((void*)DATARMNET9b8000d2a7));}else{refcount_inc(&
-DATARMNET9b8000d2a7->refcnt);}DATARMNET3cc114dce0->private_data=
-DATARMNET9b8000d2a7;DATARMNETaea4c85748();return(0xd2d+202-0xdf7);
-DATARMNET1d7e728ddf:DATARMNETaea4c85748();rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x2d\x20\x46\x41\x49\x4c\x45\x44" "\n"
-);return-ENOMEM;}static int DATARMNETb9d10d8cc0(struct inode*inode,struct file*
-DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;rm_err(
-"\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x6f\x70\x65\x6e\x20\x6e\x65\x74\x64\x65\x76\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(!DATARMNET67d31dc40a){DATARMNET54338da2ff=kzalloc(
-sizeof(struct DATARMNETa41d4c4a12),GFP_ATOMIC);if(!DATARMNET54338da2ff)goto 
-DATARMNET1d7e728ddf;DATARMNET54338da2ff->data=(char*)get_zeroed_page(GFP_ATOMIC)
-;if(!DATARMNET54338da2ff->data){kfree(DATARMNET54338da2ff);goto 
-DATARMNET1d7e728ddf;}DATARMNET67d31dc40a=DATARMNET54338da2ff;refcount_set(&
-DATARMNET67d31dc40a->refcnt,(0xd26+209-0xdf6));rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x76\x69\x72\x74\x5f\x74\x6f\x5f\x70\x68\x79\x73\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x6e\x65\x74\x64\x65\x76\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET54338da2ff),(unsigned long 
-long)virt_to_phys((void*)DATARMNET67d31dc40a));}else{refcount_inc(&
-DATARMNET67d31dc40a->refcnt);}DATARMNET3cc114dce0->private_data=
-DATARMNET67d31dc40a;DATARMNETaea4c85748();return(0xd2d+202-0xdf7);
-DATARMNET1d7e728ddf:DATARMNETaea4c85748();return-ENOMEM;}static ssize_t 
-DATARMNETaf2aa1d70f(struct file*DATARMNET3cc114dce0,char __user*buf,size_t len,
-loff_t*DATARMNET6396f657b3){return DATARMNET29d29f44cf;}static ssize_t 
-DATARMNET4761dcd3fd(struct file*DATARMNET3cc114dce0,const char __user*buf,size_t
- len,loff_t*DATARMNET6396f657b3){return len;}static int DATARMNETcfbc4f0c39(
-struct inode*inode,struct file*DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*
-DATARMNET54338da2ff;rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x72\x65\x6c\x65\x61\x73\x65\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(DATARMNET410036d5ac){DATARMNET54338da2ff=
-DATARMNET3cc114dce0->private_data;if(refcount_read(&DATARMNET54338da2ff->refcnt)
-<=(0xd26+209-0xdf6)){free_page((unsigned long)DATARMNET54338da2ff->data);kfree(
-DATARMNET54338da2ff);DATARMNET410036d5ac=NULL;DATARMNET3cc114dce0->private_data=
-NULL;}else{refcount_dec(&DATARMNET54338da2ff->refcnt);}}DATARMNETaea4c85748();
-return(0xd2d+202-0xdf7);}static int DATARMNET2a9f67714f(struct inode*inode,
-struct file*DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;
-rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x72\x65\x6c\x65\x61\x73\x65\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(DATARMNET19c47a9f3a){DATARMNET54338da2ff=
-DATARMNET3cc114dce0->private_data;if(refcount_read(&DATARMNET54338da2ff->refcnt)
-<=(0xd26+209-0xdf6)){free_page((unsigned long)DATARMNET54338da2ff->data);kfree(
-DATARMNET54338da2ff);DATARMNET19c47a9f3a=NULL;DATARMNET3cc114dce0->private_data=
-NULL;}else{refcount_dec(&DATARMNET54338da2ff->refcnt);}}DATARMNETaea4c85748();
-return(0xd2d+202-0xdf7);}static int DATARMNET968bc5b80d(struct inode*inode,
-struct file*DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;
-rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x72\x65\x6c\x65\x61\x73\x65\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(DATARMNET22e796eff3){DATARMNET54338da2ff=
-DATARMNET3cc114dce0->private_data;if(refcount_read(&DATARMNET54338da2ff->refcnt)
-<=(0xd26+209-0xdf6)){free_page((unsigned long)DATARMNET54338da2ff->data);kfree(
-DATARMNET54338da2ff);DATARMNET22e796eff3=NULL;DATARMNET3cc114dce0->private_data=
-NULL;}else{refcount_dec(&DATARMNET54338da2ff->refcnt);}}DATARMNETaea4c85748();
-return(0xd2d+202-0xdf7);}static int DATARMNET59b415aded(struct inode*inode,
-struct file*DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;
-rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x72\x65\x6c\x65\x61\x73\x65\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(DATARMNET9b8000d2a7){DATARMNET54338da2ff=
-DATARMNET3cc114dce0->private_data;if(refcount_read(&DATARMNET54338da2ff->refcnt)
-<=(0xd26+209-0xdf6)){free_page((unsigned long)DATARMNET54338da2ff->data);kfree(
-DATARMNET54338da2ff);DATARMNET9b8000d2a7=NULL;DATARMNET3cc114dce0->private_data=
-NULL;}else{refcount_dec(&DATARMNET54338da2ff->refcnt);}}DATARMNETaea4c85748();
-return(0xd2d+202-0xdf7);}static int DATARMNET18464ea5e3(struct inode*inode,
-struct file*DATARMNET3cc114dce0){struct DATARMNETa41d4c4a12*DATARMNET54338da2ff;
-rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x72\x65\x6c\x65\x61\x73\x65\x20\x6e\x65\x74\x64\x65\x76\x20\x2d\x20\x65\x6e\x74\x72\x79" "\n"
-);DATARMNET6bf538fa23();if(DATARMNET67d31dc40a){DATARMNET54338da2ff=
-DATARMNET3cc114dce0->private_data;if(refcount_read(&DATARMNET54338da2ff->refcnt)
-<=(0xd26+209-0xdf6)){free_page((unsigned long)DATARMNET54338da2ff->data);kfree(
-DATARMNET54338da2ff);DATARMNET67d31dc40a=NULL;DATARMNET3cc114dce0->private_data=
-NULL;}else{refcount_dec(&DATARMNET54338da2ff->refcnt);}}DATARMNETaea4c85748();
-return(0xd2d+202-0xdf7);}static const struct file_operations DATARMNET668485bd14
-={.owner=THIS_MODULE,.mmap=DATARMNET54418f934d,.open=DATARMNET33a80d3bf7,.
-release=DATARMNETcfbc4f0c39,.read=DATARMNETaf2aa1d70f,.write=DATARMNET4761dcd3fd
-,};static const struct file_operations DATARMNETe84fbaa6af={.owner=THIS_MODULE,.
-mmap=DATARMNETc55748448d,.open=DATARMNET0935e3beb9,.release=DATARMNET2a9f67714f,
-.read=DATARMNETaf2aa1d70f,.write=DATARMNET4761dcd3fd,};static const struct 
-file_operations DATARMNET8fe5f892a8={.owner=THIS_MODULE,.mmap=
-DATARMNET43c6d751a2,.open=DATARMNETfbd34e70a2,.release=DATARMNET968bc5b80d,.read
-=DATARMNETaf2aa1d70f,.write=DATARMNET4761dcd3fd,};static const struct 
-file_operations DATARMNET0104d40d4b={.owner=THIS_MODULE,.mmap=
-DATARMNET7cc042bdf3,.open=DATARMNET57bcb932f3,.release=DATARMNET59b415aded,.read
-=DATARMNETaf2aa1d70f,.write=DATARMNET4761dcd3fd,};static const struct 
-file_operations DATARMNET6eb63d9ad0={.owner=THIS_MODULE,.mmap=
-DATARMNET444e2eb654,.open=DATARMNETb9d10d8cc0,.release=DATARMNET18464ea5e3,.read
-=DATARMNETaf2aa1d70f,.write=DATARMNET4761dcd3fd,};void DATARMNET28a80d526e(
+DATARMNET22e796eff3;struct DATARMNETa41d4c4a12*DATARMNET9b8000d2a7;struct
+DATARMNETa41d4c4a12*DATARMNET67d31dc40a;
+static_assert(sizeof(DATARMNET22b4032799) + sizeof(u16) <= PAGE_SIZE);
+static_assert(sizeof(DATARMNETb0d78d576f) + sizeof(u16) <= PAGE_SIZE);
+static_assert(sizeof(DATARMNET3d25ff4ef4) + sizeof(u16) <= PAGE_SIZE);
+static_assert(sizeof(DATARMNETf46265286b) + sizeof(u16) <= PAGE_SIZE);
+static_assert(sizeof(DATARMNET63c47f3c37) + sizeof(u16) <= PAGE_SIZE);
+
+static int rmnet_shs_mem_open(struct inode *inode, struct file *file)
+{
+	struct DATARMNETa41d4c4a12 **slot = pde_data(inode);
+	struct DATARMNETa41d4c4a12 *map;
+
+	DATARMNET6bf538fa23();
+	map = *slot;
+	if (map) {
+		refcount_inc(&map->refcnt);
+		goto set_file;
+	}
+
+	map = kzalloc(sizeof(*map), GFP_ATOMIC);
+	if (!map)
+		goto no_memory;
+	map->data = (char *)get_zeroed_page(GFP_ATOMIC);
+	if (!map->data) {
+		kfree(map);
+		goto no_memory;
+	}
+	refcount_set(&map->refcnt, 1);
+	*slot = map;
+
+set_file:
+	file->private_data = map;
+	DATARMNETaea4c85748();
+	return 0;
+
+no_memory:
+	DATARMNETaea4c85748();
+	return -ENOMEM;
+}
+
+static int rmnet_shs_mem_release(struct inode *inode, struct file *file)
+{
+	struct DATARMNETa41d4c4a12 **slot = pde_data(inode);
+	struct DATARMNETa41d4c4a12 *map = file->private_data;
+	bool last;
+
+	DATARMNET6bf538fa23();
+	last = refcount_dec_and_test(&map->refcnt);
+	if (last)
+		*slot = NULL;
+	DATARMNETaea4c85748();
+
+	if (last) {
+		free_page((unsigned long)map->data);
+		kfree(map);
+	}
+	return 0;
+}
+
+static int rmnet_shs_mem_mmap(struct file *file, struct vm_area_struct *vma)
+{
+	struct DATARMNETa41d4c4a12 *map = file->private_data;
+
+	if (vma->vm_pgoff || vma->vm_end - vma->vm_start != PAGE_SIZE)
+		return -EINVAL;
+	/* The VMA holds the page even when the modem and proc entry go away. */
+	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
+	return vm_insert_page(vma, vma->vm_start, virt_to_page(map->data));
+}
+
+static const struct proc_ops rmnet_shs_mem_ops = {
+	.proc_open = rmnet_shs_mem_open,
+	.proc_release = rmnet_shs_mem_release,
+	.proc_mmap = rmnet_shs_mem_mmap,
+};
+
+void DATARMNET28a80d526e(
 struct DATARMNET6c78e47d24*DATARMNETd2a694d52a,struct list_head*
 DATARMNETf0fb155a9c){struct DATARMNETa52c09a590*DATARMNET0f551e8a47;if(!
 DATARMNETd2a694d52a||!DATARMNETf0fb155a9c){DATARMNET68d84e7b98[
@@ -255,15 +117,15 @@ DATARMNET253a9fc708;DATARMNET0f551e8a47->DATARMNET42a992465f=DATARMNETd2a694d52a
 DATARMNET0f551e8a47->DATARMNET324c1a8f98=DATARMNETd2a694d52a->
 DATARMNET324c1a8f98;DATARMNET0f551e8a47->DATARMNETbb80fccd97=DATARMNETd2a694d52a
 ->DATARMNETbb80fccd97;list_add(&DATARMNET0f551e8a47->DATARMNET6f898987df,
-DATARMNETf0fb155a9c);}else{DATARMNET68d84e7b98[DATARMNET6533f70c87]++;}}void 
-DATARMNET3af54cd726(struct list_head*DATARMNETf0fb155a9c){struct 
+DATARMNETf0fb155a9c);}else{DATARMNET68d84e7b98[DATARMNET6533f70c87]++;}}void
+DATARMNET3af54cd726(struct list_head*DATARMNETf0fb155a9c){struct
 DATARMNETa52c09a590*DATARMNET0f551e8a47;struct list_head*DATARMNET7b34b7b5be,*
 next;if(!DATARMNETf0fb155a9c){DATARMNET68d84e7b98[DATARMNETac729c3d29]++;return;
 }list_for_each_safe(DATARMNET7b34b7b5be,next,DATARMNETf0fb155a9c){
 DATARMNET0f551e8a47=list_entry(DATARMNET7b34b7b5be,struct DATARMNETa52c09a590,
 DATARMNET6f898987df);list_del_init(&DATARMNET0f551e8a47->DATARMNET6f898987df);
 kfree(DATARMNET0f551e8a47);}}void DATARMNET24e4475345(struct DATARMNET6c78e47d24
-*DATARMNETd2a694d52a,struct list_head*DATARMNETb436c3f30b){struct 
+*DATARMNETd2a694d52a,struct list_head*DATARMNETb436c3f30b){struct
 DATARMNET09a412b1c6*DATARMNET4238158b2a;if(!DATARMNETd2a694d52a||!
 DATARMNETb436c3f30b){DATARMNET68d84e7b98[DATARMNETac729c3d29]++;return;}if(!
 DATARMNET362b15f941(DATARMNETd2a694d52a->DATARMNET7c894c2f8f)){
@@ -275,15 +137,15 @@ DATARMNET42a992465f=DATARMNETd2a694d52a->DATARMNET7c894c2f8f;DATARMNET4238158b2a
 DATARMNETd2a694d52a->DATARMNET324c1a8f98;list_add(&DATARMNET4238158b2a->
 DATARMNETd502c0412a,DATARMNETb436c3f30b);}else{DATARMNET68d84e7b98[
 DATARMNET6533f70c87]++;}}}void DATARMNETa1b141715b(struct list_head*
-DATARMNETb436c3f30b){struct DATARMNET09a412b1c6*DATARMNET4238158b2a;struct 
+DATARMNETb436c3f30b){struct DATARMNET09a412b1c6*DATARMNET4238158b2a;struct
 list_head*DATARMNET7b34b7b5be,*next;if(!DATARMNETb436c3f30b){DATARMNET68d84e7b98
 [DATARMNETac729c3d29]++;return;}list_for_each_safe(DATARMNET7b34b7b5be,next,
-DATARMNETb436c3f30b){DATARMNET4238158b2a=list_entry(DATARMNET7b34b7b5be,struct 
+DATARMNETb436c3f30b){DATARMNET4238158b2a=list_entry(DATARMNET7b34b7b5be,struct
 DATARMNET09a412b1c6,DATARMNETd502c0412a);list_del_init(&DATARMNET4238158b2a->
 DATARMNETd502c0412a);kfree(DATARMNET4238158b2a);}}void DATARMNETc6439e3d71(
 struct DATARMNETc8fdbf9c85*DATARMNET7bea4a06a6,struct DATARMNET228056d4b7*
-DATARMNETf632b170b1,struct list_head*DATARMNETe46ae760db){u64 
-DATARMNET264b01f4d5,DATARMNET53ce143c7e=(0xd2d+202-0xdf7);struct 
+DATARMNETf632b170b1,struct list_head*DATARMNETe46ae760db){u64
+DATARMNET264b01f4d5,DATARMNET53ce143c7e=(0xd2d+202-0xdf7);struct
 DATARMNET47a6995138*DATARMNETace28a2c7f;int flows=(0xd2d+202-0xdf7);if(!
 DATARMNETf632b170b1||!DATARMNETe46ae760db){DATARMNET68d84e7b98[
 DATARMNETac729c3d29]++;return;}flows=DATARMNET7bea4a06a6->DATARMNET73464778dc[
@@ -305,15 +167,15 @@ DATARMNET264b01f4d5){DATARMNETace28a2c7f->DATARMNET4da6031170=
 DATARMNET264b01f4d5-DATARMNETf632b170b1->DATARMNET253a9fc708;}else{
 DATARMNETace28a2c7f->DATARMNET4da6031170=(0xd2d+202-0xdf7);}DATARMNETace28a2c7f
 ->DATARMNET4df302dbd6=DATARMNETf632b170b1->DATARMNETbb80fccd97;list_add(&
-DATARMNETace28a2c7f->DATARMNET02523bfb57,DATARMNETe46ae760db);}void 
-DATARMNETb177316a15(struct list_head*DATARMNETe46ae760db){struct 
+DATARMNETace28a2c7f->DATARMNET02523bfb57,DATARMNETe46ae760db);}void
+DATARMNETb177316a15(struct list_head*DATARMNETe46ae760db){struct
 DATARMNET47a6995138*DATARMNETace28a2c7f;struct list_head*DATARMNET7b34b7b5be,*
 next;if(!DATARMNETe46ae760db){DATARMNET68d84e7b98[DATARMNETac729c3d29]++;return;
 }list_for_each_safe(DATARMNET7b34b7b5be,next,DATARMNETe46ae760db){
 DATARMNETace28a2c7f=list_entry(DATARMNET7b34b7b5be,struct DATARMNET47a6995138,
 DATARMNET02523bfb57);list_del_init(&DATARMNETace28a2c7f->DATARMNET02523bfb57);
 kfree(DATARMNETace28a2c7f);}}void DATARMNET6f4b0915d3(struct DATARMNET6c78e47d24
-*DATARMNETd2a694d52a,struct list_head*DATARMNET3208cd0982){struct 
+*DATARMNETd2a694d52a,struct list_head*DATARMNET3208cd0982){struct
 DATARMNET13c47d154e*DATARMNETf02b2a5be7;if(!DATARMNETd2a694d52a||!
 DATARMNET3208cd0982){DATARMNET68d84e7b98[DATARMNETac729c3d29]++;return;}
 DATARMNETf02b2a5be7=kzalloc(sizeof(*DATARMNETf02b2a5be7),GFP_ATOMIC);if(
@@ -334,8 +196,8 @@ DATARMNET63b1a086d5->ip_hdr,sizeof(DATARMNETf02b2a5be7->ip_hdr));memcpy(&
 DATARMNETf02b2a5be7->DATARMNETe33b41dad9,&DATARMNETd2a694d52a->
 DATARMNET63b1a086d5->DATARMNETe33b41dad9,sizeof(DATARMNETf02b2a5be7->
 DATARMNETe33b41dad9));list_add(&DATARMNETf02b2a5be7->DATARMNETec0e3cb8f0,
-DATARMNET3208cd0982);}else{DATARMNET68d84e7b98[DATARMNET6533f70c87]++;}}void 
-DATARMNETcc489fbbad(struct list_head*DATARMNET3208cd0982){struct 
+DATARMNET3208cd0982);}else{DATARMNET68d84e7b98[DATARMNET6533f70c87]++;}}void
+DATARMNETcc489fbbad(struct list_head*DATARMNET3208cd0982){struct
 DATARMNET13c47d154e*DATARMNETf02b2a5be7;struct list_head*DATARMNET7b34b7b5be,*
 next;if(!DATARMNET3208cd0982){DATARMNET68d84e7b98[DATARMNETac729c3d29]++;return;
 }list_for_each_safe(DATARMNET7b34b7b5be,next,DATARMNET3208cd0982){
@@ -358,10 +220,7 @@ DATARMNETace28a2c7f->DATARMNET4da6031170;DATARMNET63c47f3c37[idx].
 DATARMNET18b7a5b761=DATARMNETace28a2c7f->DATARMNET18b7a5b761;DATARMNET63c47f3c37
 [idx].DATARMNET4df302dbd6=DATARMNETace28a2c7f->DATARMNET4df302dbd6;
 DATARMNET63c47f3c37[idx].DATARMNET42a992465f=DATARMNETace28a2c7f->
-DATARMNET42a992465f;idx+=(0xd26+209-0xdf6);}rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x63\x61\x70\x5f\x64\x6d\x61\x5f\x70\x74\x72\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x61\x64\x64\x72\x20\x3d\x20\x30\x78\x25\x70\x4b" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET410036d5ac),
-DATARMNET410036d5ac);if(!DATARMNET410036d5ac){rm_err("\x25\x73",
+DATARMNET42a992465f;idx+=(0xd26+209-0xdf6);}if(!DATARMNET410036d5ac){rm_err("\x25\x73",
 "\x53\x48\x53\x5f\x57\x52\x49\x54\x45\x3a\x20\x63\x61\x70\x5f\x73\x68\x61\x72\x65\x64\x20\x69\x73\x20\x4e\x55\x4c\x4c"
 );return;}memcpy((char*)DATARMNET410036d5ac->data,(void*)&DATARMNET63c47f3c37[
 (0xd2d+202-0xdf7)],sizeof(DATARMNET63c47f3c37));}void DATARMNET0e273eab79(struct
@@ -381,10 +240,7 @@ DATARMNET4238158b2a->DATARMNET42a992465f);DATARMNETcde08f6e7d+=(0xd26+209-0xdf6)
 DATARMNET42a992465f;DATARMNET22b4032799[idx].hash=DATARMNET4238158b2a->hash;
 DATARMNET22b4032799[idx].DATARMNET253a9fc708=DATARMNET4238158b2a->
 DATARMNET253a9fc708;DATARMNET22b4032799[idx].DATARMNET324c1a8f98=
-DATARMNET4238158b2a->DATARMNET324c1a8f98;idx+=(0xd26+209-0xdf6);}rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x67\x66\x6c\x6f\x77\x5f\x64\x6d\x61\x5f\x70\x74\x72\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x61\x64\x64\x72\x20\x3d\x20\x30\x78\x25\x70\x4b" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET19c47a9f3a),
-DATARMNET19c47a9f3a);if(!DATARMNET19c47a9f3a){rm_err("\x25\x73",
+DATARMNET4238158b2a->DATARMNET324c1a8f98;idx+=(0xd26+209-0xdf6);}if(!DATARMNET19c47a9f3a){rm_err("\x25\x73",
 "\x53\x48\x53\x5f\x57\x52\x49\x54\x45\x3a\x20\x67\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x69\x73\x20\x4e\x55\x4c\x4c"
 );return;}rm_err(
 "\x53\x48\x53\x5f\x53\x47\x4f\x4c\x44\x3a\x20\x6e\x75\x6d\x20\x67\x6f\x6c\x64\x20\x66\x6c\x6f\x77\x73\x20\x3d\x20\x25\x75" "\n"
@@ -409,10 +265,7 @@ DATARMNETb0d78d576f[idx].DATARMNET253a9fc708=DATARMNET0f551e8a47->
 DATARMNET253a9fc708;DATARMNETb0d78d576f[idx].DATARMNET324c1a8f98=
 DATARMNET0f551e8a47->DATARMNET324c1a8f98;DATARMNETb0d78d576f[idx].
 DATARMNETbb80fccd97=DATARMNET0f551e8a47->DATARMNETbb80fccd97;idx+=
-(0xd26+209-0xdf6);}rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x73\x73\x66\x6c\x6f\x77\x5f\x64\x6d\x61\x5f\x70\x74\x72\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x61\x64\x64\x72\x20\x3d\x20\x30\x78\x25\x70\x4b" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET22e796eff3),
-DATARMNET22e796eff3);if(!DATARMNET22e796eff3){rm_err("\x25\x73",
+(0xd26+209-0xdf6);}if(!DATARMNET22e796eff3){rm_err("\x25\x73",
 "\x53\x48\x53\x5f\x57\x52\x49\x54\x45\x3a\x20\x73\x73\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x69\x73\x20\x4e\x55\x4c\x4c"
 );return;}rm_err(
 "\x53\x48\x53\x5f\x53\x4c\x4f\x57\x3a\x20\x6e\x75\x6d\x20\x73\x73\x20\x66\x6c\x6f\x77\x73\x20\x3d\x20\x25\x75" "\n"
@@ -443,10 +296,7 @@ DATARMNET3d25ff4ef4[idx].DATARMNETbb80fccd97=DATARMNETf02b2a5be7->
 DATARMNETbb80fccd97;DATARMNET3d25ff4ef4[idx].trans_proto=DATARMNETf02b2a5be7->
 trans_proto;DATARMNET3d25ff4ef4[idx].mux_id=DATARMNETf02b2a5be7->mux_id;
 DATARMNET3d25ff4ef4[idx].DATARMNET95266642d1=DATARMNETf02b2a5be7->
-DATARMNET95266642d1;idx+=(0xd26+209-0xdf6);}rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x66\x66\x6c\x6f\x77\x5f\x64\x6d\x61\x5f\x70\x74\x72\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x61\x64\x64\x72\x20\x3d\x20\x30\x78\x25\x70\x4b" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET9b8000d2a7),
-DATARMNET9b8000d2a7);if(!DATARMNET9b8000d2a7){rm_err("\x25\x73",
+DATARMNET95266642d1;idx+=(0xd26+209-0xdf6);}if(!DATARMNET9b8000d2a7){rm_err("\x25\x73",
 "\x53\x48\x53\x5f\x57\x52\x49\x54\x45\x3a\x20\x66\x66\x6c\x6f\x77\x5f\x73\x68\x61\x72\x65\x64\x20\x69\x73\x20\x4e\x55\x4c\x4c"
 );return;}rm_err(
 "\x53\x48\x53\x5f\x53\x4c\x4f\x57\x3a\x20\x6e\x75\x6d\x20\x66\x66\x6c\x6f\x77\x73\x20\x3d\x20\x25\x75" "\n"
@@ -472,50 +322,60 @@ rm_err(
 "\x53\x48\x53\x5f\x4e\x45\x54\x44\x45\x56\x3a\x20\x65\x70\x20\x25\x75\x20\x68\x61\x73\x20\x6d\x75\x78\x5f\x69\x64\x20\x3d\x20\x25\x75\x20" "\n"
 ,count,priv->mux_id);rm_err(
 "\x53\x48\x53\x5f\x4e\x45\x54\x44\x45\x56\x3a\x20\x65\x70\x20\x25\x75\x20\x68\x61\x73\x20\x69\x70\x5f\x6d\x69\x73\x73\x20\x3d\x20\x25\x6c\x75\x20" "\n"
-,count,priv->stats.coal.close.ip_miss);rm_err(
+,count,atomic64_read(&priv->coal.ip_miss));rm_err(
 "\x53\x48\x53\x5f\x4e\x45\x54\x44\x45\x56\x3a\x20\x65\x70\x20\x25\x75\x20\x68\x61\x73\x20\x63\x6f\x61\x6c\x5f\x72\x78\x5f\x70\x6b\x74\x73\x20\x3d\x20\x25\x6c\x75\x20" "\n"
-,count,priv->stats.coal.coal_pkts);rm_err(
+,count,atomic64_read(&priv->coal.coal_pkts));rm_err(
 "\x53\x48\x53\x5f\x4e\x45\x54\x44\x45\x56\x3a\x20\x65\x70\x20\x25\x75\x20\x68\x61\x73\x20\x75\x64\x70\x5f\x72\x78\x5f\x62\x70\x73\x20\x3d\x20\x25\x6c\x75\x20" "\n"
 ,count,ep->DATARMNET257fc4b2d4);rm_err(
 "\x53\x48\x53\x5f\x4e\x45\x54\x44\x45\x56\x3a\x20\x65\x70\x20\x25\x75\x20\x68\x61\x73\x20\x74\x63\x70\x5f\x72\x78\x5f\x62\x70\x73\x20\x3d\x20\x25\x6c\x75\x20" "\n"
 ,count,ep->DATARMNET4eb77c78e6);DATARMNETf46265286b[idx].DATARMNET77de6e34f2=
-priv->stats.coal.close.ip_miss;DATARMNETf46265286b[idx].hw_evict=priv->stats.
-coal.close.hw_evict;DATARMNETf46265286b[idx].coal_tcp=priv->stats.coal.coal_tcp;
-DATARMNETf46265286b[idx].coal_tcp_bytes=priv->stats.coal.coal_tcp_bytes;
-DATARMNETf46265286b[idx].coal_udp=priv->stats.coal.coal_udp;DATARMNETf46265286b[
-idx].coal_udp_bytes=priv->stats.coal.coal_udp_bytes;DATARMNETf46265286b[idx].
-mux_id=priv->mux_id;strlcpy(DATARMNETf46265286b[idx].name,ep->ep->name,sizeof(
+atomic64_read(&priv->coal.ip_miss);DATARMNETf46265286b[idx].hw_evict=atomic64_read(&priv->coal.hw_evict);DATARMNETf46265286b[idx].coal_tcp=atomic64_read(&priv->coal.coal_tcp);
+DATARMNETf46265286b[idx].coal_tcp_bytes=atomic64_read(&priv->coal.coal_tcp_bytes);
+DATARMNETf46265286b[idx].coal_udp=atomic64_read(&priv->coal.coal_udp);DATARMNETf46265286b[
+idx].coal_udp_bytes=atomic64_read(&priv->coal.coal_udp_bytes);DATARMNETf46265286b[idx].
+mux_id=priv->mux_id;strscpy(DATARMNETf46265286b[idx].name,ep->ep->name,sizeof(
 DATARMNETf46265286b[idx].name));DATARMNETf46265286b[idx].DATARMNET870c3dafcb=
-priv->stats.coal.coal_pkts;DATARMNETf46265286b[idx].DATARMNET4eb77c78e6=ep->
+atomic64_read(&priv->coal.coal_pkts);DATARMNETf46265286b[idx].DATARMNET4eb77c78e6=ep->
 DATARMNET4eb77c78e6;DATARMNETf46265286b[idx].DATARMNET257fc4b2d4=ep->
-DATARMNET257fc4b2d4;idx+=(0xd26+209-0xdf6);}rm_err(
-"\x53\x48\x53\x5f\x4d\x45\x4d\x3a\x20\x6e\x65\x74\x64\x65\x76\x5f\x73\x68\x61\x72\x65\x64\x20\x3d\x20\x30\x78\x25\x6c\x6c\x78\x20\x61\x64\x64\x72\x20\x3d\x20\x30\x78\x25\x70\x4b" "\n"
-,(unsigned long long)virt_to_phys((void*)DATARMNET67d31dc40a),
-DATARMNET67d31dc40a);if(!DATARMNET67d31dc40a){rm_err("\x25\x73",
+DATARMNET257fc4b2d4;idx+=(0xd26+209-0xdf6);}if(!DATARMNET67d31dc40a){rm_err("\x25\x73",
 "\x53\x48\x53\x5f\x57\x52\x49\x54\x45\x3a\x20\x6e\x65\x74\x64\x65\x76\x5f\x73\x68\x61\x72\x65\x64\x20\x69\x73\x20\x4e\x55\x4c\x4c"
 );return;}memcpy(((char*)DATARMNET67d31dc40a->data),&idx,sizeof(idx));memcpy(((
 char*)DATARMNET67d31dc40a->data+sizeof(uint16_t)),(void*)&DATARMNETf46265286b[
-(0xd2d+202-0xdf7)],sizeof(DATARMNETf46265286b));}void DATARMNETf5f83b943f(void){
-kuid_t DATARMNETdaca088404;kgid_t DATARMNET254aa091f2;DATARMNETe4c5563cdb=
-proc_mkdir("\x73\x68\x73",NULL);if(!DATARMNETe4c5563cdb){rm_err("\x25\x73",
-"\x53\x48\x53\x5f\x4d\x45\x4d\x5f\x49\x4e\x49\x54\x3a\x20\x46\x61\x69\x6c\x65\x64\x20\x74\x6f\x20\x63\x72\x65\x61\x74\x65\x20\x70\x72\x6f\x63\x20\x64\x69\x72"
-);return;}DATARMNETdaca088404=make_kuid(&init_user_ns,(0xdc7+2646-0x1434));
-DATARMNET254aa091f2=make_kgid(&init_user_ns,(0xdc7+2646-0x1434));if(uid_valid(
-DATARMNETdaca088404)&&gid_valid(DATARMNET254aa091f2))proc_set_user(
-DATARMNETe4c5563cdb,DATARMNETdaca088404,DATARMNET254aa091f2);proc_create(
-DATARMNET41be983a65,(0xdb7+6665-0x261c),DATARMNETe4c5563cdb,&DATARMNET668485bd14
-);proc_create(DATARMNET5ddc91451c,(0xdb7+6665-0x261c),DATARMNETe4c5563cdb,&
-DATARMNETe84fbaa6af);proc_create(DATARMNETeb2a21dd7c,(0xdb7+6665-0x261c),
-DATARMNETe4c5563cdb,&DATARMNET8fe5f892a8);proc_create(DATARMNET1c4ea23858,
-(0xdb7+6665-0x261c),DATARMNETe4c5563cdb,&DATARMNET0104d40d4b);proc_create(
-DATARMNETe98d39b779,(0xdb7+6665-0x261c),DATARMNETe4c5563cdb,&DATARMNET6eb63d9ad0
-);DATARMNET6bf538fa23();DATARMNET410036d5ac=NULL;DATARMNET19c47a9f3a=NULL;
-DATARMNET22e796eff3=NULL;DATARMNET9b8000d2a7=NULL;DATARMNET67d31dc40a=NULL;
-DATARMNETaea4c85748();}void DATARMNET28d33bd09f(void){remove_proc_entry(
-DATARMNET41be983a65,DATARMNETe4c5563cdb);remove_proc_entry(DATARMNET5ddc91451c,
-DATARMNETe4c5563cdb);remove_proc_entry(DATARMNETeb2a21dd7c,DATARMNETe4c5563cdb);
-remove_proc_entry(DATARMNET1c4ea23858,DATARMNETe4c5563cdb);remove_proc_entry(
-DATARMNETe98d39b779,DATARMNETe4c5563cdb);remove_proc_entry(DATARMNET6517f07a36,
-NULL);DATARMNET6bf538fa23();DATARMNET410036d5ac=NULL;DATARMNET19c47a9f3a=NULL;
-DATARMNET22e796eff3=NULL;DATARMNET9b8000d2a7=NULL;DATARMNET67d31dc40a=NULL;
-DATARMNETaea4c85748();}
+(0xd2d+202-0xdf7)],sizeof(DATARMNETf46265286b));}int DATARMNETf5f83b943f(void)
+{
+	static const struct {
+		const char *name;
+		struct DATARMNETa41d4c4a12 **slot;
+	} entries[] = {
+		{ DATARMNET41be983a65, &DATARMNET410036d5ac },
+		{ DATARMNET5ddc91451c, &DATARMNET19c47a9f3a },
+		{ DATARMNETeb2a21dd7c, &DATARMNET22e796eff3 },
+		{ DATARMNET1c4ea23858, &DATARMNET9b8000d2a7 },
+		{ DATARMNETe98d39b779, &DATARMNET67d31dc40a },
+	};
+	unsigned int i;
+
+	DATARMNETe4c5563cdb = proc_mkdir("shs", NULL);
+	if (!DATARMNETe4c5563cdb)
+		return -ENOMEM;
+
+	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+		struct proc_dir_entry *entry;
+
+		entry = proc_create_data(entries[i].name, 0660, DATARMNETe4c5563cdb,
+					 &rmnet_shs_mem_ops, entries[i].slot);
+		if (!entry) {
+			proc_remove(DATARMNETe4c5563cdb);
+			DATARMNETe4c5563cdb = NULL;
+			return -ENOMEM;
+		}
+		proc_set_user(entry, GLOBAL_ROOT_UID, KGIDT_INIT(1001));
+	}
+	return 0;
+}
+
+void DATARMNET28d33bd09f(void)
+{
+	proc_remove(DATARMNETe4c5563cdb);
+	DATARMNETe4c5563cdb = NULL;
+}

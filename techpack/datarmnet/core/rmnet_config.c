@@ -13,6 +13,7 @@
 #include "rmnet_vnd.h"
 #include "rmnet_private.h"
 #include "rmnet_map.h"
+#include "rmnet_shs_core.h"
 
 /* Local Definitions and Declarations */
 
@@ -73,6 +74,7 @@ static int rmnet_unregister_real_device(struct net_device *real_dev)
 	if (port->nr_rmnet_devs)
 		return -EINVAL;
 
+	rmnet_shs_port_exit(port);
 	rmnet_map_tx_aggregate_exit(port);
 
 	netdev_rx_handler_unregister(real_dev);
@@ -243,6 +245,7 @@ static void rmnet_dellink(struct net_device *dev, struct list_head *head)
 		return;
 
 	real_port = rmnet_get_port_rtnl(real_dev);
+	rmnet_shs_vnd_down(dev);
 	bridge_dev = real_port->bridge_ep;
 	if (bridge_dev) {
 		bridge_port = rmnet_get_port_rtnl(bridge_dev);
@@ -292,6 +295,15 @@ static int rmnet_config_notify_cb(struct notifier_block *nb,
 				  unsigned long event, void *data)
 {
 	struct net_device *real_dev = netdev_notifier_info_to_dev(data);
+	struct rmnet_priv *priv;
+
+	if (real_dev->rtnl_link_ops == &rmnet_link_ops) {
+		priv = netdev_priv(real_dev);
+		if (event == NETDEV_UP && rmnet_is_real_dev_registered(priv->real_dev))
+			rmnet_shs_vnd_up(real_dev, rmnet_get_port_rtnl(priv->real_dev));
+		else if (event == NETDEV_GOING_DOWN)
+			rmnet_shs_vnd_down(real_dev);
+	}
 
 	if (!rmnet_is_real_dev_registered(real_dev))
 		return NOTIFY_DONE;
@@ -400,6 +412,12 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 	}
 
 	rmnet_set_ul_agg(port, data[IFLA_RMNET_UL_AGG_PARAMS], old_format);
+	if ((old_format ^ port->data_format) & RMNET_INGRESS_FORMAT_DL_MARKER_V2) {
+		if (!(port->data_format & RMNET_INGRESS_FORMAT_DL_MARKER_V2))
+			rmnet_shs_port_exit(port);
+		else if (netif_running(dev))
+			rmnet_shs_vnd_up(dev, port);
+	}
 
 	return 0;
 }

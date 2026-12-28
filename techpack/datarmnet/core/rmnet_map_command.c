@@ -7,6 +7,7 @@
 #include "rmnet_config.h"
 #include "rmnet_map.h"
 #include "rmnet_private.h"
+#include "rmnet_shs_core.h"
 #include "rmnet_vnd.h"
 
 static u8 rmnet_map_do_flow_control(struct sk_buff *skb,
@@ -92,12 +93,16 @@ static bool rmnet_map_dl_marker(struct rmnet_port *port,
 			atomic64_inc(&stats->starts);
 			atomic64_add(get_unaligned_le32(&start->bytes), &stats->bytes);
 			atomic64_add(get_unaligned_le32(&start->packets), &stats->packets);
+			rmnet_shs_marker(port, true, get_unaligned_le32(&start->sequence),
+					 get_unaligned_le32(&start->packets));
 		}
 		return true;
 	case RMNET_MAP_COMMAND_FLOW_END:
 		/* The trailer contains the sequence number. */
-		if (len >= sizeof(__le32))
+		if (len >= sizeof(__le32)) {
 			atomic64_inc(&stats->ends);
+			rmnet_shs_marker(port, false, get_unaligned_le32(cmd->data), 0);
+		}
 		return true;
 	default:
 		return false;

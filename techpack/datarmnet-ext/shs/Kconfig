@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config RMNET_SHS
+	bool "Qualcomm RMNET smart hash steering"
+	depends on RMNET=y && RPS && CPU_FREQ && PROC_FS
+	help
+	  Enable Qualcomm smart hash steering for RMNET receive flows on
+	  supported Galaxy SM7325 modems.

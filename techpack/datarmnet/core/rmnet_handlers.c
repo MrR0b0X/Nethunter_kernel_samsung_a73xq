@@ -14,6 +14,7 @@
 #include "rmnet_vnd.h"
 #include "rmnet_map.h"
 #include "rmnet_handlers.h"
+#include "rmnet_shs_core.h"
 
 #define RMNET_IP_VERSION_4 0x40
 #define RMNET_IP_VERSION_6 0x60
@@ -48,6 +49,9 @@ rmnet_deliver_skb(struct sk_buff *skb)
 
 	skb->pkt_type = PACKET_HOST;
 	skb_set_mac_header(skb, 0);
+	if (rmnet_shs_ingress(skb))
+		return;
+
 	gro_cells_receive(&priv->gro_cells, skb);
 }
 

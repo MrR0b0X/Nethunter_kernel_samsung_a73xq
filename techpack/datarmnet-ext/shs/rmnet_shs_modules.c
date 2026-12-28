@@ -199,7 +199,7 @@ DATARMNET1ad396a890,
 );unsigned int DATARMNET756bdd424a __read_mostly;module_param(
 DATARMNET756bdd424a,uint,(0xdb7+6665-0x261c));MODULE_PARM_DESC(
 DATARMNET756bdd424a,
-"\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x64\x65\x62\x75\x67");unsigned int 
+"\x72\x6d\x6e\x65\x74\x5f\x73\x68\x73\x5f\x64\x65\x62\x75\x67");unsigned int
 DATARMNET58b009b16b __read_mostly=(0xd26+209-0xdf6);module_param(
 DATARMNET58b009b16b,uint,(0xdb7+6665-0x261c));MODULE_PARM_DESC(
 DATARMNET58b009b16b,
