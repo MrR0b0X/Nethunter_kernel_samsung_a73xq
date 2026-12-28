@@ -725,6 +725,18 @@ static int sm5714_otg_off(struct sm5714_chg *chg)
 	return ret;
 }
 
+static int sm5714_chg_port_health(struct sm5714_chg *chg)
+{
+	union power_supply_propval val;
+	int ret;
+
+	if (!chg->port_monitored)
+		return POWER_SUPPLY_HEALTH_GOOD;
+	ret = power_supply_get_property_from_supplier(chg->psy,
+						      POWER_SUPPLY_PROP_HEALTH, &val);
+	return ret ? POWER_SUPPLY_HEALTH_UNKNOWN : val.intval;
+}
+
 static int sm5714_otg_enable(struct regulator_dev *rdev)
 {
 	struct sm5714_chg *chg = rdev_get_drvdata(rdev);
@@ -732,7 +744,8 @@ static int sm5714_otg_enable(struct regulator_dev *rdev)
 	int ret;
 
 	guard(mutex)(&chg->lock);
-	if (chg->otg_restore || chg->torch_step || chg->torch_restore || chg->stopping)
+	if (chg->otg_restore || chg->torch_step || chg->torch_restore || chg->stopping ||
+	    sm5714_chg_port_health(chg) != POWER_SUPPLY_HEALTH_GOOD)
 		return -EBUSY;
 	ret = regmap_read(chg->regmap, SM5714_CHG_REG_STATUS1, &status);
 	if (ret)
@@ -954,18 +967,6 @@ static bool sm5714_chg_update_temp(struct sm5714_chg *chg)
 	return chg->temp_ok;
 }
 
-static int sm5714_chg_port_health(struct sm5714_chg *chg)
-{
-	union power_supply_propval val;
-	int ret;
-
-	if (!chg->port_monitored)
-		return POWER_SUPPLY_HEALTH_GOOD;
-	ret = power_supply_get_property_from_supplier(chg->psy,
-						      POWER_SUPPLY_PROP_HEALTH, &val);
-	return ret ? POWER_SUPPLY_HEALTH_UNKNOWN : val.intval;
-}
-
 /* Preserve the boot firmware's charge settings when isolating its input. */
 static int sm5714_chg_sync_port(struct sm5714_chg *chg, int health)
 {
@@ -1072,12 +1073,8 @@ static void sm5714_chg_poll(struct work_struct *work)
 	health = sm5714_chg_port_health(chg);
 	changed = health != chg->port_health;
 	chg->port_health = health;
-	ret = sm5714_chg_sync_port(chg, health);
-	if (ret) {
-		dev_err_ratelimited(chg->dev, "failed to apply USB-C input protection: %d\n", ret);
-		interval = SM5714_OTG_SETTLE_MS;
-	}
-
+	if (chg->otg && health != POWER_SUPPLY_HEALTH_GOOD)
+		chg->otg_stopping = true;
 	if (!sm5714_chg_read(chg, SM5714_CHG_REG_STATUS3, &st3)) {
 		if (chg->otg && (st3 & SM5714_CHG_STATUS3_OTGFAIL))
 			chg->otg_stopping = true;
@@ -1088,6 +1085,11 @@ static void sm5714_chg_poll(struct work_struct *work)
 	}
 	if (chg->otg_stopping && sm5714_otg_off(chg))
 		dev_err_ratelimited(chg->dev, "failed to turn off OTG VBUS\n");
+	ret = sm5714_chg_sync_port(chg, health);
+	if (ret) {
+		dev_err_ratelimited(chg->dev, "failed to apply USB-C input protection: %d\n", ret);
+		interval = SM5714_OTG_SETTLE_MS;
+	}
 	if (chg->otg_restore)
 		interval = SM5714_OTG_SETTLE_MS;
 	if (chg->otg_settled && time_after_eq(jiffies, chg->otg_settled))
@@ -1357,7 +1359,8 @@ static int sm5714_chg_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	chg->dev = dev;
-	chg->port_monitored = device_property_present(dev, "power-supplies");
+	chg->port_monitored = device_property_present(dev, "power-supplies") ||
+			      device_property_present(dev, "supplied-from");
 	chg->port_health = chg->port_monitored ? POWER_SUPPLY_HEALTH_UNKNOWN :
 			   POWER_SUPPLY_HEALTH_GOOD;
 	chg->battery_temp = devm_iio_channel_get(dev, "battery-temp");

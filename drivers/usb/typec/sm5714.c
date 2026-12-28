@@ -241,7 +241,7 @@ static int sm5714_tc_port_type_set(struct typec_port *port,
 		return -ENODEV;
 	if (!tc->ready)
 		return -EAGAIN;
-	if (tc->state != SM5714_TC_DETACHED || tc->vbus_on)
+	if (tc->state != SM5714_TC_DETACHED || tc->vbus_on || tc->port_fault)
 		return -EBUSY;
 
 	ret = regmap_read(tc->regmap, SM5714_TC_STATUS3, &status);
@@ -573,11 +573,11 @@ static int sm5714_tc_update(struct sm5714_tc *tc)
 	if (!tc->port_fault) {
 		ret = regmap_read(tc->regmap, SM5714_TC_STATUS1, &st1);
 		if (ret)
-			return ret;
+			goto unknown;
 		if (st1 & SM5714_TC_STATUS1_ATTACH) {
 			ret = regmap_read(tc->regmap, SM5714_TC_CC_STATUS, &cc);
 			if (ret)
-				return ret;
+				goto unknown;
 			st = sm5714_tc_state_of(st1, cc);
 		}
 	}
@@ -625,6 +625,12 @@ report:
 	return 0;
 
 unknown:
+	if (!tc->monitor_only && tc->supply && tc->role == USB_ROLE_HOST) {
+		sm5714_tc_vbus(tc, false);
+		sm5714_tc_role(tc, USB_ROLE_DEVICE);
+		if (!tc->vbus_on && tc->role != USB_ROLE_HOST)
+			pm_relax(tc->dev);
+	}
 	if (tc->boot_wet)
 		sm5714_tc_set_health(tc, POWER_SUPPLY_HEALTH_UNSPEC_FAILURE);
 	else if (!tc->port_fault)
@@ -702,7 +708,8 @@ static void sm5714_tc_stop(struct sm5714_tc *tc)
 			sm5714_tc_vbus(tc, false);
 			pm_relax(tc->dev);
 			tc->state = SM5714_TC_DETACHED;
-			regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
+			if (!tc->restore_irq_masks)
+				regmap_bulk_write(tc->regmap, SM5714_TC_INT_MASK1, masks, sizeof(masks));
 			regmap_write(tc->regmap, SM5714_TC_CC_CNTL1, tc->boot_cc_cntl1);
 		}
 	}
@@ -755,27 +762,10 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		dev_err_probe(dev, ret, "no answer\n");
 		goto put_connector;
 	}
+	tc->boot_water_check = device_property_read_bool(dev, "siliconmitus,boot-water-check");
 	if (tc->monitor_only) {
-		struct power_supply_config config = {
-			.drv_data = tc,
-			.fwnode = dev_fwnode(dev),
-		};
-
 		tc->port_type = TYPEC_PORT_SNK;
 		tc->polling = true;
-		tc->boot_water_check = device_property_read_bool(dev, "siliconmitus,boot-water-check");
-		if (tc->boot_water_check) {
-			ret = sm5714_tc_enable_water_detection(tc);
-			if (ret) {
-				dev_err_probe(dev, ret, "cannot configure water detection\n");
-				goto put_connector;
-			}
-		}
-		tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &config);
-		if (IS_ERR(tc->supply)) {
-			ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
-			goto put_connector;
-		}
 	} else {
 		tc->vbus = devm_regulator_get(dev, "vbus");
 		if (IS_ERR(tc->vbus)) {
@@ -787,6 +777,26 @@ static int sm5714_tc_probe(struct i2c_client *client)
 			ret = dev_err_probe(dev, tc->role_sw ? PTR_ERR(tc->role_sw) :
 					    -EPROBE_DEFER, "no USB role switch\n");
 			goto put_connector;
+		}
+	}
+
+	if (tc->monitor_only || tc->boot_water_check) {
+		struct power_supply_config config = {
+			.drv_data = tc,
+			.fwnode = dev_fwnode(dev),
+		};
+
+		tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &config);
+		if (IS_ERR(tc->supply)) {
+			ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
+			goto put_role_switch;
+		}
+	}
+	if (tc->boot_water_check) {
+		ret = sm5714_tc_enable_water_detection(tc);
+		if (ret) {
+			dev_err_probe(dev, ret, "cannot configure water detection\n");
+			goto put_role_switch;
 		}
 	}
 
@@ -817,7 +827,7 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		return 0;
 	}
 
-	if (tc->monitor_only) {
+	if (tc->supply) {
 		ret = regmap_bulk_read(tc->regmap, SM5714_TC_INT_MASK1,
 				       tc->boot_irq_masks, sizeof(tc->boot_irq_masks));
 		if (ret)
@@ -868,6 +878,8 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	tc->ready = true;
 	return 0;
 
+put_role_switch:
+	usb_role_switch_put(tc->role_sw);
 put_connector:
 	fwnode_handle_put(connector);
 	return ret;
