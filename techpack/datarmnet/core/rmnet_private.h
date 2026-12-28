@@ -15,6 +15,7 @@
 #define RMNET_MAX_AGG_BYTES        32768U
 
 #define RMNET_EGRESS_FORMAT_AGGREGATION BIT(31)
+#define RMNET_INGRESS_FORMAT_DL_MARKER_V2 BIT(29)
 
 /* Replace skb->dev to a virtual rmnet device and pass up the stack */
 #define RMNET_EPMODE_VND (1)

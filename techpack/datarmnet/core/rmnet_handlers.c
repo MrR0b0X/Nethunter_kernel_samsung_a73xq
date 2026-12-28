@@ -82,11 +82,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	if (map_header->flags & MAP_CMD_FLAG) {
 		/* Packet contains a MAP command (not data) */
-		if ((port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS) &&
-		    len >= offsetof(struct rmnet_map_control_command, data))
-			return rmnet_map_command(skb, port);
-
-		goto free_skb;
+		return rmnet_map_command(skb, port, len);
 	}
 
 	mux_id = map_header->mux_id;

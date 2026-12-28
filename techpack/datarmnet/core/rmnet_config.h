@@ -28,6 +28,13 @@ struct rmnet_egress_agg_params {
 	bool legacy;
 };
 
+struct rmnet_dl_marker_stats {
+	atomic64_t starts;
+	atomic64_t ends;
+	atomic64_t bytes;
+	atomic64_t packets;
+};
+
 /* One instance of this structure is instantiated for each real_dev associated
  * with rmnet.
  */
@@ -39,6 +46,7 @@ struct rmnet_port {
 	struct hlist_head muxed_ep[RMNET_MAX_LOGICAL_EP];
 	struct net_device *bridge_ep;
 	struct net_device *rmnet_dev;
+	struct rmnet_dl_marker_stats dl_marker;
 
 	/* Egress aggregation information */
 	struct rmnet_egress_agg_params egress_agg_params;

@@ -3,6 +3,7 @@
  */
 
 #include <linux/netdevice.h>
+#include <linux/unaligned.h>
 #include "rmnet_config.h"
 #include "rmnet_map.h"
 #include "rmnet_private.h"
@@ -69,18 +70,65 @@ static void rmnet_map_send_ack(struct sk_buff *skb,
 	netif_tx_unlock(dev);
 }
 
+struct rmnet_map_dl_marker_start {
+	__le32 sequence;
+	__le32 bytes;
+	__le32 packets;
+	__le32 flows;
+} __packed;
+
+static bool rmnet_map_dl_marker(struct rmnet_port *port,
+				 const struct rmnet_map_control_command *cmd, u16 len)
+{
+	const struct rmnet_map_dl_marker_start *start = (const void *)cmd->data;
+	struct rmnet_dl_marker_stats *stats = &port->dl_marker;
+
+	if (!(port->data_format & RMNET_INGRESS_FORMAT_DL_MARKER_V2))
+		return false;
+
+	switch (cmd->command_name) {
+	case RMNET_MAP_COMMAND_FLOW_START:
+		if (len >= sizeof(*start)) {
+			atomic64_inc(&stats->starts);
+			atomic64_add(get_unaligned_le32(&start->bytes), &stats->bytes);
+			atomic64_add(get_unaligned_le32(&start->packets), &stats->packets);
+		}
+		return true;
+	case RMNET_MAP_COMMAND_FLOW_END:
+		/* The trailer contains the sequence number. */
+		if (len >= sizeof(__le32))
+			atomic64_inc(&stats->ends);
+		return true;
+	default:
+		return false;
+	}
+}
+
 /* Process MAP command frame and send N/ACK message as appropriate. Message cmd
  * name is decoded here and appropriate handler is called.
  */
-void rmnet_map_command(struct sk_buff *skb, struct rmnet_port *port)
+void rmnet_map_command(struct sk_buff *skb, struct rmnet_port *port, u16 len)
 {
 	struct rmnet_map_header *map_header = (void *)skb->data;
 	struct rmnet_map_control_command *cmd;
 	unsigned char command_name;
 	unsigned char rc = 0;
 
+	if (len < offsetof(struct rmnet_map_control_command, data)) {
+		kfree_skb(skb);
+		return;
+	}
 	/* Command data immediately follows the MAP header */
 	cmd = (struct rmnet_map_control_command *)(map_header + 1);
+	len -= offsetof(struct rmnet_map_control_command, data);
+	if (rmnet_map_dl_marker(port, cmd, len)) {
+		consume_skb(skb);
+		return;
+	}
+	if (!(port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS)) {
+		kfree_skb(skb);
+		return;
+	}
 	command_name = cmd->command_name;
 
 	switch (command_name) {

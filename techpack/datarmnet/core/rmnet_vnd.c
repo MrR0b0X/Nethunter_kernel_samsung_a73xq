@@ -181,6 +181,10 @@ static const char rmnet_gstrings_stats[][ETH_GSTRING_LEN] = {
 	"Checksum skipped",
 	"Checksum computed in software",
 	"Checksum computed in hardware",
+	"Downlink marker starts",
+	"Downlink marker ends",
+	"Downlink marker bytes",
+	"Downlink marker packets",
 };
 
 static void rmnet_get_strings(struct net_device *dev, u32 stringset, u8 *buf)
@@ -208,11 +212,24 @@ static void rmnet_get_ethtool_stats(struct net_device *dev,
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 	struct rmnet_priv_stats *st = &priv->stats;
+	struct rmnet_port *port;
 
 	if (!data)
 		return;
 
-	memcpy(data, st, ARRAY_SIZE(rmnet_gstrings_stats) * sizeof(u64));
+	memcpy(data, st, sizeof(*st));
+	data += sizeof(*st) / sizeof(*data);
+	rcu_read_lock();
+	port = rmnet_get_port_rcu(priv->real_dev);
+	if (port) {
+		data[0] = atomic64_read(&port->dl_marker.starts);
+		data[1] = atomic64_read(&port->dl_marker.ends);
+		data[2] = atomic64_read(&port->dl_marker.bytes);
+		data[3] = atomic64_read(&port->dl_marker.packets);
+	} else {
+		memset(data, 0, 4 * sizeof(*data));
+	}
+	rcu_read_unlock();
 }
 
 static int rmnet_get_coalesce(struct net_device *dev,
