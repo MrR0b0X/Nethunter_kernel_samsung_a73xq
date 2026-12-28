@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
+
+obj-y += drivers/cam_sensor_module/cam_sensor/
+obj-y += drivers/cam_sensor_module/cam_actuator/

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+
+obj-$(CONFIG_VIDEO_GC5035) += gc5035.o
+obj-$(CONFIG_VIDEO_IMX616) += imx616.o
+obj-$(CONFIG_VIDEO_S5K3L6XX) += s5k3l6xx.o
+obj-$(CONFIG_VIDEO_S5KGW3) += s5kgw3.o

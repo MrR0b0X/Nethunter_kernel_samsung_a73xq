@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config VIDEO_FP5529
+	tristate "Fitipower FP5529 lens driver"
+	help
+	  Support the Fitipower FP5529 camera lens autofocus actuator.
