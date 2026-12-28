@@ -9,6 +9,7 @@
 #include <linux/ipv6.h>
 #include <net/ip6_checksum.h>
 #include <linux/bitfield.h>
+#include <linux/unaligned.h>
 #include "rmnet_config.h"
 #include "rmnet_map.h"
 #include "rmnet_private.h"
@@ -333,30 +334,33 @@ done:
 	return map_header;
 }
 
-u32 rmnet_map_validate_packet_len(struct sk_buff *skb, struct rmnet_port *port)
+u32 rmnet_map_validate_packet_len(const struct sk_buff *skb,
+				 const struct rmnet_port *port, u32 offset)
 {
-	struct rmnet_map_header *maph;
+	struct rmnet_map_header header;
+	const struct rmnet_map_header *maph;
 	u8 next_hdr, flags;
 	u32 packet_len;
 
-	if (!pskb_may_pull(skb, sizeof(*maph)))
+	maph = skb_header_pointer(skb, offset, sizeof(header), &header);
+	if (!maph)
 		return 0;
 
-	maph = (struct rmnet_map_header *)skb->data;
 	flags = maph->flags;
+	packet_len = get_unaligned_be16(&maph->pkt_len);
 
 	/* Some hardware can send us empty frames. Catch them */
-	if (ntohs(maph->pkt_len) <= (flags & MAP_PAD_LEN_MASK))
+	if (packet_len <= (flags & MAP_PAD_LEN_MASK))
 		return 0;
 
-	packet_len = ntohs(maph->pkt_len) + sizeof(*maph);
+	packet_len += sizeof(*maph);
 
 	if (port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV4) {
 		packet_len += sizeof(struct rmnet_map_dl_csum_trailer);
 	} else if (rmnet_map_v5_rx(port->data_format) &&
 		   !(flags & MAP_CMD_FLAG)) {
 		if (!(flags & MAP_NEXT_HEADER_FLAG) ||
-		    skb_copy_bits(skb, sizeof(*maph), &next_hdr, sizeof(next_hdr)))
+		    skb_copy_bits(skb, offset + sizeof(*maph), &next_hdr, sizeof(next_hdr)))
 			return 0;
 
 		if (next_hdr & MAPV5_HDRINFO_NXT_HDR_FLAG)
@@ -376,25 +380,22 @@ u32 rmnet_map_validate_packet_len(struct sk_buff *skb, struct rmnet_port *port)
 		}
 	}
 
-	if (!pskb_may_pull(skb, packet_len))
+	if (packet_len > skb->len - offset)
 		return 0;
 
 	return packet_len;
 }
 
-/* Deaggregates a single packet
- * A whole new buffer is allocated for each portion of an aggregated frame.
- * Caller should keep calling deaggregate() on the source skb until 0 is
- * returned, indicating that there are no more packets to deaggregate. Caller
- * is responsible for freeing the original skb.
+/* Copy one frame, advancing the caller's offset without changing the source.
+ * The aggregate may have headers or payload split across page fragments.
  */
-struct sk_buff *rmnet_map_deaggregate(struct sk_buff *skb,
-				      struct rmnet_port *port)
+struct sk_buff *rmnet_map_deaggregate(const struct sk_buff *skb,
+				      const struct rmnet_port *port, u32 *offset)
 {
 	struct sk_buff *skbn;
 	u32 packet_len;
 
-	packet_len = rmnet_map_validate_packet_len(skb, port);
+	packet_len = rmnet_map_validate_packet_len(skb, port, *offset);
 	if (!packet_len)
 		return NULL;
 
@@ -404,9 +405,11 @@ struct sk_buff *rmnet_map_deaggregate(struct sk_buff *skb,
 
 	skbn->dev = skb->dev;
 	skb_reserve(skbn, RMNET_MAP_DEAGGR_HEADROOM);
-	skb_put(skbn, packet_len);
-	memcpy(skbn->data, skb->data, packet_len);
-	skb_pull(skb, packet_len);
+	if (skb_copy_bits(skb, *offset, skb_put(skbn, packet_len), packet_len)) {
+		kfree_skb(skbn);
+		return NULL;
+	}
+	*offset += packet_len;
 
 	return skbn;
 }

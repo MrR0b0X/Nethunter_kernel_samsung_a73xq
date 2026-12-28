@@ -77,17 +77,19 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	u16 len, pad;
 	u8 mux_id;
 
+	pad = map_header->flags & MAP_PAD_LEN_MASK;
+	len = ntohs(map_header->pkt_len) - pad;
+
 	if (map_header->flags & MAP_CMD_FLAG) {
 		/* Packet contains a MAP command (not data) */
-		if (port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS)
+		if ((port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS) &&
+		    len >= offsetof(struct rmnet_map_control_command, data))
 			return rmnet_map_command(skb, port);
 
 		goto free_skb;
 	}
 
 	mux_id = map_header->mux_id;
-	pad = map_header->flags & MAP_PAD_LEN_MASK;
-	len = ntohs(map_header->pkt_len) - pad;
 
 	if (mux_id >= RMNET_MAX_LOGICAL_EP)
 		goto free_skb;
@@ -131,8 +133,6 @@ static void
 rmnet_map_ingress_handler(struct sk_buff *skb,
 			  struct rmnet_port *port)
 {
-	struct sk_buff *skbn;
-
 	if (skb->dev->type == ARPHRD_ETHER) {
 		if (pskb_expand_head(skb, ETH_HLEN, 0, GFP_ATOMIC)) {
 			kfree_skb(skb);
@@ -143,12 +143,17 @@ rmnet_map_ingress_handler(struct sk_buff *skb,
 	}
 
 	if (port->data_format & RMNET_FLAGS_INGRESS_DEAGGREGATION) {
-		while ((skbn = rmnet_map_deaggregate(skb, port)) != NULL)
+		struct sk_buff *skbn;
+		u32 offset = 0;
+
+		while ((skbn = rmnet_map_deaggregate(skb, port, &offset)))
 			__rmnet_map_ingress_handler(skbn, port);
 
 		consume_skb(skb);
 	} else {
-		if (rmnet_map_validate_packet_len(skb, port))
+		u32 len = rmnet_map_validate_packet_len(skb, port, 0);
+
+		if (len && !pskb_trim(skb, len) && pskb_may_pull(skb, len))
 			__rmnet_map_ingress_handler(skb, port);
 		else
 			kfree_skb(skb);
@@ -231,11 +236,6 @@ rx_handler_result_t rmnet_rx_handler(struct sk_buff **pskb)
 
 	if (!skb)
 		goto done;
-
-	if (skb_linearize(skb)) {
-		kfree_skb(skb);
-		goto done;
-	}
 
 	if (skb->pkt_type == PACKET_LOOPBACK)
 		return RX_HANDLER_PASS;

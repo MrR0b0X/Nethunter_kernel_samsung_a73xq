@@ -42,8 +42,8 @@ enum rmnet_map_commands {
 #define RMNET_MAP_NO_PAD_BYTES        0
 #define RMNET_MAP_ADD_PAD_BYTES       1
 
-struct sk_buff *rmnet_map_deaggregate(struct sk_buff *skb,
-				      struct rmnet_port *port);
+struct sk_buff *rmnet_map_deaggregate(const struct sk_buff *skb,
+				      const struct rmnet_port *port, u32 *offset);
 struct rmnet_map_header *rmnet_map_add_map_header(struct sk_buff *skb,
 						  int hdrlen,
 						  bool next_header,
@@ -61,7 +61,8 @@ void rmnet_map_tx_aggregate_init(struct rmnet_port *port);
 void rmnet_map_tx_aggregate_exit(struct rmnet_port *port);
 void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u32 size,
 				    u32 count, u32 time);
-u32 rmnet_map_validate_packet_len(struct sk_buff *skb, struct rmnet_port *port);
+u32 rmnet_map_validate_packet_len(const struct sk_buff *skb,
+				 const struct rmnet_port *port, u32 offset);
 int rmnet_map_coalesce(struct sk_buff *skb, u16 len, struct sk_buff_head *list);
 
 #endif /* _RMNET_MAP_H_ */
