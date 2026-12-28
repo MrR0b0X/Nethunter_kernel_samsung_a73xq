@@ -4862,7 +4862,7 @@ static int __hdd_set_mac_address(struct net_device *dev, void *addr)
 
 	hdd_update_dynamic_mac(hdd_ctx, &adapter->mac_addr, &mac_addr);
 	memcpy(&adapter->mac_addr, psta_mac_addr->sa_data, ETH_ALEN);
-	memcpy(dev->dev_addr, psta_mac_addr->sa_data, ETH_ALEN);
+	eth_hw_addr_set(dev, psta_mac_addr->sa_data);
 
 	hdd_exit();
 	return qdf_ret_status;
