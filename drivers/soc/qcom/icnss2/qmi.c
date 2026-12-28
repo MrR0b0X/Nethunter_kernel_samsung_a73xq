@@ -1136,6 +1136,15 @@ static int icnss_get_bdf_file_name(struct icnss_priv *priv,
 			foundry_specific_filename[ICNSS_MAX_FILE_NAME - 1] = '\0';
 			strscpy(filename_tmp, foundry_specific_filename, ICNSS_MAX_FILE_NAME);
 		}
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+		if (priv->device_id == WCN6750_DEVICE_ID && priv->board_id <= 0xff) {
+			int ant = READ_ONCE(priv->wifi_ant);
+			size_t len = strlen(filename_tmp);
+
+			if (ant == 1 || ant == 2 || ant == 10)
+				scnprintf(filename_tmp + len, sizeof(filename_tmp) - len, "%d", ant);
+		}
+#endif
 		break;
 	case ICNSS_BDF_BIN:
 		if (priv->board_id == 0xFF)

@@ -200,6 +200,12 @@ extern int __icnss_register_driver(struct icnss_driver_ops *ops,
 
 extern int icnss_unregister_driver(struct icnss_driver_ops *ops);
 
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+void cnss_sysfs_update_driver_status(bool enabled, const char *version,
+				    const char *softap);
+int cnss_sysfs_get_pm_info(void);
+#endif
+
 extern int icnss_wlan_enable(struct device *dev,
 			     struct icnss_wlan_enable_cfg *config,
 			     enum icnss_driver_mode mode,

@@ -52,6 +52,8 @@
 #endif
 #include <linux/nvmem-consumer.h>
 #include <linux/component.h>
+#include <linux/hex.h>
+#include <net/cnss_utils.h>
 
 #include "main.h"
 #include "qmi.h"
@@ -112,6 +114,10 @@ static struct icnss_priv *penv;
 static struct work_struct wpss_loader;
 static struct work_struct wpss_ssr_work;
 uint64_t dynamic_feature_mask = ICNSS_DEFAULT_FEATURE_MASK;
+
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+static DEFINE_SPINLOCK(cnss_sysfs_lock);
+#endif
 
 #define ICNSS_EVENT_PENDING			2989
 
@@ -1276,6 +1282,12 @@ static int icnss_driver_event_server_arrive(struct icnss_priv *priv,
 
 	if (!priv)
 		return -ENODEV;
+
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	if (priv->device_id == WCN6750_DEVICE_ID &&
+	    !wait_for_completion_timeout(&priv->macloader_done, msecs_to_jiffies(10000)))
+		dev_dbg(&priv->pdev->dev, "timed out waiting for MAC loader\n");
+#endif
 
 	set_bit(ICNSS_WLFW_EXISTS, &priv->state);
 	clear_bit(ICNSS_FW_DOWN, &priv->state);
@@ -5048,21 +5060,25 @@ struct iommu_domain *icnss_smmu_get_domain(struct device *dev)
 EXPORT_SYMBOL(icnss_smmu_get_domain);
 
 /**
- * icnss_get_wifi_kobject -return wifi kobject
- * Return: Null, to maintain driver comnpatibilty
+ * icnss_get_wifi_kobj - get a reference to the Samsung Wi-Fi kobject
+ * @dev: WLAN platform device
+ * Return: Wi-Fi kobject to release with kobject_put(), or NULL.
  */
 struct kobject *icnss_get_wifi_kobj(struct device *dev)
 {
+	struct kobject *wifi_kobj = NULL;
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
 	struct icnss_priv *priv = icnss_get_plat_priv();
+	unsigned long flags;
 
-	if (!priv) {
-		icnss_pr_err("Platform priv is NULL\n");
+	if (!priv)
 		return NULL;
-	}
 
-	icnss_pr_dbg("Successfully returned wifi kobj\n");
-
-	return priv->wifi_kobj;
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	wifi_kobj = kobject_get(priv->wifi_kobj);
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+#endif
+	return wifi_kobj;
 }
 EXPORT_SYMBOL(icnss_get_wifi_kobj);
 
@@ -5690,6 +5706,166 @@ static DEVICE_ATTR_WO(hw_trc_override);
 static DEVICE_ATTR_WO(wpss_boot);
 static DEVICE_ATTR_WO(wlan_en_delay);
 static DEVICE_ATTR_RO(wcn_name);
+
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+static bool cnss_wifi_enabled;
+static char cnss_wifi_version[512];
+static char cnss_wifi_softap[512];
+static int cnss_wifi_pm;
+
+void cnss_sysfs_update_driver_status(bool enabled, const char *version,
+				    const char *softap)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	if (enabled) {
+		strscpy(cnss_wifi_version, version);
+		strscpy(cnss_wifi_softap, softap);
+	}
+	WRITE_ONCE(cnss_wifi_enabled, enabled);
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+}
+EXPORT_SYMBOL(cnss_sysfs_update_driver_status);
+
+int cnss_sysfs_get_pm_info(void)
+{
+	return READ_ONCE(cnss_wifi_pm);
+}
+EXPORT_SYMBOL(cnss_sysfs_get_pm_info);
+
+static ssize_t wifiver_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	unsigned long flags;
+	ssize_t ret;
+
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	ret = sysfs_emit(buf, "%s", cnss_wifi_version);
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+	return ret;
+}
+
+static ssize_t softap_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	unsigned long flags;
+	ssize_t ret;
+
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	ret = sysfs_emit(buf, "%s", cnss_wifi_softap);
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+	return ret;
+}
+
+static ssize_t qcwlanstate_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%s", READ_ONCE(cnss_wifi_enabled) ? "ON" : "OFF");
+}
+
+static ssize_t mac_addr_store(struct kobject *kobj, struct kobj_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct icnss_priv *priv = icnss_get_plat_priv();
+	u8 mac[ETH_ALEN];
+	int ret;
+
+	if (!mac_pton(buf, mac) || !is_valid_ether_addr(mac))
+		return -EINVAL;
+
+	ret = cnss_utils_set_wlan_mac_address(mac, sizeof(mac));
+	if (ret)
+		return ret;
+
+	complete_all(&priv->macloader_done);
+	return count;
+}
+
+static ssize_t pm_store(struct kobject *kobj, struct kobj_attribute *attr,
+			const char *buf, size_t count)
+{
+	int enabled, ret;
+
+	ret = kstrtoint(buf, 10, &enabled);
+	if (ret)
+		return ret;
+
+	WRITE_ONCE(cnss_wifi_pm, !enabled);
+	return count;
+}
+
+static ssize_t ant_store(struct kobject *kobj, struct kobj_attribute *attr,
+			 const char *buf, size_t count)
+{
+	struct icnss_priv *priv = icnss_get_plat_priv();
+	int ant, ret;
+
+	ret = kstrtoint(buf, 10, &ant);
+	if (ret)
+		return ret;
+
+	WRITE_ONCE(priv->wifi_ant, ant);
+	return count;
+}
+
+static struct kobj_attribute wifiver_attr = __ATTR(wifiver, 0440, wifiver_show, NULL);
+static struct kobj_attribute softap_attr = __ATTR(softap, 0440, softap_show, NULL);
+static struct kobj_attribute qcwlanstate_attr = __ATTR(qcwlanstate, 0440, qcwlanstate_show, NULL);
+static struct kobj_attribute mac_addr_attr = __ATTR(mac_addr, 0220, NULL, mac_addr_store);
+static struct kobj_attribute pm_attr = __ATTR(pm, 0220, NULL, pm_store);
+static struct kobj_attribute ant_attr = __ATTR(ant, 0220, NULL, ant_store);
+
+static struct attribute *icnss_samsung_attrs[] = {
+	&wifiver_attr.attr,
+	&softap_attr.attr,
+	&qcwlanstate_attr.attr,
+	&mac_addr_attr.attr,
+	&pm_attr.attr,
+	&ant_attr.attr,
+	NULL,
+};
+
+static const struct attribute_group icnss_samsung_attr_group = {
+	.attrs = icnss_samsung_attrs,
+};
+
+static int icnss_create_samsung_sysfs(struct icnss_priv *priv)
+{
+	struct kobject *wifi_kobj;
+	unsigned long flags;
+	int ret;
+
+	wifi_kobj = kobject_create_and_add("wifi", NULL);
+	if (!wifi_kobj)
+		return -ENOMEM;
+
+	ret = sysfs_create_group(wifi_kobj, &icnss_samsung_attr_group);
+	if (ret) {
+		kobject_put(wifi_kobj);
+		return ret;
+	}
+
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	priv->wifi_kobj = wifi_kobj;
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+	return 0;
+}
+
+static void icnss_remove_samsung_sysfs(struct icnss_priv *priv)
+{
+	struct kobject *wifi_kobj;
+	unsigned long flags;
+
+	spin_lock_irqsave(&cnss_sysfs_lock, flags);
+	wifi_kobj = priv->wifi_kobj;
+	priv->wifi_kobj = NULL;
+	spin_unlock_irqrestore(&cnss_sysfs_lock, flags);
+	if (!wifi_kobj)
+		return;
+
+	sysfs_remove_group(wifi_kobj, &icnss_samsung_attr_group);
+	kobject_put(wifi_kobj);
+	cnss_sysfs_update_driver_status(false, NULL, NULL);
+}
+#endif
 
 static struct attribute *icnss_attrs[] = {
 	&dev_attr_qdss_tr_start.attr,
@@ -6833,6 +7009,9 @@ static int icnss_probe(struct platform_device *pdev)
 
 	init_completion(&priv->unblock_shutdown);
 	INIT_LIST_HEAD(&priv->icnss_tcdev_list);
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	init_completion(&priv->macloader_done);
+#endif
 
 	ret = icnss_register_fw_service(priv);
 	if (ret < 0) {
@@ -6896,6 +7075,15 @@ static int icnss_probe(struct platform_device *pdev)
 
 	icnss_set_plat_priv(priv);
 	icnss_debugfs_create(priv);
+
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	if (priv->device_id == WCN6750_DEVICE_ID) {
+		ret = icnss_create_samsung_sysfs(priv);
+		if (ret)
+			dev_warn(dev, "failed to create Samsung Wi-Fi sysfs: %d\n", ret);
+	}
+#endif
+
 	ret = icnss_sysfs_create(priv);
 	if (ret)
 		dev_warn(dev, "failed to create ICNSS sysfs interfaces: %d\n", ret);
@@ -6970,6 +7158,10 @@ static void icnss_remove(struct platform_device *pdev)
 	icnss_unregister_power_supply_notifier(priv);
 
 	icnss_sysfs_destroy(priv);
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	icnss_remove_samsung_sysfs(priv);
+	complete_all(&priv->macloader_done);
+#endif
 
 	if (priv->wpss_supported || priv->rproc_fw_download) {
 		cancel_work_sync(&wpss_loader);

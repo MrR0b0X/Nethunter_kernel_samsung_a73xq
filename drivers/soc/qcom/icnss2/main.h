@@ -740,6 +740,10 @@ struct icnss_priv {
 	struct mutex wpss_lock;
 	bool is_chain1_supported;
 	bool sysfs_ready;
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	struct completion macloader_done;
+	int wifi_ant;
+#endif
 	u32 hw_trc_override;
 	struct icnss_dms_data dms;
 	u8 use_nv_mac;

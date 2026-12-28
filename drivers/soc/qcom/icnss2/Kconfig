@@ -42,6 +42,13 @@ config CNSS_QCA6750
 	  These changes are needed to support the new hardware architecture
 	  for CNSS QCA6750 chipset.
 
+config SEC_SS_CNSS_FEATURE_SYSFS
+	bool "Samsung Wi-Fi sysfs interfaces"
+	depends on CNSS_QCA6750 && SYSFS
+	help
+	  Enable the Wi-Fi status and factory configuration interfaces used
+	  by Samsung Android userspace on WCN6750 devices.
+
 config CNSS2_SSR_DRIVER_DUMP
 	bool "Enable WLAN HOST SSR dump collection"
 	depends on ICNSS2
