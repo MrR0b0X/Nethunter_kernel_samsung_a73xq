@@ -4034,8 +4034,8 @@ out:
 void hdd_sysfs_update_driver_status(int32_t status)
 {
 	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
-	uint8_t version[512];
-	uint8_t softap[512];
+	char version[512];
+	char softap[512];
 
 	if (status == DRIVER_MODULES_ENABLED) {
 		scnprintf(version, 512,
@@ -4081,9 +4081,9 @@ void hdd_sysfs_update_driver_status(int32_t status)
 			"yes");
 		hdd_info("%s", version);
 		hdd_info("%s", softap);
-		cnss_sysfs_update_driver_status(status, version, softap);
+		cnss_sysfs_update_driver_status(true, version, softap);
 	} else {
-		cnss_sysfs_update_driver_status(status, NULL, NULL);
+		cnss_sysfs_update_driver_status(false, NULL, NULL);
 	}
 }
 #endif /* SEC_READ_MACADDR_SYSFS || SEC_WRITE_VERSION_IN_SYSFS || SEC_WRITE_SOFTAP_INFO_IN_SYSFS || SEC_CONFIG_PSM_SYSFS */

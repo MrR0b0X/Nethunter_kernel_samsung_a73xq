@@ -33,6 +33,9 @@
 #include "cds_api.h"
 #include <wlan_osif_request_manager.h>
 #include <qdf_mem.h>
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+#include <soc/qcom/icnss2.h>
+#endif
 #ifdef WLAN_POWER_DEBUG
 #include <sir_api.h>
 #endif
@@ -564,8 +567,13 @@ static void hdd_sysfs_destroy_version_interface(void)
 	}
 }
 
-static void hdd_sysfs_create_wifi_root_obj(void)
+static void hdd_sysfs_create_wifi_root_obj(struct device *dev)
 {
+#ifdef CONFIG_SEC_SS_CNSS_FEATURE_SYSFS
+	wifi_kobject = icnss_get_wifi_kobj(dev);
+	if (wifi_kobject)
+		return;
+#endif
 	wifi_kobject = kobject_create_and_add("wifi", NULL);
 	if (!wifi_kobject)
 		hdd_err("could not allocate wifi kobject");
@@ -855,7 +863,7 @@ void hdd_create_sysfs_files(struct hdd_context *hdd_ctx)
 	hdd_sysfs_create_driver_root_obj();
 	hdd_sysfs_create_version_interface(hdd_ctx->psoc);
 	hdd_sysfs_mem_stats_create(wlan_kobject);
-	hdd_sysfs_create_wifi_root_obj();
+	hdd_sysfs_create_wifi_root_obj(hdd_ctx->parent_dev);
 	if  (QDF_GLOBAL_MISSION_MODE == hdd_get_conparam()) {
 		hdd_sysfs_create_powerstats_interface();
 		hdd_sysfs_create_dump_in_progress_interface(wifi_kobject);
