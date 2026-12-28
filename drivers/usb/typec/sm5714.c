@@ -70,6 +70,7 @@
 #define  SM5714_TC_ADC_SBU1		0x09
 #define  SM5714_TC_ADC_SBU2		0x0b
 #define SM5714_TC_ADC_CNTL2		0x1a
+#define SM5714_TC_CORR_CNTL4		0x23
 #define SM5714_TC_CORR_CNTL5		0x24
 #define SM5714_TC_CORR_CNTL6		0x25
 #define SM5714_TC_SBU_OFF_THRESHOLD	0x24
@@ -92,6 +93,11 @@
 #define   SM5714_TC_PORT_DRP		0
 #define   SM5714_TC_PORT_SNK		1
 #define   SM5714_TC_PORT_SRC		2
+#define SM5714_TC_CORR_CNTL9		0x92
+#define SM5714_TC_CORR_TH3		0xa4
+#define SM5714_TC_CORR_TH6		0xa7
+#define SM5714_TC_CORR_TH7		0xa8
+#define SM5714_TC_CORR_OPT4		0xc8
 
 /* the attach, detach and VBUS interrupts in the first status byte */
 #define SM5714_TC_INT1_OPEN		(SM5714_TC_INT1_ATTACH | \
@@ -457,6 +463,38 @@ static int sm5714_tc_sbu_wet(struct sm5714_tc *tc)
 	return min(sbu1, sbu2) >= 2 || max(biased1, biased2) <= SM5714_TC_SBU_ON_THRESHOLD;
 }
 
+static int sm5714_tc_enable_water_detection(struct sm5714_tc *tc)
+{
+	static const struct reg_sequence setup[] = {
+		{ SM5714_TC_CORR_CNTL5, 0x00 },
+		{ 0xef, 0x20 },	/* Samsung's water detector setup register */
+		{ SM5714_TC_CORR_CNTL4, 0x03 },
+		{ SM5714_TC_CORR_OPT4, 0x7b },	/* Allow Rp detection when wet */
+		{ SM5714_TC_CORR_CNTL9, 0x10 },
+		{ SM5714_TC_CORR_TH3, 0x29 },	/* CC detection at 1 MOhm */
+		{ SM5714_TC_CORR_TH7, 0x29 },	/* SBU detection at 1 MOhm */
+		{ SM5714_TC_CORR_TH6, 0x13 },	/* Release at 1.2 MOhm */
+	};
+	struct reg_sequence saved[ARRAY_SIZE(setup)] = {};
+	int ret, i;
+
+	for (i = 0; i < ARRAY_SIZE(setup); i++) {
+		saved[i].reg = setup[i].reg;
+		ret = regmap_read(tc->regmap, saved[i].reg, &saved[i].def);
+		if (ret)
+			return ret;
+	}
+
+	ret = regmap_multi_reg_write(tc->regmap, setup, ARRAY_SIZE(setup));
+	if (ret) {
+		/* Restore the old comparator configuration after a partial write. */
+		for (i = ARRAY_SIZE(saved) - 1; i >= 0; i--)
+			if (regmap_write(tc->regmap, saved[i].reg, saved[i].def))
+				dev_err(tc->dev, "cannot restore water detector register %#x\n", saved[i].reg);
+	}
+	return ret;
+}
+
 static int sm5714_tc_check_boot_water(struct sm5714_tc *tc)
 {
 	unsigned int status2, status3, adc_control;
@@ -726,6 +764,13 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		tc->port_type = TYPEC_PORT_SNK;
 		tc->polling = true;
 		tc->boot_water_check = device_property_read_bool(dev, "siliconmitus,boot-water-check");
+		if (tc->boot_water_check) {
+			ret = sm5714_tc_enable_water_detection(tc);
+			if (ret) {
+				dev_err_probe(dev, ret, "cannot configure water detection\n");
+				goto put_connector;
+			}
+		}
 		tc->supply = devm_power_supply_register(dev, &sm5714_tc_supply_desc, &config);
 		if (IS_ERR(tc->supply)) {
 			ret = dev_err_probe(dev, PTR_ERR(tc->supply), "cannot register port health\n");
