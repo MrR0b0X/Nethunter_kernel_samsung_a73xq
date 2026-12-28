@@ -98,7 +98,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	skb->dev = ep->egress_dev;
 
-	if ((port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV5) &&
+	if (rmnet_map_v5_rx(port->data_format) &&
 	    (map_header->flags & MAP_NEXT_HEADER_FLAG)) {
 		u8 hdr = skb->data[sizeof(*map_header)];
 
@@ -168,7 +168,7 @@ static int rmnet_map_egress_handler(struct sk_buff *skb,
 	if (port->data_format & RMNET_FLAGS_EGRESS_MAP_CKSUMV4) {
 		additional_header_len = sizeof(struct rmnet_map_ul_csum_header);
 		csum_type = RMNET_FLAGS_EGRESS_MAP_CKSUMV4;
-	} else if (port->data_format & RMNET_FLAGS_EGRESS_MAP_CKSUMV5) {
+	} else if (rmnet_map_v5_tx(port->data_format)) {
 		additional_header_len = sizeof(struct rmnet_map_v5_csum_header);
 		csum_type = RMNET_FLAGS_EGRESS_MAP_CKSUMV5;
 	}
@@ -183,7 +183,8 @@ static int rmnet_map_egress_handler(struct sk_buff *skb,
 						 csum_type);
 
 	map_header = rmnet_map_add_map_header(skb, additional_header_len,
-					      port, 0);
+					      csum_type == RMNET_FLAGS_EGRESS_MAP_CKSUMV5,
+					      RMNET_MAP_NO_PAD_BYTES);
 	if (!map_header)
 		return -ENOMEM;
 

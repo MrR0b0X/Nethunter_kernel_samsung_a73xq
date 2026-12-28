@@ -294,7 +294,7 @@ sw_csum:
  */
 struct rmnet_map_header *rmnet_map_add_map_header(struct sk_buff *skb,
 						  int hdrlen,
-						  struct rmnet_port *port,
+						  bool next_header,
 						  int pad)
 {
 	struct rmnet_map_header *map_header;
@@ -306,7 +306,7 @@ struct rmnet_map_header *rmnet_map_add_map_header(struct sk_buff *skb,
 	memset(map_header, 0, sizeof(struct rmnet_map_header));
 
 	/* Set next_hdr bit for csum offload packets */
-	if (port->data_format & RMNET_FLAGS_EGRESS_MAP_CKSUMV5)
+	if (next_header)
 		map_header->flags |= MAP_NEXT_HEADER_FLAG;
 
 	if (pad == RMNET_MAP_NO_PAD_BYTES) {
@@ -328,7 +328,7 @@ struct rmnet_map_header *rmnet_map_add_map_header(struct sk_buff *skb,
 done:
 	map_header->pkt_len = htons(map_datalen + padding);
 	/* This is a data packet, so the CMD bit is 0 */
-	map_header->flags = padding & MAP_PAD_LEN_MASK;
+	map_header->flags |= padding & MAP_PAD_LEN_MASK;
 
 	return map_header;
 }
@@ -353,7 +353,7 @@ u32 rmnet_map_validate_packet_len(struct sk_buff *skb, struct rmnet_port *port)
 
 	if (port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV4) {
 		packet_len += sizeof(struct rmnet_map_dl_csum_trailer);
-	} else if ((port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV5) &&
+	} else if (rmnet_map_v5_rx(port->data_format) &&
 		   !(flags & MAP_CMD_FLAG)) {
 		if (!(flags & MAP_NEXT_HEADER_FLAG) ||
 		    skb_copy_bits(skb, sizeof(*maph), &next_hdr, sizeof(next_hdr)))
