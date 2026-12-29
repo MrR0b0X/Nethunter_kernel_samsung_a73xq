@@ -16,6 +16,7 @@
 #include <linux/log2.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/pm.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
@@ -119,6 +120,8 @@
 
 #define SX9360_REG_WHOAMI		0xfa
 #define   SX9360_WHOAMI_VALUE				0x60
+#define   SX9364_WHOAMI_VALUE				0x64
+#define   SX9380_WHOAMI_VALUE				0x82
 
 #define SX9360_REG_REVISION		0xfe
 
@@ -708,10 +711,45 @@ static const struct sx_common_reg_default *
 sx9360_get_default_reg(struct device *dev, int idx,
 		       struct sx_common_reg_default *reg_def)
 {
+	/* Analog and proximity defaults from the Samsung board configurations. */
+	static const struct reg_sequence a52sxq_defaults[] = {
+		{ SX9360_REG_AFE_PARAM1_PHR, 0x36 },
+		{ SX9360_REG_AFE_PARAM1_PHM, 0x38 },
+		{ SX9360_REG_PROX_CTRL0_PHR, 0x22 },
+		{ SX9360_REG_PROX_CTRL0_PHM, 0x1a },
+		{ SX9360_REG_PROX_CTRL4, 0x35 },
+		{ SX9360_REG_PROX_CTRL5, 0x1d },
+	};
+	static const struct reg_sequence a73xq_defaults[] = {
+		{ SX9360_REG_AFE_PARAM0_PHR, 0x0c },
+		{ SX9360_REG_AFE_PARAM0_PHM, 0x0f },
+		{ SX9360_REG_AFE_PARAM1_PHM, 0x18 },
+		{ SX9360_REG_PROX_CTRL0_PHR, 0x09 },
+		{ SX9360_REG_PROX_CTRL0_PHM, 0x0a },
+		{ SX9360_REG_PROX_CTRL4, 0x25 },
+		{ SX9360_REG_PROX_CTRL5, 0x22 },
+	};
+	const struct reg_sequence *board_defaults = NULL;
+	unsigned int i, count = 0;
 	u32 raw = 0, pos = 0;
 	int ret;
 
 	memcpy(reg_def, &sx9360_default_regs[idx], sizeof(*reg_def));
+	if (of_machine_is_compatible("samsung,a52sxq") &&
+	    of_device_is_compatible(dev->of_node, "semtech,sx9364")) {
+		board_defaults = a52sxq_defaults;
+		count = ARRAY_SIZE(a52sxq_defaults);
+	} else if (of_machine_is_compatible("samsung,a73xq") &&
+		   of_device_is_compatible(dev->of_node, "semtech,sx9380")) {
+		board_defaults = a73xq_defaults;
+		count = ARRAY_SIZE(a73xq_defaults);
+	}
+	for (i = 0; i < count; i++)
+		if (board_defaults[i].reg == reg_def->reg) {
+			reg_def->def = board_defaults[i].def;
+			break;
+		}
+
 	switch (reg_def->reg) {
 	case SX9360_REG_AFE_CTRL1:
 		ret = device_property_read_u32(dev,
@@ -762,11 +800,27 @@ sx9360_get_default_reg(struct device *dev, int idx,
 
 static int sx9360_check_whoami(struct device *dev, struct iio_dev *indio_dev)
 {
-	/*
-	 * Only one sensor for this driver. Assuming the device tree
-	 * is correct, just set the sensor name.
-	 */
-	indio_dev->name = "sx9360";
+	struct sx_common_data *data = iio_priv(indio_dev);
+	unsigned int expected, id;
+	int ret;
+
+	if (of_device_is_compatible(dev->of_node, "semtech,sx9364")) {
+		expected = SX9364_WHOAMI_VALUE;
+		indio_dev->name = "sx9364";
+	} else if (of_device_is_compatible(dev->of_node, "semtech,sx9380")) {
+		expected = SX9380_WHOAMI_VALUE;
+		indio_dev->name = "sx9380";
+	} else {
+		indio_dev->name = "sx9360";
+		return 0;
+	}
+
+	ret = regmap_read(data->regmap, SX9360_REG_WHOAMI, &id);
+	if (ret)
+		return ret;
+	if (id != expected)
+		return dev_err_probe(dev, -ENODEV, "unexpected %s ID %#x\n",
+				     indio_dev->name, id);
 	return 0;
 }
 
@@ -856,6 +910,8 @@ MODULE_DEVICE_TABLE(acpi, sx9360_acpi_match);
 
 static const struct of_device_id sx9360_of_match[] = {
 	{ .compatible = "semtech,sx9360" },
+	{ .compatible = "semtech,sx9364" },
+	{ .compatible = "semtech,sx9380" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sx9360_of_match);

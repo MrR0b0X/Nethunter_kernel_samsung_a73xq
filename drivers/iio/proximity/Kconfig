@@ -183,15 +183,15 @@ config SX9324
 	  module will be called sx9324.
 
 config SX9360
-	tristate "SX9360 Semtech proximity sensor"
+	tristate "SX9360/SX9364/SX9380 Semtech proximity sensor"
 	select IIO_BUFFER
 	select IIO_TRIGGERED_BUFFER
 	select REGMAP_I2C
 	select SX_COMMON
 	depends on I2C
 	help
-	  Say Y here to build a driver for Semtech's SX9360
-	  proximity/button sensor, a simplified SX9324.
+	  Say Y here to build a driver for the Semtech SX9360, SX9364
+	  and SX9380 proximity sensors.
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called sx9360.
