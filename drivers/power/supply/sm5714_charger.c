@@ -1223,6 +1223,7 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 				   const union power_supply_propval *val)
 {
 	struct sm5714_chg *chg = power_supply_get_drvdata(psy);
+	int ret = 0;
 
 	if (psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
 		return -EINVAL;
@@ -1239,17 +1240,30 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 	}
 
 	mutex_lock(&chg->lock);
+	if (!chg->ready || chg->stopping) {
+		mutex_unlock(&chg->lock);
+		return -ESHUTDOWN;
+	}
 	if (!chg->managed) {
 		/* Start from a known state when taking over */
 		chg->managed = true;
 		chg->resync = true;
 	}
 	chg->behaviour_auto = val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
-	mutex_unlock(&chg->lock);
+	if (!chg->behaviour_auto) {
+		/* Complete the handoff before another charger can take the load. */
+		ret = sm5714_chg_disable(chg);
+		chg->resync = ret != 0;
+		if (!ret)
+			chg->charging = false;
+	}
 
 	mod_delayed_work(system_wq, &chg->poll_work, 0);
+	mutex_unlock(&chg->lock);
 
-	return 0;
+	if (!ret)
+		power_supply_changed(psy);
+	return ret;
 }
 
 static int sm5714_chg_property_is_writeable(struct power_supply *psy,
