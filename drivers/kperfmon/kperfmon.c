@@ -135,7 +135,7 @@ void WriteBuffer(struct tRingBuffer *buffer,
 		available += packet_length;
 	}
 
-	first = min(length, buffer->length - buffer->end);
+	first = min_t(unsigned long, length, buffer->length - buffer->end);
 	memcpy(buffer->data + buffer->end, data, first);
 	memcpy(buffer->data, data + first, length - first);
 	buffer->end = (buffer->end + length) % buffer->length;
