@@ -5,6 +5,7 @@
  */
 
 #include <crypto/utils.h>
+#include <linux/dcache.h>
 #include <linux/inetdevice.h>
 #include <net/addrconf.h>
 #include <linux/syscalls.h>
@@ -46,6 +47,31 @@
 #include "stats.h"
 #include "transport_tcp.h"
 #include "compress.h"
+
+static const char *ksmbd_log_filename_suffix(const char *name)
+{
+	size_t len;
+
+	if (!name)
+		return "";
+	name = kbasename(name);
+	len = strlen(name);
+	return len > 3 ? name + len - 3 : name + len;
+}
+
+static void ksmbd_log_file_io(struct file *file, loff_t offset, size_t len)
+{
+	struct name_snapshot snapshot;
+
+	if (!(ksmbd_debug_types & KSMBD_DEBUG_SMB))
+		return;
+
+	take_dentry_name_snapshot(&snapshot, file_dentry(file));
+	ksmbd_debug(SMB, "filename *%s, offset %lld, len %zu\n",
+		    ksmbd_log_filename_suffix((const char *)snapshot.name.name),
+		    offset, len);
+	release_dentry_name_snapshot(&snapshot);
+}
 
 static void __wbuf(struct ksmbd_work *work, void **req, void **rsp)
 {
@@ -4459,7 +4485,7 @@ int smb2_open(struct ksmbd_work *work)
 			goto err_out2;
 		}
 
-		ksmbd_debug(SMB, "converted name = %s\n", name);
+		ksmbd_debug(SMB, "converted name = *%s\n", ksmbd_log_filename_suffix(name));
 
 		if (posix_ctxt == false) {
 			if (strchr(name, ':')) {
@@ -4782,8 +4808,8 @@ resolve_path:
 	} else {
 		if (rc != -ENOENT)
 			goto err_out;
-		ksmbd_debug(SMB, "can not get linux path for %s, rc = %d\n",
-			    name, rc);
+		ksmbd_debug(SMB, "can not get linux path for *%s, rc = %d\n",
+			    ksmbd_log_filename_suffix(name), rc);
 		rc = 0;
 	}
 
@@ -8404,10 +8430,11 @@ static int smb2_rename(struct ksmbd_work *work,
 		goto out;
 	}
 
-	ksmbd_debug(SMB, "new name %s\n", new_name);
+	ksmbd_debug(SMB, "new name *%s\n", ksmbd_log_filename_suffix(new_name));
 	if (ksmbd_share_veto_filename(share, new_name)) {
 		rc = -ENOENT;
-		ksmbd_debug(SMB, "Can't rename vetoed file: %s\n", new_name);
+		ksmbd_debug(SMB, "Can't rename vetoed file: *%s\n",
+			    ksmbd_log_filename_suffix(new_name));
 		goto out;
 	}
 
@@ -9600,8 +9627,7 @@ int smb2_read(struct ksmbd_work *work)
 		goto out;
 	}
 
-	ksmbd_debug(SMB, "filename %pD, offset %lld, len %zu\n",
-		    fp->filp, offset, length);
+	ksmbd_log_file_io(fp->filp, offset, length);
 
 	aux_payload_buf = kvmalloc(ALIGN(length, 8), KSMBD_DEFAULT_GFP);
 	if (!aux_payload_buf) {
@@ -10083,8 +10109,7 @@ int smb2_write(struct ksmbd_work *work)
 		data_buf = (char *)(((char *)&req->hdr.ProtocolId) +
 				    data_offset);
 
-		ksmbd_debug(SMB, "filename %pD, offset %lld, len %zu\n",
-			    fp->filp, offset, length);
+		ksmbd_log_file_io(fp->filp, offset, length);
 		err = ksmbd_vfs_write(work, fp, data_buf, length, &offset,
 				      writethrough, &nbytes);
 		if (err < 0)
