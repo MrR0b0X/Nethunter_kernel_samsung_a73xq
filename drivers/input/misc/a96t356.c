@@ -14,6 +14,8 @@
 #include <linux/i2c.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
+#include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_wakeup.h>
@@ -27,6 +29,7 @@
 #define A96T356_MODEL			0x14
 #define A96T356_SAR_MODE		0x17
 #define A96T356_SW_RESET		0x1a
+#define A96T356_ALWAYS_ACTIVE		0x20
 #define A96T356_SAR_ENABLE		0x24
 #define A96T356_SAR_NOISE_THRESHOLD	0x26
 #define A96T356_SAR_BASELINE		0x28
@@ -36,6 +39,7 @@
 
 #define A96T356_CMD_ON			0x20
 #define A96T356_CMD_OFF			0x10
+#define A96T356_ACTIVE_READY		0x21
 #define A96T356_NEAR			1
 #define A96T356_FAR			2
 #define A96T356_UNKNOWN			1
@@ -43,12 +47,34 @@
 #define A96T356_NOTIFY_BOOT		3
 #define A96T356_NOTIFY_FORCE		4
 
+#define A96T356_MAIN_ADDR		0x20
+#define A96T356_SUB_ADDR		0x21
+#define A96T356_MAIN_MODEL		0xa2
+#define A96T356_SUB_MODEL		0xa3
+#define A96T356_FW_BLOCK_SIZE		32
+#define A96T356_FW_START		0x0800
+#define A96T356_FW_END			0x4000
+#define A96T356_FW_MODEL_OFFSET		1
+#define A96T356_FW_VERSION_OFFSET	5
+#define A96T356_FW_CHECKSUM_OFFSET	8
+
+enum a96t356_fw_state {
+	A96T356_FW_PASS,
+	A96T356_FW_DOWNLOADING,
+	A96T356_FW_FAIL,
+};
+
 struct a96t356 {
 	struct i2c_client *client;
 	struct input_dev *input;
 	struct input_dev *notifier;
+	struct regulator *supply;
+	struct list_head node;
 	struct mutex lock;
 	const char *name;
+	enum a96t356_fw_state fw_state;
+	bool powered;
+	bool suspended;
 	bool enabled;
 	bool near;
 	bool earjack;
@@ -64,6 +90,36 @@ struct a96t356 {
 static struct class *a96t356_sensors;
 static struct class *a96t356_events;
 static struct device *a96t356_links;
+static LIST_HEAD(a96t356_devices);
+static DEFINE_MUTEX(a96t356_devices_lock);
+
+static u8 a96t356_model_expected(const struct a96t356 *data)
+{
+	return data->client->addr == A96T356_SUB_ADDR ? A96T356_SUB_MODEL : A96T356_MAIN_MODEL;
+}
+
+static int a96t356_power(struct a96t356 *data, bool on)
+{
+	int ret;
+
+	if (data->powered == on)
+		return 0;
+
+	ret = on ? regulator_enable(data->supply) : regulator_disable(data->supply);
+	if (!ret)
+		data->powered = on;
+	return ret;
+}
+
+static void a96t356_power_off(void *arg)
+{
+	struct a96t356 *data = arg;
+	int ret;
+
+	ret = a96t356_power(data, false);
+	if (ret)
+		dev_err(&data->client->dev, "failed to disable the grip supply: %d\n", ret);
+}
 
 static int a96t356_read(struct a96t356 *data, u8 reg, void *buf, size_t len)
 {
@@ -96,6 +152,32 @@ static int a96t356_command(struct a96t356 *data, u8 reg, bool on)
 			usleep_range(10000, 11000);
 	}
 	return ret < 0 ? ret : -EIO;
+}
+
+static int a96t356_read_version(struct a96t356 *data, u8 *model, u8 *version)
+{
+	int attempt, ret, sleep_ret;
+	u8 active;
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		ret = a96t356_command(data, A96T356_ALWAYS_ACTIVE, true);
+		if (ret)
+			continue;
+		msleep(20);
+		ret = a96t356_read(data, A96T356_ALWAYS_ACTIVE, &active, sizeof(active));
+		if (!ret) {
+			if (active == A96T356_ACTIVE_READY)
+				break;
+			ret = -ETIMEDOUT;
+		}
+	}
+
+	if (!ret)
+		ret = a96t356_read(data, A96T356_FW_VERSION, version, sizeof(*version));
+	if (!ret)
+		ret = a96t356_read(data, A96T356_MODEL, model, sizeof(*model));
+	sleep_ret = a96t356_command(data, A96T356_ALWAYS_ACTIVE, false);
+	return ret ?: sleep_ret;
 }
 
 static void a96t356_report(struct a96t356 *data, bool near)
@@ -320,33 +402,316 @@ static ssize_t name_show(struct device *dev, struct device_attribute *attr, char
 {
 	struct a96t356 *data = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%s\n", data->client->addr == 0x21 ?
+	return sysfs_emit(buf, "%s\n", data->client->addr == A96T356_SUB_ADDR ?
 			  "A96T3X6_SUB" : "A96T3X6");
 }
 static DEVICE_ATTR_RO(name);
 
-static ssize_t grip_firm_version_phone_show(struct device *dev,
-					     struct device_attribute *attr,
-					     char *buf)
+static int a96t356_request_fw(struct a96t356 *data, const struct firmware **fw)
 {
-	struct a96t356 *data = dev_get_drvdata(dev);
-	const struct firmware *fw;
+	struct device *dev = &data->client->dev;
 	const char *name;
 	int ret;
 
-	ret = device_property_read_string(&data->client->dev, "firmware-name", &name);
+	ret = device_property_read_string(dev, "firmware-name", &name);
 	if (ret)
 		return ret;
+	return request_firmware_direct(fw, name, dev);
+}
 
-	ret = request_firmware_direct(&fw, name, &data->client->dev);
+static int a96t356_check_fw(struct a96t356 *data, const struct firmware *fw)
+{
+	u16 checksum = 0;
+	size_t i;
+
+	if (fw->size != A96T356_FW_BLOCK_SIZE + A96T356_FW_END - A96T356_FW_START ||
+	    fw->data[A96T356_FW_MODEL_OFFSET] != a96t356_model_expected(data) ||
+	    !fw->data[A96T356_FW_VERSION_OFFSET])
+		return -EINVAL;
+
+	for (i = A96T356_FW_BLOCK_SIZE; i < fw->size; i++)
+		checksum += fw->data[i];
+	return checksum == get_unaligned_be16(fw->data + A96T356_FW_CHECKSUM_OFFSET) ?
+		0 : -EBADMSG;
+}
+
+static int a96t356_fw_send(struct i2c_client *client, const u8 *buf, size_t len)
+{
+	int ret = i2c_master_send(client, buf, len);
+
+	if (ret < 0)
+		return ret;
+	return ret == len ? 0 : -EIO;
+}
+
+static int a96t356_fw_recv(struct i2c_client *client, u8 *buf, size_t len)
+{
+	int ret = i2c_master_recv(client, buf, len);
+
+	if (ret < 0)
+		return ret;
+	return ret == len ? 0 : -EIO;
+}
+
+static int a96t356_fw_enter(struct i2c_client *client)
+{
+	const u8 enter[] = { 0xac, 0x5b };
+	u8 reply;
+	int ret;
+
+	ret = a96t356_fw_send(client, enter, sizeof(enter));
 	if (ret)
 		return ret;
-	if (fw->size >= 32)
-		ret = sysfs_emit(buf, "0x%02x%02x\n", fw->data[1], fw->data[5]);
-	else
-		ret = -EINVAL;
-	release_firmware(fw);
+	ret = a96t356_fw_recv(client, &reply, sizeof(reply));
+	if (ret)
+		return ret;
+	return reply == 0x3b ? 0 : -ENODEV;
+}
+
+static int a96t356_fw_checksum(struct i2c_client *client, const struct firmware *fw)
+{
+	const u8 read_checksum[] = { 0xac, 0x9e, 0x00, 0x00, 0x3f, 0xff };
+	const u8 readback = 0;
+	u8 reply[6];
+	int ret;
+
+	ret = a96t356_fw_send(client, read_checksum, sizeof(read_checksum));
+	if (ret)
+		return ret;
+	usleep_range(5000, 6000);
+
+	ret = a96t356_fw_send(client, &readback, sizeof(readback));
+	if (ret)
+		return ret;
+	usleep_range(5000, 6000);
+
+	ret = a96t356_fw_recv(client, reply, sizeof(reply));
+	if (ret)
+		return ret;
+	return get_unaligned_be16(reply + 4) ==
+	       get_unaligned_be16(fw->data + A96T356_FW_CHECKSUM_OFFSET) ? 0 : -EBADMSG;
+}
+
+static int a96t356_fw_program(struct i2c_client *client, const struct firmware *fw)
+{
+	const u8 erase[] = { 0xac, 0x2d };
+	u8 block[4 + A96T356_FW_BLOCK_SIZE] = { 0xac, 0x7a };
+	unsigned int addr, offset;
+	int ret, status;
+	u8 busy;
+
+	ret = a96t356_fw_send(client, erase, sizeof(erase));
+	if (ret)
+		return ret;
+	msleep(1400);
+
+	for (addr = A96T356_FW_START, offset = A96T356_FW_BLOCK_SIZE;
+	     offset < fw->size; addr += A96T356_FW_BLOCK_SIZE, offset += A96T356_FW_BLOCK_SIZE) {
+		put_unaligned_be16(addr, block + 2);
+		memcpy(block + 4, fw->data + offset, A96T356_FW_BLOCK_SIZE);
+		ret = a96t356_fw_send(client, block, sizeof(block));
+		if (ret)
+			return ret;
+		usleep_range(3000, 3500);
+		ret = read_poll_timeout(a96t356_fw_recv, status, status || !busy,
+					1000, 500000, false, client, &busy, sizeof(busy));
+		if (ret || status)
+			return ret ?: status;
+	}
+
+	return a96t356_fw_checksum(client, fw);
+}
+
+static struct a96t356 *a96t356_peer(struct a96t356 *data)
+{
+	struct a96t356 *peer;
+
+	lockdep_assert_held(&a96t356_devices_lock);
+	list_for_each_entry(peer, &a96t356_devices, node) {
+		if (peer != data && peer->client->adapter == data->client->adapter &&
+		    regulator_is_equal(peer->supply, data->supply))
+			return peer;
+	}
+	return NULL;
+}
+
+static int a96t356_power_cycle(struct a96t356 *data, struct a96t356 *peer)
+{
+	int ret, data_ret, peer_ret;
+
+	ret = a96t356_power(data, false);
+	if (ret)
+		return ret;
+	ret = a96t356_power(peer, false);
+	if (ret)
+		goto restore;
+
+	ret = regulator_is_enabled(data->supply);
+	if (ret > 0)
+		ret = -EBUSY;
+	if (!ret)
+		msleep(50);
+
+restore:
+	data_ret = a96t356_power(data, true);
+	peer_ret = a96t356_power(peer, true);
+	if (ret)
+		return ret;
+	return data_ret ?: peer_ret;
+}
+
+static int a96t356_restore_grip(struct a96t356 *data)
+{
+	int ret;
+
+	if (!data->powered) {
+		ret = a96t356_power(data, true);
+		if (ret)
+			goto fail;
+		msleep(150);
+	}
+
+	ret = a96t356_command(data, A96T356_SAR_MODE, data->earjack);
+	if (!ret) {
+		msleep(40);
+		ret = a96t356_command(data, A96T356_SAR_ENABLE, data->enabled);
+	}
+	if (ret)
+		goto fail;
+
+	if (data->enabled) {
+		a96t356_report_initial(data);
+		enable_irq(data->client->irq);
+	}
+	return 0;
+
+fail:
+	data->enabled = false;
+	dev_err(&data->client->dev, "failed to restore grip sensing: %d\n", ret);
 	return ret;
+}
+
+static int a96t356_flash(struct a96t356 *data, struct a96t356 *peer,
+			 const struct firmware *fw)
+{
+	const u8 exit[] = { 0xac, 0xe1 };
+	int attempt, ret, exit_ret, restore_ret, peer_ret;
+	u8 model, version;
+
+	if (data->enabled)
+		disable_irq_nosync(data->client->irq);
+	if (peer->enabled)
+		disable_irq_nosync(peer->client->irq);
+
+	for (attempt = 0; attempt < 5; attempt++) {
+		ret = a96t356_power_cycle(data, peer);
+		if (ret)
+			goto settle;
+
+		usleep_range(45000, 46000);
+		ret = a96t356_fw_enter(data->client);
+		if (!ret)
+			break;
+	}
+
+	if (!ret) {
+		ret = a96t356_fw_program(data->client, fw);
+		exit_ret = a96t356_fw_send(data->client, exit, sizeof(exit));
+		if (!ret)
+			ret = exit_ret;
+	}
+
+	restore_ret = a96t356_power_cycle(data, peer);
+	if (!ret)
+		ret = restore_ret;
+
+settle:
+	msleep(150);
+
+	if (!ret) {
+		ret = a96t356_read_version(data, &model, &version);
+		if (!ret && (model != fw->data[A96T356_FW_MODEL_OFFSET] ||
+			     version != fw->data[A96T356_FW_VERSION_OFFSET]))
+			ret = -EBADMSG;
+	}
+
+	restore_ret = a96t356_restore_grip(data);
+	peer_ret = a96t356_restore_grip(peer);
+	if (ret)
+		return ret;
+	return restore_ret ?: peer_ret;
+}
+
+static ssize_t grip_firm_update_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct a96t356 *data = dev_get_drvdata(dev);
+	const struct firmware *fw __free(firmware) = NULL;
+	struct a96t356 *peer;
+	int ret;
+
+	if (!sysfs_streq(buf, "s") && !sysfs_streq(buf, "S"))
+		return -EINVAL;
+
+	guard(mutex)(&a96t356_devices_lock);
+	peer = a96t356_peer(data);
+	if (!peer || list_empty(&data->node))
+		return -ENODEV;
+
+	guard(mutex)(&data->lock);
+	mutex_lock_nested(&peer->lock, SINGLE_DEPTH_NESTING);
+	if (data->removing || peer->removing || data->suspended || peer->suspended) {
+		ret = -EBUSY;
+		goto unlock_peer;
+	}
+
+	WRITE_ONCE(data->fw_state, A96T356_FW_DOWNLOADING);
+	ret = a96t356_request_fw(data, &fw);
+	if (!ret)
+		ret = a96t356_check_fw(data, fw);
+	if (!ret)
+		ret = a96t356_flash(data, peer, fw);
+	WRITE_ONCE(data->fw_state, ret ? A96T356_FW_FAIL : A96T356_FW_PASS);
+
+unlock_peer:
+	mutex_unlock(&peer->lock);
+	return ret ?: count;
+}
+static DEVICE_ATTR(grip_firm_update, 0220, NULL, grip_firm_update_store);
+
+static ssize_t grip_firm_update_status_show(struct device *dev,
+					    struct device_attribute *attr,
+					    char *buf)
+{
+	struct a96t356 *data = dev_get_drvdata(dev);
+
+	switch (READ_ONCE(data->fw_state)) {
+	case A96T356_FW_DOWNLOADING:
+		return sysfs_emit(buf, "Downloading\n");
+	case A96T356_FW_FAIL:
+		return sysfs_emit(buf, "Fail\n");
+	default:
+		return sysfs_emit(buf, "PASS\n");
+	}
+}
+static DEVICE_ATTR_RO(grip_firm_update_status);
+
+static ssize_t grip_firm_version_phone_show(struct device *dev,
+					    struct device_attribute *attr,
+					    char *buf)
+{
+	struct a96t356 *data = dev_get_drvdata(dev);
+	const struct firmware *fw __free(firmware) = NULL;
+	int ret;
+
+	ret = a96t356_request_fw(data, &fw);
+	if (ret)
+		return ret;
+	if (fw->size < A96T356_FW_BLOCK_SIZE)
+		return -EINVAL;
+	return sysfs_emit(buf, "0x%02x%02x\n",
+			  fw->data[A96T356_FW_MODEL_OFFSET], fw->data[A96T356_FW_VERSION_OFFSET]);
 }
 static DEVICE_ATTR_RO(grip_firm_version_phone);
 
@@ -358,10 +723,7 @@ static ssize_t grip_firm_version_panel_show(struct device *dev, struct device_at
 	int ret;
 
 	guard(mutex)(&data->lock);
-	ret = a96t356_read(data, A96T356_MODEL, &model, 1);
-	if (ret)
-		return ret;
-	ret = a96t356_read(data, A96T356_FW_VERSION, &version, 1);
+	ret = a96t356_read_version(data, &model, &version);
 	if (ret)
 		return ret;
 
@@ -512,6 +874,8 @@ static struct attribute *a96t356_sensor_attrs[] = {
 	&dev_attr_name.attr,
 	&dev_attr_grip_firm_version_phone.attr,
 	&dev_attr_grip_firm_version_panel.attr,
+	&dev_attr_grip_firm_update.attr,
+	&dev_attr_grip_firm_update_status.attr,
 	&dev_attr_grip.attr,
 	&dev_attr_grip_raw.attr,
 	&dev_attr_grip_baseline.attr,
@@ -568,6 +932,14 @@ static void a96t356_shutdown(struct i2c_client *client)
 	a96t356_quiesce(i2c_get_clientdata(client));
 }
 
+static void a96t356_remove(struct i2c_client *client)
+{
+	struct a96t356 *data = i2c_get_clientdata(client);
+
+	guard(mutex)(&a96t356_devices_lock);
+	list_del_init(&data->node);
+}
+
 static int a96t356_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -578,6 +950,8 @@ static int a96t356_probe(struct i2c_client *client)
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
 		return -EOPNOTSUPP;
+	if (client->addr != A96T356_MAIN_ADDR && client->addr != A96T356_SUB_ADDR)
+		return -ENODEV;
 	if (client->irq <= 0)
 		return dev_err_probe(dev, -EINVAL, "missing grip IRQ\n");
 
@@ -586,6 +960,7 @@ static int a96t356_probe(struct i2c_client *client)
 		return -ENOMEM;
 	data->client = client;
 	data->motion = true;
+	INIT_LIST_HEAD(&data->node);
 	ret = device_property_read_string(dev, "label", &data->name);
 	if (ret)
 		return dev_err_probe(dev, ret, "missing sensor label\n");
@@ -595,15 +970,25 @@ static int a96t356_probe(struct i2c_client *client)
 		return ret;
 	i2c_set_clientdata(client, data);
 
-	ret = devm_regulator_get_enable(dev, "vdd");
+	data->supply = devm_regulator_get(dev, "vdd");
+	if (IS_ERR(data->supply))
+		return dev_err_probe(dev, PTR_ERR(data->supply), "failed to get the grip supply\n");
+
+	ret = a96t356_power(data, true);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to enable the grip supply\n");
+	ret = devm_add_action_or_reset(dev, a96t356_power_off, data);
+	if (ret)
+		return ret;
+
+	/* Normal firmware needs longer to start than the bootloader. */
+	msleep(150);
 
 	ret = a96t356_read(data, A96T356_MODEL, &model, 1);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to read sensor model\n");
 
-	if (model != (client->addr == 0x21 ? 0xa3 : 0xa2))
+	if (model != a96t356_model_expected(data))
 		return dev_err_probe(dev, -ENODEV, "unexpected sensor model %#x\n", model);
 
 	ret = a96t356_command(data, A96T356_SAR_ENABLE, false);
@@ -657,7 +1042,13 @@ static int a96t356_probe(struct i2c_client *client)
 					   a96t356_sensor_groups, "%s", data->name);
 	if (IS_ERR(sensor))
 		return PTR_ERR(sensor);
-	return devm_add_action_or_reset(dev, a96t356_remove_sensor, sensor);
+	ret = devm_add_action_or_reset(dev, a96t356_remove_sensor, sensor);
+	if (ret)
+		return ret;
+
+	scoped_guard(mutex, &a96t356_devices_lock)
+		list_add_tail(&data->node, &a96t356_devices);
+	return 0;
 
 quiesce:
 	a96t356_quiesce(data);
@@ -682,6 +1073,8 @@ static int a96t356_suspend(struct device *dev)
 		if (ret && !data->earjack)
 			a96t356_command(data, A96T356_SAR_MODE, false);
 	}
+	if (!ret)
+		data->suspended = true;
 	return ret;
 }
 
@@ -698,6 +1091,7 @@ static int a96t356_resume(struct device *dev)
 	ret = a96t356_command(data, A96T356_SAR_MODE, data->earjack);
 	if (!ret)
 		msleep(40);
+	data->suspended = false;
 	return ret;
 }
 static DEFINE_SIMPLE_DEV_PM_OPS(a96t356_pm, a96t356_suspend, a96t356_resume);
@@ -715,6 +1109,7 @@ static struct i2c_driver a96t356_driver = {
 		.pm = pm_sleep_ptr(&a96t356_pm),
 	},
 	.probe = a96t356_probe,
+	.remove = a96t356_remove,
 	.shutdown = a96t356_shutdown,
 };
 
