@@ -9,6 +9,7 @@
 #include <linux/netlink.h>
 #include <linux/netdevice.h>
 #include "rmnet_config.h"
+#include "rmnet_genl.h"
 #include "rmnet_handlers.h"
 #include "rmnet_vnd.h"
 #include "rmnet_private.h"
@@ -596,12 +597,19 @@ static int __init rmnet_init(void)
 		unregister_netdevice_notifier(&rmnet_dev_notifier);
 		return rc;
 	}
+
+	rc = rmnet_core_genl_init();
+	if (rc) {
+		rtnl_link_unregister(&rmnet_link_ops);
+		unregister_netdevice_notifier(&rmnet_dev_notifier);
+	}
 	return rc;
 }
 
 static void __exit rmnet_exit(void)
 {
 	rtnl_link_unregister(&rmnet_link_ops);
+	rmnet_core_genl_exit();
 	unregister_netdevice_notifier(&rmnet_dev_notifier);
 }
 

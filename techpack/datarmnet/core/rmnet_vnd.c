@@ -9,6 +9,7 @@
 #include <linux/if_arp.h>
 #include <net/pkt_sched.h>
 #include "rmnet_config.h"
+#include "rmnet_genl.h"
 #include "rmnet_handlers.h"
 #include "rmnet_private.h"
 #include "rmnet_map.h"
@@ -56,6 +57,7 @@ static netdev_tx_t rmnet_vnd_start_xmit(struct sk_buff *skb,
 
 	priv = netdev_priv(dev);
 	if (priv->real_dev) {
+		rmnet_core_account_tx(skb->len);
 		rmnet_egress_handler(skb);
 	} else {
 		this_cpu_inc(priv->pcpu_stats->stats.tx_drops);
