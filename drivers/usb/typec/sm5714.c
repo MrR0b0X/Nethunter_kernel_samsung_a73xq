@@ -869,8 +869,8 @@ static int sm5714_tc_probe(struct i2c_client *client)
 		dev_info(dev, "no interrupt: CC is looked at every second\n");
 	}
 
-	guard(mutex)(&tc->lock);
-	tc->ready = true;
+	scoped_guard(mutex, &tc->lock)
+		tc->ready = true;
 	return 0;
 
 put_role_switch:
