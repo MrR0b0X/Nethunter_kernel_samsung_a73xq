@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config MST_LDO
+	bool "Samsung magnetic secure transmission"
+	depends on ARCH_QCOM && GPIOLIB && QCOM_SCM && SYSFS
+	help
+	  Support the Samsung Galaxy A52s MST controller on regional boards
+	  fitted with the hardware. The device tree selects the GPIO or QSEE
+	  transport used by the board.

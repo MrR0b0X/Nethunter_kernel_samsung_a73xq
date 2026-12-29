@@ -44,6 +44,7 @@ source "drivers/block/Kconfig"
 source "drivers/nvme/Kconfig"
 
 source "drivers/misc/Kconfig"
+source "drivers/mstdrv/Kconfig"
 
 source "drivers/scsi/Kconfig"
 
