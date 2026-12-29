@@ -799,6 +799,13 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_HEALTH:
 		ret = s2mu106_charger_health(client);
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL0);
+		if (ret >= 0)
+			ret = FIELD_GET(S2MU106_CTRL0_MODE, ret) == S2MU106_MODE_CHARGE ?
+				POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+				POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
 		if (ret >= 0)
@@ -850,6 +857,48 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	return 0;
 }
 
+static int s2mu106_set_charge_behaviour(struct s2mu106_charger *chg, int behaviour)
+{
+	struct i2c_client *client = chg->client;
+	int mode, ret;
+
+	ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL0);
+	if (ret < 0)
+		return ret;
+	mode = FIELD_GET(S2MU106_CTRL0_MODE, ret);
+	if (mode != S2MU106_MODE_OFF && mode != S2MU106_MODE_BUCK &&
+	    mode != S2MU106_MODE_CHARGE)
+		return -EBUSY;
+
+	switch (behaviour) {
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
+		if (mode != S2MU106_MODE_CHARGE)
+			return 0;
+		/* Stock CHARGING_OFF keeps the buck available to power the system. */
+		mode = S2MU106_MODE_BUCK;
+		break;
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
+		if (mode == S2MU106_MODE_CHARGE)
+			return 0;
+		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
+		if (ret < 0)
+			return ret;
+		if (!(ret & S2MU106_BAT_PRESENT))
+			return -ENODEV;
+		ret = s2mu106_charger_health(client);
+		if (ret < 0)
+			return ret;
+		if (ret != POWER_SUPPLY_HEALTH_GOOD)
+			return -EAGAIN;
+		mode = S2MU106_MODE_CHARGE;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return s2mu106_update_bits(client, S2MU106_CTRL0, S2MU106_CTRL0_MODE, mode);
+}
+
 static int s2mu106_charger_set_property(struct power_supply *psy,
 					enum power_supply_property prop,
 					const union power_supply_propval *val)
@@ -858,13 +907,6 @@ static int s2mu106_charger_set_property(struct power_supply *psy,
 	unsigned int code;
 	int ret;
 
-	if (prop != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT || val->intval < 0)
-		return -EINVAL;
-
-	/* Round down so the charger stays within the negotiated current. */
-	code = max(val->intval - S2MU106_INPUT_MIN_UA, 0) / S2MU106_INPUT_STEP_UA;
-	code = min_t(unsigned int, code, S2MU106_INPUT_MAX_CODE);
-
 	{
 		guard(mutex)(&chg->otg_lock);
 
@@ -872,13 +914,34 @@ static int s2mu106_charger_set_property(struct power_supply *psy,
 			return -ESHUTDOWN;
 		if (chg->otg_on || chg->restore_otg)
 			return -EBUSY;
-		ret = s2mu106_update_bits(chg->client, S2MU106_CTRL1,
-					  S2MU106_INPUT_CURRENT,
-					  FIELD_PREP(S2MU106_INPUT_CURRENT, code));
+		switch (prop) {
+		case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+			if (val->intval < 0)
+				return -EINVAL;
+
+			/* Round down to the negotiated input current. */
+			code = max(val->intval - S2MU106_INPUT_MIN_UA, 0) / S2MU106_INPUT_STEP_UA;
+			code = min_t(unsigned int, code, S2MU106_INPUT_MAX_CODE);
+			ret = s2mu106_update_bits(chg->client, S2MU106_CTRL1,
+						  S2MU106_INPUT_CURRENT,
+						  FIELD_PREP(S2MU106_INPUT_CURRENT, code));
+			break;
+		case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+			ret = s2mu106_set_charge_behaviour(chg, val->intval);
+			break;
+		default:
+			return -EINVAL;
+		}
 	}
 	if (!ret)
 		power_supply_changed(psy);
 	return ret;
+}
+
+static int s2mu106_charger_property_is_writeable(struct power_supply *psy,
+						enum power_supply_property prop)
+{
+	return prop == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
 }
 
 static const enum power_supply_property s2mu106_charger_properties[] = {
@@ -886,6 +949,7 @@ static const enum power_supply_property s2mu106_charger_properties[] = {
 	POWER_SUPPLY_PROP_USB_TYPE,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
@@ -905,6 +969,9 @@ static const struct power_supply_desc s2mu106_charger_desc = {
 	.num_properties = ARRAY_SIZE(s2mu106_charger_properties),
 	.get_property = s2mu106_charger_get_property,
 	.set_property = s2mu106_charger_set_property,
+	.property_is_writeable = s2mu106_charger_property_is_writeable,
+	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
 };
 
 static void s2mu106_charger_poll(struct work_struct *work)
