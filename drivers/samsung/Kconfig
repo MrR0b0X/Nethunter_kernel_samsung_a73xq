@@ -6,3 +6,10 @@ config DRV_SAMSUNG
 
 config SAMSUNG_PRODUCT_SHIP
 	def_bool DRV_SAMSUNG
+
+config SEC_BOOTSTAT
+	bool "Samsung boot statistics"
+	depends on DRV_SAMSUNG && PROC_FS
+	help
+	  Record the bootloader, kernel and Android boot events exposed by
+	  Samsung devices, and retain the most recent suspend progress.

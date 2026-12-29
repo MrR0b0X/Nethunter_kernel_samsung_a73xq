@@ -24,6 +24,7 @@
 #include <linux/slab.h>
 #include <linux/export.h>
 #include <linux/suspend.h>
+#include <linux/samsung/sec_bootstat.h>
 #include <linux/syscore_ops.h>
 #include <linux/swait.h>
 #include <linux/ftrace.h>
@@ -388,7 +389,9 @@ static int suspend_prepare(suspend_state_t state)
 
 	filesystems_freeze(filesystem_freeze_enabled);
 	trace_suspend_resume(TPS("freeze_processes"), 0, true);
+	sec_bootstat_suspend(SEC_BOOTSTAT_FREEZE_START);
 	error = suspend_freeze_processes();
+	sec_bootstat_suspend(SEC_BOOTSTAT_FREEZE_END);
 	trace_suspend_resume(TPS("freeze_processes"), 0, false);
 	if (!error)
 		return 0;
@@ -522,6 +525,7 @@ int suspend_devices_and_enter(suspend_state_t state)
 	if (error)
 		goto Close;
 
+	sec_bootstat_suspend(SEC_BOOTSTAT_CONSOLE);
 	console_suspend_all();
 	suspend_test_start();
 	error = dpm_suspend_start(PMSG_SUSPEND);
@@ -600,11 +604,13 @@ static int enter_state(suspend_state_t state)
 
 	if (sync_on_suspend_enabled) {
 		trace_suspend_resume(TPS("sync_filesystems"), 0, true);
+		sec_bootstat_suspend(SEC_BOOTSTAT_SYNC_START);
 
 		error = pm_sleep_fs_sync();
 		if (error)
 			goto Unlock;
 
+		sec_bootstat_suspend(SEC_BOOTSTAT_SYNC_END);
 		trace_suspend_resume(TPS("sync_filesystems"), 0, false);
 	}
 
