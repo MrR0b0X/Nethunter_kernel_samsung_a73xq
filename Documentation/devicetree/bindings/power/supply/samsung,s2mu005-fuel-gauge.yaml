@@ -11,6 +11,14 @@ maintainers:
 
 allOf:
   - $ref: power-supply.yaml#
+  - if:
+      properties:
+        compatible:
+          const: samsung,s2mu005-fuel-gauge
+    then:
+      properties:
+        io-channels: false
+        io-channel-names: false
 
 properties:
   compatible:
@@ -23,6 +31,17 @@ properties:
 
   interrupts:
     maxItems: 1
+
+  io-channels:
+    maxItems: 1
+    description: Battery thermistor channel provided by the PMIC ADC.
+
+  io-channel-names:
+    const: battery-temp
+
+dependencies:
+  io-channels: [io-channel-names]
+  io-channel-names: [io-channels]
 
 required:
   - compatible

@@ -10,6 +10,7 @@
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
+#include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
 #include <linux/power_supply.h>
@@ -44,6 +45,7 @@ struct s2mu005_fg {
 	struct i2c_client *client;
 	struct regmap *regmap;
 	struct power_supply *psy;
+	struct iio_channel *battery_temp;
 	struct mutex monout_mutex;
 	bool has_monout;
 };
@@ -306,6 +308,7 @@ static const enum power_supply_property s2mu106_fg_properties[] = {
 	POWER_SUPPLY_PROP_CURRENT_AVG,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_TEMP,
 };
 
 static int s2mu106_fg_get_property(struct power_supply *psy,
@@ -313,6 +316,18 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 				   union power_supply_propval *val)
 {
 	struct s2mu005_fg *priv = power_supply_get_drvdata(psy);
+
+	if (psp == POWER_SUPPLY_PROP_TEMP) {
+		int millicelsius, ret;
+
+		if (!IS_REACHABLE(CONFIG_IIO) || !priv->battery_temp)
+			return -ENODATA;
+		ret = iio_read_channel_processed(priv->battery_temp, &millicelsius);
+		if (ret < 0)
+			return ret;
+		val->intval = DIV_ROUND_CLOSEST(millicelsius, 100);
+		return 0;
+	}
 
 	if (psp == POWER_SUPPLY_PROP_VOLTAGE_AVG || psp == POWER_SUPPLY_PROP_CURRENT_AVG)
 		return s2mu106_fg_get_average(priv, psp == POWER_SUPPLY_PROP_VOLTAGE_AVG,
@@ -377,6 +392,14 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
 
 	variant = device_get_match_data(dev);
 	priv->has_monout = variant->has_monout;
+
+	if (IS_REACHABLE(CONFIG_IIO) && variant == &s2mu106_fg_variant &&
+	    device_property_present(dev, "io-channels")) {
+		priv->battery_temp = devm_iio_channel_get(dev, "battery-temp");
+		if (IS_ERR(priv->battery_temp))
+			return dev_err_probe(dev, PTR_ERR(priv->battery_temp),
+					     "battery thermistor unavailable\n");
+	}
 
 	psy_cfg.drv_data = priv;
 	psy_cfg.fwnode = dev_fwnode(dev);
