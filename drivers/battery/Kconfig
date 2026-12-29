@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config SAMSUNG_DIRECT_CHARGING
+	bool "Samsung SM7325 USB PPS direct chargers"
+	depends on I2C=y && POWER_SUPPLY=y && TYPEC_TCPM=y
+	select REGMAP_I2C
+	help
+	  Build the PCA9468 and SM5451 direct charging drivers inline.
