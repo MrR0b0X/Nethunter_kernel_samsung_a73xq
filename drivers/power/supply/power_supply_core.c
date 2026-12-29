@@ -652,7 +652,7 @@ EXPORT_SYMBOL_GPL(power_supply_put);
 
 static int power_supply_match_device_fwnode(struct device *dev, const void *data)
 {
-	return dev->parent && dev_fwnode(dev->parent) == data;
+	return dev_fwnode(dev) == data || (dev->parent && dev_fwnode(dev->parent) == data);
 }
 
 /**

@@ -4853,6 +4853,10 @@ static int tcpm_pd_build_pps_request(struct tcpm_port *port, u32 *rdo)
 		 port->vconn_role == TYPEC_SOURCE ? "source" : "sink",
 		 port->polarity);
 
+	if (port->tcpc->allow_pps_request &&
+	    !port->tcpc->allow_pps_request(port->tcpc, out_mv, op_ma))
+		return -EPERM;
+
 	*rdo = RDO_PROG(src_pdo_index + 1, out_mv, op_ma, flags);
 
 	tcpm_log(port, "Requesting APDO %d: %u mV, %u mA",
@@ -8826,6 +8830,8 @@ static int devm_tcpm_psy_register(struct tcpm_port *port)
 	port->psy_desc.property_is_writeable = tcpm_psy_prop_writeable;
 
 	port->usb_type = POWER_SUPPLY_USB_TYPE_C;
+	if (port->tcpc->allow_pps_request)
+		psy_cfg.fwnode = port->tcpc->fwnode;
 
 	port->psy = devm_power_supply_register(port->dev, &port->psy_desc,
 					       &psy_cfg);

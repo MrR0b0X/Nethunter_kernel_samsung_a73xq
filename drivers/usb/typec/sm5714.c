@@ -718,6 +718,20 @@ static int sm5714_pd_set_current_limit(struct tcpc_dev *tcpc, u32 max_ma, u32 mv
 					 &value);
 }
 
+static bool sm5714_pd_allow_pps_request(struct tcpc_dev *tcpc, u32 mv, u32 ma)
+{
+	struct sm5714_tc *tc = sm5714_pd_to_tc(tcpc);
+	union power_supply_propval value;
+
+	if (mv <= 5200 && ma <= 500)
+		return true;
+
+	return tc->charger &&
+	       !power_supply_get_property(tc->charger, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					   &value) &&
+	       value.intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE;
+}
+
 static struct tcpm_port *sm5714_pd_register(struct sm5714_tc *tc, struct fwnode_handle *connector)
 {
 	int ret;
@@ -727,6 +741,7 @@ static struct tcpm_port *sm5714_pd_register(struct sm5714_tc *tc, struct fwnode_
 		.init = sm5714_pd_init,
 		.get_vbus = sm5714_pd_vbus_present,
 		.get_current_limit = sm5714_pd_get_current_limit,
+		.allow_pps_request = sm5714_pd_allow_pps_request,
 		.get_cc = sm5714_pd_get_cc,
 		.set_cc = sm5714_pd_set_cc,
 		.start_toggling = sm5714_pd_start_toggling,
