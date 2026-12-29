@@ -50,6 +50,9 @@
 #define S2MU106_QBAT_OFF_ON_OCP		BIT(4)
 #define S2MU106_CTRL10			0x22
 #define S2MU106_FIRST_TOPOFF_CURRENT	GENMASK(7, 4)
+#define S2MU106_BUCK_SYNC		0x3a
+#define S2MU106_BUCK_SYNC_MODE		GENMASK(1, 0)
+#define S2MU106_BUCK_ASYNC		3
 #define S2MU106_INPUT_SENSE		0x3b
 #define S2MU106_INPUT_SENSE_MASK		GENMASK(3, 2)
 #define S2MU106_INPUT_SENSE_ON		BIT(2)
@@ -162,6 +165,8 @@ struct s2mu106_charger {
 	bool restore_otg;
 	bool restore_probe;
 	bool otg_on;
+	bool direct_isolated;
+	u8 direct_sync;
 	bool stopping;
 	u8 last_state[3];
 	enum power_supply_usb_type last_usb_type;
@@ -556,7 +561,7 @@ static int s2mu106_otg_enable(struct regulator_dev *rdev)
 	guard(mutex)(&chg->otg_lock);
 	if (!chg->meter_ready)
 		return -ENODATA;
-	if (chg->stopping || chg->restore_otg)
+	if (chg->stopping || chg->restore_otg || chg->direct_isolated)
 		return -EBUSY;
 	ret = s2mu106_check_vsafe0v(chg);
 	if (ret)
@@ -801,10 +806,15 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_CTRL0);
-		if (ret >= 0)
-			ret = FIELD_GET(S2MU106_CTRL0_MODE, ret) == S2MU106_MODE_CHARGE ?
-				POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
-				POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+		if (ret < 0)
+			break;
+		state = FIELD_GET(S2MU106_CTRL0_MODE, ret);
+		if (state == S2MU106_MODE_CHARGE)
+			ret = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		else if (state == S2MU106_MODE_OFF && READ_ONCE(chg->direct_isolated))
+			ret = POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE;
+		else
+			ret = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		ret = i2c_smbus_read_byte_data(client, S2MU106_STATUS3);
@@ -857,6 +867,49 @@ static int s2mu106_charger_get_property(struct power_supply *psy,
 	return 0;
 }
 
+static int s2mu106_isolate_buck(struct s2mu106_charger *chg)
+{
+	struct i2c_client *client = chg->client;
+	int input, sync, ret, restore;
+
+	if (!chg->meter_ready)
+		return -ENODATA;
+
+	input = i2c_smbus_read_byte_data(client, S2MU106_CTRL1);
+	if (input < 0)
+		return input;
+	sync = i2c_smbus_read_byte_data(client, S2MU106_BUCK_SYNC);
+	if (sync < 0)
+		return sync;
+
+	/* Use the stock buck-off sequence before moving VBUS out of 5 V. */
+	ret = s2mu106_update_bits(client, S2MU106_CTRL1, S2MU106_INPUT_CURRENT, 0);
+	if (ret)
+		return ret;
+	msleep(50);
+	ret = s2mu106_update_bits(client, S2MU106_BUCK_SYNC, S2MU106_BUCK_SYNC_MODE,
+				  S2MU106_BUCK_ASYNC);
+	if (!ret) {
+		usleep_range(1000, 1100);
+		ret = s2mu106_update_bits(client, S2MU106_CTRL0, S2MU106_CTRL0_MODE,
+					  S2MU106_MODE_OFF);
+	}
+
+	if (ret)
+		s2mu106_update_bits(client, S2MU106_BUCK_SYNC, S2MU106_BUCK_SYNC_MODE, sync);
+	else {
+		chg->direct_sync = sync;
+		WRITE_ONCE(chg->direct_isolated, true);
+	}
+	restore = s2mu106_update_bits(client, S2MU106_CTRL1, S2MU106_INPUT_CURRENT, input);
+	if (restore && !ret) {
+		s2mu106_update_bits(client, S2MU106_BUCK_SYNC, S2MU106_BUCK_SYNC_MODE, sync);
+		if (!s2mu106_update_bits(client, S2MU106_CTRL0, S2MU106_CTRL0_MODE, S2MU106_MODE_CHARGE))
+			WRITE_ONCE(chg->direct_isolated, false);
+	}
+	return ret ?: restore;
+}
+
 static int s2mu106_set_charge_behaviour(struct s2mu106_charger *chg, int behaviour)
 {
 	struct i2c_client *client = chg->client;
@@ -871,7 +924,17 @@ static int s2mu106_set_charge_behaviour(struct s2mu106_charger *chg, int behavio
 		return -EBUSY;
 
 	switch (behaviour) {
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE:
+		if (!IS_ENABLED(CONFIG_SAMSUNG_DIRECT_CHARGING))
+			return -EINVAL;
+		if (chg->direct_isolated)
+			return 0;
+		if (mode != S2MU106_MODE_CHARGE)
+			return -EBUSY;
+		return s2mu106_isolate_buck(chg);
 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
+		if (chg->direct_isolated)
+			return -EBUSY;
 		if (mode != S2MU106_MODE_CHARGE)
 			return 0;
 		/* Stock CHARGING_OFF keeps the buck available to power the system. */
@@ -890,13 +953,27 @@ static int s2mu106_set_charge_behaviour(struct s2mu106_charger *chg, int behavio
 			return ret;
 		if (ret != POWER_SUPPLY_HEALTH_GOOD)
 			return -EAGAIN;
+		if (chg->direct_isolated) {
+			ret = s2mu106_meter_read(chg, S2MU106_PM_VCHGIN, 5000);
+			if (ret < 0)
+				return ret;
+			if (ret > S2MU106_OTG_MAX_UV)
+				return -EBUSY;
+			ret = s2mu106_update_bits(client, S2MU106_BUCK_SYNC, S2MU106_BUCK_SYNC_MODE,
+						  chg->direct_sync);
+			if (ret)
+				return ret;
+		}
 		mode = S2MU106_MODE_CHARGE;
 		break;
 	default:
 		return -EINVAL;
 	}
 
-	return s2mu106_update_bits(client, S2MU106_CTRL0, S2MU106_CTRL0_MODE, mode);
+	ret = s2mu106_update_bits(client, S2MU106_CTRL0, S2MU106_CTRL0_MODE, mode);
+	if (!ret)
+		WRITE_ONCE(chg->direct_isolated, false);
+	return ret;
 }
 
 static int s2mu106_charger_set_property(struct power_supply *psy,
@@ -971,7 +1048,9 @@ static const struct power_supply_desc s2mu106_charger_desc = {
 	.set_property = s2mu106_charger_set_property,
 	.property_is_writeable = s2mu106_charger_property_is_writeable,
 	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
-			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE) |
+			     (IS_ENABLED(CONFIG_SAMSUNG_DIRECT_CHARGING) ?
+			      BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE) : 0),
 };
 
 static void s2mu106_charger_poll(struct work_struct *work)

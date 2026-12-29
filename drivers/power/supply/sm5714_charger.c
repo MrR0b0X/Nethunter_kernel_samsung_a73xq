@@ -179,6 +179,7 @@ struct sm5714_chg {
 	bool ready;
 	bool port_monitored;
 	bool buck_suspended;
+	bool direct_isolated;
 	int port_health;
 
 	/* Limits from monitored-battery, 0 if none */
@@ -688,7 +689,7 @@ static int sm5714_torch_set(struct led_classdev *led, enum led_brightness step)
 	if (!step)
 		return sm5714_torch_off(chg);
 	if (chg->stopping || chg->port_health != POWER_SUPPLY_HEALTH_GOOD ||
-	    chg->buck_suspended || chg->otg_restore || chg->otg_settled ||
+	    chg->buck_suspended || chg->direct_isolated || chg->otg_restore || chg->otg_settled ||
 	    (chg->torch_restore && !chg->torch_step))
 		return -EBUSY;
 
@@ -762,6 +763,7 @@ static int sm5714_otg_enable(struct regulator_dev *rdev)
 
 	guard(mutex)(&chg->lock);
 	if (chg->otg_restore || chg->torch_step || chg->torch_restore || chg->stopping ||
+	    chg->direct_isolated ||
 	    sm5714_chg_port_health(chg) != POWER_SUPPLY_HEALTH_GOOD)
 		return -EBUSY;
 	ret = regmap_read(chg->regmap, SM5714_CHG_REG_STATUS1, &status);
@@ -997,7 +999,8 @@ static int sm5714_chg_sync_port(struct sm5714_chg *chg, int health)
 		if (ret)
 			return ret;
 	}
-	if (!suspend && (health != POWER_SUPPLY_HEALTH_GOOD || !chg->buck_suspended))
+	if (chg->direct_isolated ||
+	    (!suspend && (health != POWER_SUPPLY_HEALTH_GOOD || !chg->buck_suspended)))
 		return 0;
 
 	ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_CNTL2, SM5714_CHG_CNTL2_OP_MODE, &mode);
@@ -1191,10 +1194,23 @@ static int sm5714_chg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_STATUS:
 		return sm5714_chg_get_status(chg, &val->intval);
 	case POWER_SUPPLY_PROP_HEALTH:
+		if (chg->direct_isolated && !sm5714_chg_update_temp(chg)) {
+			val->intval = POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+			return 0;
+		}
 		return sm5714_chg_get_health(chg, &val->intval);
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		return sm5714_chg_get_charge_type(chg, &val->intval);
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		if (chg->direct_isolated) {
+			ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_CNTL2,
+						   SM5714_CHG_CNTL2_OP_MODE, &v);
+			if (!ret)
+				val->intval = v == SM5714_CHG_OP_MODE_SUSPEND ?
+					POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE :
+					POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+			return ret;
+		}
 		ret = sm5714_chg_read(chg, SM5714_CHG_REG_CNTL1, &v);
 		if (chg->managed)
 			val->intval = chg->behaviour_auto ?
@@ -1233,6 +1249,58 @@ static int sm5714_chg_get_property(struct power_supply *psy,
 	default:
 		return -EINVAL;
 	}
+}
+
+static int sm5714_chg_direct_isolate(struct sm5714_chg *chg)
+{
+	unsigned int factory;
+	int ret;
+
+	if (!chg->muic || chg->port_health != POWER_SUPPLY_HEALTH_GOOD ||
+	    chg->otg_restore || chg->torch_step || chg->torch_restore)
+		return -EBUSY;
+	if (!sm5714_chg_update_temp(chg))
+		return -ERANGE;
+	ret = regmap_read(chg->regmap, SM5714_CHG_REG_FACTORY1, &factory);
+	if (ret)
+		return ret;
+	if (factory & SM5714_CHG_FACTORY1_BYPASS)
+		return -EBUSY;
+
+	ret = sm5714_chg_disable(chg);
+	if (ret)
+		return ret;
+	chg->charging = false;
+	chg->resync = false;
+	ret = regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2, SM5714_CHG_CNTL2_OP_MODE,
+				  SM5714_CHG_OP_MODE_SUSPEND);
+	if (!ret) {
+		chg->direct_isolated = true;
+		chg->behaviour_auto = false;
+	}
+	return ret;
+}
+
+static int sm5714_chg_direct_restore(struct sm5714_chg *chg)
+{
+	unsigned int vbus;
+	int ret;
+
+	ret = regmap_read(chg->muic, SM5714_MUIC_VBUS_STATUS, &vbus);
+	if (ret < 0)
+		return ret;
+	if (vbus & SM5714_MUIC_VBUS_PRESENT) {
+		ret = sm5714_muic_vbus_mv(chg);
+		if (ret < 0)
+			return ret;
+		if (ret > SM5714_TORCH_MAX_VBUS_MV)
+			return -EBUSY;
+	}
+
+	/* Restore input power only after the normal connector checks run. */
+	chg->direct_isolated = false;
+	chg->buck_suspended = true;
+	return 0;
 }
 
 static int sm5714_chg_set_property(struct power_supply *psy,
@@ -1275,6 +1343,10 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
 		break;
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE:
+		if (!IS_ENABLED(CONFIG_SAMSUNG_DIRECT_CHARGING))
+			return -EINVAL;
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -1283,6 +1355,19 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 	if (!chg->ready || chg->stopping) {
 		mutex_unlock(&chg->lock);
 		return -ESHUTDOWN;
+	}
+	if (val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE) {
+		ret = sm5714_chg_direct_isolate(chg);
+		goto update;
+	}
+	if (chg->direct_isolated) {
+		if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) {
+			ret = -EBUSY;
+			goto update;
+		}
+		ret = sm5714_chg_direct_restore(chg);
+		if (ret)
+			goto update;
 	}
 	if (!chg->managed) {
 		/* Start from a known state when taking over */
@@ -1298,6 +1383,7 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 			chg->charging = false;
 	}
 
+update:
 	mod_delayed_work(system_wq, &chg->poll_work, 0);
 	mutex_unlock(&chg->lock);
 
@@ -1333,7 +1419,9 @@ static const struct power_supply_desc sm5714_chg_desc = {
 	.property_is_writeable = sm5714_chg_property_is_writeable,
 	.external_power_changed = sm5714_chg_external_power_changed,
 	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
-			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE) |
+			     (IS_ENABLED(CONFIG_SAMSUNG_DIRECT_CHARGING) ?
+			      BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE) : 0),
 };
 
 static void sm5714_chg_get_limits(struct sm5714_chg *chg)
@@ -1507,7 +1595,8 @@ static void sm5714_chg_shutdown(struct i2c_client *client)
 		/* Downstream sm5714_charger_shutdown() */
 		regmap_clear_bits(chg->regmap, SM5714_CHG_REG_CNTL1,
 				  SM5714_CHG_CNTL1_ENQ4FET);
-		if (health == POWER_SUPPLY_HEALTH_GOOD && !chg->buck_suspended)
+		if (health == POWER_SUPPLY_HEALTH_GOOD && !chg->buck_suspended &&
+		    !chg->direct_isolated)
 			regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
 					   SM5714_CHG_CNTL2_OP_MODE,
 					   SM5714_CHG_OP_MODE_CHG_ON_VBUS);
