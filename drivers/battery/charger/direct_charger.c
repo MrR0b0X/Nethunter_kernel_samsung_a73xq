@@ -480,6 +480,9 @@ int samsung_dc_probe(struct i2c_client *client, const struct samsung_dc_chip *ch
 	ret = chip->probe(dc->map);
 	if (ret)
 		return dev_err_probe(dev, ret, "direct charger unavailable\n");
+	ret = chip->set_enable(dc->map, false);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot put direct charger in standby\n");
 
 	ret = devm_mutex_init(dev, &dc->lock);
 	if (ret)
