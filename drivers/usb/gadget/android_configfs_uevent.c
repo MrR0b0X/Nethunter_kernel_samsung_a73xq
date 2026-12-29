@@ -6,6 +6,7 @@
 #include <linux/device.h>
 #include <linux/device/class.h>
 #include <linux/err.h>
+#include <linux/export.h>
 #include <linux/idr.h>
 #include <linux/spinlock.h>
 
@@ -145,7 +146,6 @@ ATTRIBUTE_GROUPS(android_usb);
 
 static struct class android_usb_class = {
 	.name = "android_usb",
-	.dev_groups = android_usb_groups,
 };
 
 int android_class_create(void)
@@ -158,6 +158,28 @@ void android_class_destroy(void)
 	class_unregister(&android_usb_class);
 }
 
+static int android_gadget_device_match(struct device *dev, const void *data)
+{
+	return dev->groups == android_usb_groups;
+}
+
+struct device *android_function_device_create(const char *name,
+					      const struct attribute_group **groups)
+{
+	struct device *parent, *dev;
+
+	parent = class_find_device(&android_usb_class, NULL, NULL,
+				   android_gadget_device_match);
+	if (!parent)
+		return ERR_PTR(-ENODEV);
+
+	dev = device_create_with_groups(&android_usb_class, parent, 0, NULL,
+					groups, "%s", name);
+	put_device(parent);
+	return dev;
+}
+EXPORT_SYMBOL_GPL(android_function_device_create);
+
 int android_device_create(struct android_uevent_opts *opts)
 {
 	struct device *dev;
@@ -168,7 +190,8 @@ int android_device_create(struct android_uevent_opts *opts)
 		return id;
 
 	INIT_WORK(&opts->work, android_work);
-	dev = device_create(&android_usb_class, NULL, 0, opts, "android%d", id);
+	dev = device_create_with_groups(&android_usb_class, NULL, 0, opts,
+					android_usb_groups, "android%d", id);
 	if (IS_ERR(dev)) {
 		ida_free(&android_ida, id);
 		return PTR_ERR(dev);

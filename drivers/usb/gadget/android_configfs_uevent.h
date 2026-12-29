@@ -27,6 +27,9 @@ int android_class_create(void);
  */
 void android_class_destroy(void);
 
+struct device *android_function_device_create(const char *name,
+					      const struct attribute_group **groups);
+
 /**
  * android_device_create - Creates an android device instance and
  * a state attribute file which can be read to determine the state of the

@@ -61,6 +61,8 @@
 #include <linux/usb/composite.h>
 #include <linux/kref.h>
 
+#include "../android_configfs_uevent.h"
+
 /* platform specific definitions */
 /* ex) #define __ANDROID__ */
 
@@ -87,6 +89,7 @@ static const char conn_gadget_shortname[] = CONN_GADGET_SHORTNAME;
 struct conn_gadget_dev {
 	struct usb_function function;
 	struct usb_composite_dev *cdev;
+	struct device *android_dev;
 	spinlock_t lock;
 
 	struct usb_ep *ep_in;
@@ -224,6 +227,7 @@ struct usb_request* conn_gadget_req_get_from_rx_idle(struct conn_gadget_dev *dev
 
 /* temporary variable used between conn_gadget_open() and conn_gadget_gadget_bind() */
 static struct conn_gadget_dev *_conn_gadget_dev;
+static DEFINE_MUTEX(conn_gadget_instance_lock);
 
 struct conn_gadget_instance {
 	struct usb_function_instance func_inst;
@@ -1213,27 +1217,27 @@ static DEVICE_ATTR(in_max_packet_size, S_IRUGO | S_IWUSR,
 
 
 
-static struct device_attribute *conn_gadget_function_attributes[] = {
-	&dev_attr_usb_buffer_size,
-	&dev_attr_out_max_packet_size,
-	&dev_attr_in_max_packet_size,
+static struct attribute *conn_gadget_attrs[] = {
+	&dev_attr_usb_buffer_size.attr,
+	&dev_attr_out_max_packet_size.attr,
+	&dev_attr_in_max_packet_size.attr,
 	NULL
 };
+ATTRIBUTE_GROUPS(conn_gadget);
+#else
+#define conn_gadget_groups NULL
 #endif
-extern struct device *create_function_device(char *name);
 
 static int conn_gadget_setup(struct conn_gadget_instance *fi_conn_gadget)
 {
 	struct conn_gadget_dev *dev;
-	struct device *android_dev;
 	int ret;
-#ifdef CONFIG_F_CONN_GADGET_DEBUGFS
-	struct device_attribute **attrs;
-	struct device_attribute *attr;
-	int err = 0;
-#endif
 
 	printk(KERN_INFO "conn_gadget_setup\n");
+
+	guard(mutex)(&conn_gadget_instance_lock);
+	if (_conn_gadget_dev)
+		return -EBUSY;
 
 	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
 	if (!dev) {
@@ -1272,27 +1276,20 @@ static int conn_gadget_setup(struct conn_gadget_instance *fi_conn_gadget)
 
 	_conn_gadget_dev = dev;
 
-	ret = misc_register(&conn_gadget_device);
-	if (ret) {
-		printk(KERN_ERR "%s: misc_register f %d\n", __func__, ret);
+	dev->android_dev = android_function_device_create("f_conn_gadget",
+							 conn_gadget_groups);
+	if (IS_ERR(dev->android_dev)) {
+		ret = PTR_ERR(dev->android_dev);
 		goto err_;
 	}
 
-	android_dev = create_function_device("f_conn_gadget");
-	if (IS_ERR(android_dev))
-		return PTR_ERR(android_dev);
-#ifdef CONFIG_F_CONN_GADGET_DEBUGFS
-	attrs = conn_gadget_function_attributes;
-
-	if (attrs) {
-		while ((attr = *attrs++) && !err)
-			err = device_create_file(android_dev, attr);
-		if (err) {
-			device_destroy(android_dev->class, android_dev->devt);
-			goto err_;
-		}
+	ret = misc_register(&conn_gadget_device);
+	if (ret) {
+		printk(KERN_ERR "%s: misc_register f %d\n", __func__, ret);
+		device_unregister(dev->android_dev);
+		goto err_;
 	}
-#endif
+
 	return 0;
 err_:
 
@@ -1307,20 +1304,17 @@ err_:
 
 static void conn_gadget_cleanup(struct kref *kref)
 {
+	struct conn_gadget_dev *dev = container_of(kref, struct conn_gadget_dev, kref);
+
 	printk(KERN_INFO "conn_gadget_cleanup\n");
 
-	if (!_conn_gadget_dev) {
-		CONN_GADGET_ERR("_conn_gadget_dev is not allocated\n");
-		return ;
-	}
-
+	guard(mutex)(&conn_gadget_instance_lock);
 	misc_deregister(&conn_gadget_device);
+	device_unregister(dev->android_dev);
+	vfree(dev->rd_queue_buf);
 
-	if (_conn_gadget_dev->rd_queue_buf)
-		vfree(_conn_gadget_dev->rd_queue_buf);
-
-	kfree(_conn_gadget_dev);
 	_conn_gadget_dev = NULL;
+	kfree(dev);
 }
 
 static int conn_gadget_setup_configfs(struct conn_gadget_instance *fi_conn_gadget)

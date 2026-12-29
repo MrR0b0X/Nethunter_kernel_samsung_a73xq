@@ -388,7 +388,7 @@ config USB_F_CONN_GADGET
 
 config USB_CONFIGFS_F_CONN_GADGET
 	bool "Samsung SideSync USB function"
-	depends on USB_CONFIGFS
+	depends on ANDROID_USB_CONFIGFS_UEVENT
 	select USB_F_CONN_GADGET
 	help
 	  Provide the USB transport used by Samsung SideSync.
