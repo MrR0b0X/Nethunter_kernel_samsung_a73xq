@@ -83,6 +83,8 @@
 #define SM5714_CHG_BSTCNTL1_VOUT		GENMASK(3, 0)
 #define SM5714_CHG_BST_900MA		0x1
 #define SM5714_CHG_BST_5100MV		0x6
+#define SM5714_CHG_REG_FACTORY1		0x25
+#define SM5714_CHG_FACTORY1_BYPASS	BIT(0)
 #define SM5714_CHG_REG_FLEDCNTL1		0x41
 #define SM5714_CHG_FLED_MODE		GENMASK(1, 0)
 #define SM5714_CHG_FLED_MODE_PINS	0x3
@@ -183,6 +185,7 @@ struct sm5714_chg {
 	int float_uv;
 	int charge_ua;
 	int term_ua;
+	int input_limit_ma;
 
 	bool managed;		/* driver controls charging */
 	bool behaviour_auto;	/* charge when possible (if managed) */
@@ -269,6 +272,23 @@ static unsigned int sm5714_chg_vbus_limit_encode(int ma)
 	if (ma < 100)
 		return 0x0;
 	return (ma - 100) / 25;
+}
+
+static int sm5714_chg_set_input_limit(struct sm5714_chg *chg, int ma)
+{
+	unsigned int factory;
+	int ret;
+
+	ret = regmap_read(chg->regmap, SM5714_CHG_REG_FACTORY1, &factory);
+	if (ret)
+		return ret;
+	if (factory & SM5714_CHG_FACTORY1_BYPASS)
+		return -EBUSY;
+
+	return regmap_update_bits(chg->regmap, SM5714_CHG_REG_VBUSCNTL,
+				 SM5714_CHG_VBUSCNTL_LIMIT,
+				 FIELD_PREP(SM5714_CHG_VBUSCNTL_LIMIT,
+					    sm5714_chg_vbus_limit_encode(ma)));
 }
 
 static int sm5714_chg_read(struct sm5714_chg *chg, unsigned int reg, u8 *val)
@@ -386,7 +406,7 @@ static int sm5714_chg_get_field(struct sm5714_chg *chg, unsigned int reg,
 static int sm5714_chg_enable(struct sm5714_chg *chg)
 {
 	struct regmap *map = chg->regmap;
-	u8 mode, st2, vbus_limit;
+	u8 mode, st2;
 	int ret;
 
 	ret = sm5714_chg_get_field(chg, SM5714_CHG_REG_CNTL2,
@@ -445,10 +465,7 @@ static int sm5714_chg_enable(struct sm5714_chg *chg)
 	if (ret)
 		return ret;
 
-	vbus_limit = sm5714_chg_vbus_limit_encode(SM5714_CHG_USB_INPUT_MA);
-	ret = regmap_update_bits(map, SM5714_CHG_REG_VBUSCNTL,
-				 SM5714_CHG_VBUSCNTL_LIMIT,
-				 FIELD_PREP(SM5714_CHG_VBUSCNTL_LIMIT, vbus_limit));
+	ret = sm5714_chg_set_input_limit(chg, chg->input_limit_ma);
 	if (ret)
 		return ret;
 
@@ -496,7 +513,7 @@ static int sm5714_chg_enable(struct sm5714_chg *chg)
 
 	dev_info(chg->dev, "charging enabled: %d mV, %d mA, input %d mA, term %d mA\n",
 		 chg->float_uv / 1000, chg->charge_ua / 1000,
-		 SM5714_CHG_USB_INPUT_MA, chg->term_ua / 1000);
+		 chg->input_limit_ma, chg->term_ua / 1000);
 
 	return 0;
 }
@@ -1225,6 +1242,29 @@ static int sm5714_chg_set_property(struct power_supply *psy,
 	struct sm5714_chg *chg = power_supply_get_drvdata(psy);
 	int ret = 0;
 
+	if (psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT) {
+		int ma;
+
+		if (val->intval < 0)
+			return -EINVAL;
+
+		/* Keep the board's USB limit when the source advertises more. */
+		ma = min(val->intval / 1000, SM5714_CHG_USB_INPUT_MA);
+		ma = 100 + sm5714_chg_vbus_limit_encode(ma) * 25;
+		{
+			guard(mutex)(&chg->lock);
+
+			if (chg->stopping)
+				return -ESHUTDOWN;
+			ret = sm5714_chg_set_input_limit(chg, ma);
+			if (!ret)
+				chg->input_limit_ma = ma;
+		}
+		if (!ret)
+			power_supply_changed(psy);
+		return ret;
+	}
+
 	if (psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
 		return -EINVAL;
 
@@ -1373,6 +1413,7 @@ static int sm5714_chg_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	chg->dev = dev;
+	chg->input_limit_ma = SM5714_CHG_USB_INPUT_MA;
 	chg->port_monitored = device_property_present(dev, "power-supplies") ||
 			      device_property_present(dev, "supplied-from");
 	chg->port_health = chg->port_monitored ? POWER_SUPPLY_HEALTH_UNKNOWN :
@@ -1470,9 +1511,7 @@ static void sm5714_chg_shutdown(struct i2c_client *client)
 			regmap_update_bits(chg->regmap, SM5714_CHG_REG_CNTL2,
 					   SM5714_CHG_CNTL2_OP_MODE,
 					   SM5714_CHG_OP_MODE_CHG_ON_VBUS);
-		regmap_update_bits(chg->regmap, SM5714_CHG_REG_VBUSCNTL,
-				   SM5714_CHG_VBUSCNTL_LIMIT,
-				   sm5714_chg_vbus_limit_encode(SM5714_CHG_DEFAULT_INPUT_MA));
+		sm5714_chg_set_input_limit(chg, SM5714_CHG_DEFAULT_INPUT_MA);
 	}
 	mutex_unlock(&chg->lock);
 }

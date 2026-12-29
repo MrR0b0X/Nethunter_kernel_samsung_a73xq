@@ -195,6 +195,7 @@ struct sm5714_tc {
 	struct typec_port *port;
 	struct typec_partner *partner;
 	struct power_supply *supply;
+	struct power_supply *charger;
 	struct tcpc_dev tcpc;
 	struct tcpm_port *tcpm;
 	enum sm5714_pd_swap swap;
@@ -708,6 +709,15 @@ static int sm5714_pd_init(struct tcpc_dev *tcpc)
 	return regmap_write(tc->regmap, SM5714_TC_PD_CNTL4, SM5714_TC_PD_PROTOCOL_RESET);
 }
 
+static int sm5714_pd_set_current_limit(struct tcpc_dev *tcpc, u32 max_ma, u32 mv)
+{
+	struct sm5714_tc *tc = sm5714_pd_to_tc(tcpc);
+	union power_supply_propval value = { .intval = max_ma * 1000 };
+
+	return power_supply_set_property(tc->charger, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+					 &value);
+}
+
 static struct tcpm_port *sm5714_pd_register(struct sm5714_tc *tc, struct fwnode_handle *connector)
 {
 	int ret;
@@ -727,6 +737,8 @@ static struct tcpm_port *sm5714_pd_register(struct sm5714_tc *tc, struct fwnode_
 		.set_roles = sm5714_pd_set_roles,
 		.pd_transmit = sm5714_pd_transmit,
 	};
+	if (tc->charger)
+		tc->tcpc.set_current_limit = sm5714_pd_set_current_limit;
 
 	ret = sm5714_pd_init(&tc->tcpc);
 	if (ret)
@@ -1348,6 +1360,13 @@ static int sm5714_tc_probe(struct i2c_client *client)
 	tc->pd_enabled = dual_role && !tc->monitor_only && client->irq > 0 &&
 			 fwnode_property_present(connector, "sink-pdos") &&
 			 !fwnode_property_read_bool(connector, "pd-disable");
+	if (tc->pd_enabled && device_property_present(dev, "power-supplies")) {
+		tc->charger = devm_power_supply_get_by_reference(dev, "power-supplies");
+		if (IS_ERR(tc->charger))
+			return dev_err_probe(dev, PTR_ERR(tc->charger), "cannot get VBUS charger\n");
+		if (!tc->charger)
+			return dev_err_probe(dev, -EPROBE_DEFER, "VBUS charger unavailable\n");
+	}
 	ret = regmap_read(tc->regmap, SM5714_TC_CC_CNTL1, &tc->boot_cc_cntl1);
 	if (ret)
 		return dev_err_probe(dev, ret, "no answer\n");
