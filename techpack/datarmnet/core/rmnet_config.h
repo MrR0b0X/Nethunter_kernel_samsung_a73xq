@@ -12,6 +12,8 @@
 #ifndef _RMNET_CONFIG_H_
 #define _RMNET_CONFIG_H_
 
+#include "rmnet_dfc.h"
+
 #define RMNET_MAX_LOGICAL_EP 255
 
 struct rmnet_endpoint {
@@ -57,6 +59,14 @@ struct rmnet_port {
 	struct net_device *bridge_ep;
 	struct net_device *rmnet_dev;
 	struct rmnet_dl_marker_stats dl_marker;
+
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+	/* Serialize DFC session changes with netlink flow configuration. */
+	spinlock_t dfc_lock;
+	unsigned int dfc_sessions;
+	u32 dfc_scale;
+	struct rmnet_dfc_client *dfc_clients[RMNET_DFC_CLIENTS];
+#endif
 
 	/* Egress aggregation information */
 	struct rmnet_egress_agg_params egress_agg_params;
@@ -108,6 +118,9 @@ struct rmnet_priv {
 	struct gro_cells gro_cells;
 	struct rmnet_priv_stats stats;
 	struct rmnet_coal_stats coal;
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+	struct rmnet_dfc_qos *dfc;
+#endif
 };
 
 struct rmnet_port *rmnet_get_port_rcu(struct net_device *real_dev);

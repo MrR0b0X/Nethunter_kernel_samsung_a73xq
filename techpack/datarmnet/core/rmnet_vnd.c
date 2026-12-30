@@ -57,6 +57,10 @@ static netdev_tx_t rmnet_vnd_start_xmit(struct sk_buff *skb,
 
 	priv = netdev_priv(dev);
 	if (priv->real_dev) {
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+		if (skb_get_queue_mapping(skb))
+			return rmnet_dfc_start_xmit(skb, dev);
+#endif
 		rmnet_core_account_tx(skb->len);
 		rmnet_egress_handler(skb);
 	} else {
@@ -118,6 +122,13 @@ static int rmnet_vnd_init(struct net_device *dev)
 		return err;
 	}
 
+	err = rmnet_dfc_vnd_init(dev);
+	if (err) {
+		gro_cells_destroy(&priv->gro_cells);
+		free_percpu(priv->pcpu_stats);
+		return err;
+	}
+
 	return 0;
 }
 
@@ -125,6 +136,7 @@ static void rmnet_vnd_uninit(struct net_device *dev)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 
+	rmnet_dfc_vnd_uninit(dev);
 	gro_cells_destroy(&priv->gro_cells);
 	free_percpu(priv->pcpu_stats);
 }
@@ -162,6 +174,9 @@ static void rmnet_get_stats64(struct net_device *dev,
 
 static const struct net_device_ops rmnet_vnd_ops = {
 	.ndo_start_xmit = rmnet_vnd_start_xmit,
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+	.ndo_select_queue = rmnet_dfc_select_queue,
+#endif
 	.ndo_change_mtu = rmnet_vnd_change_mtu,
 	.ndo_get_iflink = rmnet_vnd_get_iflink,
 	.ndo_add_slave  = rmnet_add_bridge,

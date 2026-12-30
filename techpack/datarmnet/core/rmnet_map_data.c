@@ -565,6 +565,25 @@ static void rmnet_send_skb(struct rmnet_port *port, struct sk_buff *skb)
 	dev_queue_xmit(skb);
 }
 
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+void rmnet_map_tx_command(struct sk_buff *skb, struct rmnet_port *port)
+{
+	struct sk_buff *aggregate;
+
+	spin_lock_bh(&port->agg_lock);
+	aggregate = port->skbagg_head;
+	if (aggregate) {
+		reset_aggr_params(port);
+		hrtimer_try_to_cancel(&port->hrtimer);
+	}
+	spin_unlock_bh(&port->agg_lock);
+
+	if (aggregate)
+		rmnet_send_skb(port, aggregate);
+	dev_queue_xmit(skb);
+}
+#endif
+
 static void rmnet_map_flush_tx_packet_work(struct work_struct *work)
 {
 	struct sk_buff *skb = NULL;

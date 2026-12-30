@@ -36,6 +36,7 @@ struct rmnet_ul_agg_params {
 static const struct nla_policy rmnet_policy[__IFLA_RMNET_EXT_MAX] = {
 	[IFLA_RMNET_MUX_ID]	= { .type = NLA_U16 },
 	[IFLA_RMNET_FLAGS]	= { .len = sizeof(struct ifla_rmnet_flags) },
+	[IFLA_RMNET_DFC_QOS]	= NLA_POLICY_EXACT_LEN(sizeof(struct tcmsg)),
 	[IFLA_RMNET_UL_AGG_PARAMS] = NLA_POLICY_EXACT_LEN(sizeof(struct rmnet_ul_agg_params)),
 };
 
@@ -78,6 +79,7 @@ static int rmnet_unregister_real_device(struct net_device *real_dev)
 
 	rmnet_offload_port_exit(port);
 	rmnet_shs_port_exit(port);
+	rmnet_dfc_port_exit(port);
 	rmnet_map_tx_aggregate_exit(port);
 
 	netdev_rx_handler_unregister(real_dev);
@@ -122,6 +124,7 @@ static int rmnet_register_real_device(struct net_device *real_dev,
 		INIT_HLIST_HEAD(&port->muxed_ep[entry]);
 
 	rmnet_map_tx_aggregate_init(port);
+	rmnet_dfc_port_init(port);
 
 	netdev_dbg(real_dev, "registered with rmnet\n");
 	return 0;
@@ -373,6 +376,7 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 	struct rmnet_port *port;
 	u32 old_format;
 	u16 mux_id = priv->mux_id;
+	int ret;
 
 	if (!dev)
 		return -ENODEV;
@@ -410,6 +414,18 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 			WRITE_ONCE(port->data_format, old_format);
 			NL_SET_ERR_MSG_MOD(extack, "Invalid MTU on real dev");
 			return -EINVAL;
+		}
+	}
+
+	if (data[IFLA_RMNET_DFC_QOS]) {
+		ret = rmnet_dfc_changelink(dev, port, nla_data(data[IFLA_RMNET_DFC_QOS]),
+					   extack);
+		if (ret) {
+			if (port->data_format != old_format) {
+				WRITE_ONCE(port->data_format, old_format);
+				rmnet_vnd_update_dev_mtu(port, real_dev);
+			}
+			return ret;
 		}
 	}
 
@@ -482,6 +498,13 @@ nla_put_failure:
 	return -EMSGSIZE;
 }
 
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+static unsigned int rmnet_num_tx_queues(void)
+{
+	return RMNET_DFC_TX_QUEUES;
+}
+#endif
+
 struct rtnl_link_ops rmnet_link_ops __read_mostly = {
 	.kind		= "rmnet",
 	.maxtype	= __IFLA_RMNET_EXT_MAX - 1,
@@ -494,6 +517,9 @@ struct rtnl_link_ops rmnet_link_ops __read_mostly = {
 	.changelink     = rmnet_changelink,
 	.policy		= rmnet_policy,
 	.fill_info	= rmnet_fill_info,
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+	.get_num_tx_queues = rmnet_num_tx_queues,
+#endif
 };
 
 struct rmnet_port *rmnet_get_port_rcu(struct net_device *real_dev)

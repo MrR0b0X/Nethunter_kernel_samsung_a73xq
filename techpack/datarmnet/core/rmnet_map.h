@@ -61,6 +61,9 @@ unsigned int rmnet_map_tx_aggregate(struct sk_buff *skb, struct rmnet_port *port
 				    struct net_device *orig_dev);
 void rmnet_map_tx_aggregate_init(struct rmnet_port *port);
 void rmnet_map_tx_aggregate_exit(struct rmnet_port *port);
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+void rmnet_map_tx_command(struct sk_buff *skb, struct rmnet_port *port);
+#endif
 bool rmnet_map_ul_agg_enabled(const struct rmnet_port *port);
 void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u32 size,
 				    u32 count, u64 time_nsec, bool legacy);

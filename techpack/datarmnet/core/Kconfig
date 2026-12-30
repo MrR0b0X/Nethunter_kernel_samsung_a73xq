@@ -13,5 +13,14 @@ menuconfig RMNET
 	  format in the embedded data path. RMNET devices can be attached to
 	  any IP mode physical device.
 
+config RMNET_DFC
+	bool "Qualcomm RMNET QMI dynamic flow control"
+	depends on RMNET && QRTR
+	depends on QRTR = y || RMNET = m
+	select QCOM_QMI_HELPERS
+	help
+	  Handle Qualcomm modem byte grants and bearer queues through QMI.
+	  Android configures the service and flow mappings through RMNET netlink.
+
 source "techpack/datarmnet-ext/shs/Kconfig"
 source "techpack/datarmnet-ext/offload/Kconfig"
