@@ -13,7 +13,9 @@
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
 #include <linux/skbuff.h>
+#include <linux/uaccess.h>
 #include <net/pkt_sched.h>
+#include <uapi/linux/msm_rmnet.h>
 
 #include <linux/remoteproc/qcom_rproc.h>
 
@@ -29,6 +31,7 @@
 #define IPA_NETDEV_TAILROOM	0	/* for padding by mux layer */
 #define IPA_NETDEV_TIMEOUT	10	/* seconds */
 #define IPA_CTL_QUEUE_LIMIT	512
+#define IPA_RMNET_EPID		1	/* Logical IPA endpoint in the modem ABI */
 
 enum ipa_modem_state {
 	IPA_MODEM_STATE_STOPPED	= 0,
@@ -331,10 +334,71 @@ void ipa_modem_skb_rx(struct ipa_endpoint *endpoint, struct sk_buff *skb)
 	}
 }
 
+static int ipa_rmnet_ioctl_extended(struct net_device *netdev, void __user *data)
+{
+	struct rmnet_ioctl_extended_s reply = {};
+	struct ipa_priv *priv = netdev_priv(netdev);
+
+	if (!ns_capable(dev_net(netdev)->user_ns, CAP_NET_ADMIN))
+		return -EPERM;
+	if (copy_from_user(&reply.extended_ioctl, data, sizeof(reply.extended_ioctl)))
+		return -EFAULT;
+
+	switch (reply.extended_ioctl) {
+	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
+		/* The data pipes are configured by the driver. */
+		break;
+	case RMNET_IOCTL_GET_EPID:
+		reply.u.data = IPA_RMNET_EPID;
+		break;
+	case RMNET_IOCTL_GET_DRIVER_NAME:
+		strscpy(reply.u.if_name, netdev->name, sizeof(reply.u.if_name));
+		break;
+	case RMNET_IOCTL_GET_EP_PAIR:
+		reply.u.ipa_ep_pair.consumer_pipe_num = priv->tx->endpoint_id;
+		reply.u.ipa_ep_pair.producer_pipe_num = priv->rx->endpoint_id;
+		break;
+	case RMNET_IOCTL_GET_SG_SUPPORT:
+		reply.u.data = !!(netdev->hw_features & NETIF_F_SG);
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	return copy_to_user(data, &reply, sizeof(reply)) ? -EFAULT : 0;
+}
+
+static int ipa_rmnet_ioctl(struct net_device *netdev, struct ifreq *ifr,
+			   void __user *data, int cmd)
+{
+	struct rmnet_ioctl_data_s reply = {};
+	struct ipa_priv *priv = netdev_priv(netdev);
+
+	if (!priv->ctl_tx || !priv->ctl_rx)
+		return -EOPNOTSUPP;
+
+	switch (cmd) {
+	case RMNET_IOCTL_GET_LLP:
+	case RMNET_IOCTL_GET_OPMODE:
+		reply.u.operation_mode = RMNET_MODE_LLP_IP;
+		break;
+	case RMNET_IOCTL_GET_QOS:
+		reply.u.operation_mode = RMNET_MODE_NONE;
+		break;
+	case RMNET_IOCTL_EXTENDED:
+		return ipa_rmnet_ioctl_extended(netdev, data);
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	return copy_to_user(data, &reply, sizeof(reply)) ? -EFAULT : 0;
+}
+
 static const struct net_device_ops ipa_modem_ops = {
 	.ndo_open	= ipa_open,
 	.ndo_stop	= ipa_stop,
 	.ndo_start_xmit	= ipa_start_xmit,
+	.ndo_siocdevprivate = ipa_rmnet_ioctl,
 };
 
 int ipa_rmnet_ctl_register(struct net_device *dev, struct ipa_rmnet_ctl *ctl)
