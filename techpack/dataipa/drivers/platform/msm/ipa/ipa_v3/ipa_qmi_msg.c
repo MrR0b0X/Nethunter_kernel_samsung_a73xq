@@ -722,3 +722,72 @@ const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[] = {
 		.data_type	= QMI_EOTI,
 	},
 };
+
+/* QMI_IPA_ENDP_DESC_INDICATION_V01 from LAHAINA IPA. */
+static const struct qmi_elem_info ipa_ctl_endpoint_desc_ei[] = {
+	{
+		.data_type = QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len = 1,
+		.elem_size = sizeof(s32),
+		.array_type = NO_ARRAY,
+		.offset = offsetof(struct ipa_ctl_endpoint_desc, interconnect),
+	}, {
+		.data_type = QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len = 1,
+		.elem_size = sizeof(s32),
+		.array_type = NO_ARRAY,
+		.offset = offsetof(struct ipa_ctl_endpoint_desc, type),
+	}, {
+		.data_type = QMI_UNSIGNED_4_BYTE,
+		.elem_len = 1,
+		.elem_size = sizeof(u32),
+		.array_type = NO_ARRAY,
+		.offset = offsetof(struct ipa_ctl_endpoint_desc, id),
+	}, {
+		.data_type = QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len = 1,
+		.elem_size = sizeof(s32),
+		.array_type = NO_ARRAY,
+		.offset = offsetof(struct ipa_ctl_endpoint_desc, status),
+	}, {}
+};
+
+const struct qmi_elem_info ipa_ctl_endpoint_ind_ei[] = {
+	{
+		.data_type = QMI_OPT_FLAG,
+		.elem_len = 1,
+		.elem_size = sizeof(u8),
+		.array_type = NO_ARRAY,
+		.tlv_type = 0x10,
+		.offset = offsetof(struct ipa_ctl_endpoint_ind, desc_valid),
+	}, {
+		.data_type = QMI_DATA_LEN,
+		.elem_len = 1,
+		.elem_size = sizeof(u8),
+		.array_type = NO_ARRAY,
+		.tlv_type = 0x10,
+		.offset = offsetof(struct ipa_ctl_endpoint_ind, desc_len),
+	}, {
+		.data_type = QMI_STRUCT,
+		.elem_len = IPA_QMI_CTL_ENDPOINT_COUNT,
+		.elem_size = sizeof(struct ipa_ctl_endpoint_desc),
+		.array_type = VAR_LEN_ARRAY,
+		.tlv_type = 0x10,
+		.offset = offsetof(struct ipa_ctl_endpoint_ind, desc),
+		.ei_array = ipa_ctl_endpoint_desc_ei,
+	}, {
+		.data_type = QMI_OPT_FLAG,
+		.elem_len = 1,
+		.elem_size = sizeof(u8),
+		.array_type = NO_ARRAY,
+		.tlv_type = 0x11,
+		.offset = offsetof(struct ipa_ctl_endpoint_ind, count_valid),
+	}, {
+		.data_type = QMI_UNSIGNED_4_BYTE,
+		.elem_len = 1,
+		.elem_size = sizeof(u32),
+		.array_type = NO_ARRAY,
+		.tlv_type = 0x11,
+		.offset = offsetof(struct ipa_ctl_endpoint_ind, count),
+	}, {}
+};

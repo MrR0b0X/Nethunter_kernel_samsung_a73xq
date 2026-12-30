@@ -10,11 +10,12 @@ struct net_device;
 struct sk_buff;
 
 struct ipa;
+struct ipa_endpoint;
 
 int ipa_modem_start(struct ipa *ipa);
 int ipa_modem_stop(struct ipa *ipa);
 
-void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb);
+void ipa_modem_skb_rx(struct ipa_endpoint *endpoint, struct sk_buff *skb);
 
 void ipa_modem_suspend(struct net_device *netdev);
 void ipa_modem_resume(struct net_device *netdev);

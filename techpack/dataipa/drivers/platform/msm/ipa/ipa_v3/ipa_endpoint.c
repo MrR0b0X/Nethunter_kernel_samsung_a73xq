@@ -1259,7 +1259,8 @@ int ipa_endpoint_skb_tx(struct ipa_endpoint *endpoint, struct sk_buff *skb)
 		goto err_trans_free;
 	trans->data = skb;	/* transaction owns skb now */
 
-	gsi_trans_commit(trans, !netdev_xmit_more());
+	gsi_trans_commit(trans, endpoint == endpoint->ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_TX] ||
+				!netdev_xmit_more());
 
 	return 0;
 
@@ -1417,7 +1418,7 @@ static void ipa_endpoint_skb_copy(struct ipa_endpoint *endpoint,
 		skb->truesize += extra;
 	}
 
-	ipa_modem_skb_rx(endpoint->netdev, skb);
+	ipa_modem_skb_rx(endpoint, skb);
 }
 
 static bool ipa_endpoint_skb_build(struct ipa_endpoint *endpoint,
@@ -1440,7 +1441,7 @@ static bool ipa_endpoint_skb_build(struct ipa_endpoint *endpoint,
 	}
 
 	/* Receive the buffer (or record drop if unable to build it) */
-	ipa_modem_skb_rx(endpoint->netdev, skb);
+	ipa_modem_skb_rx(endpoint, skb);
 
 	return skb != NULL;
 }

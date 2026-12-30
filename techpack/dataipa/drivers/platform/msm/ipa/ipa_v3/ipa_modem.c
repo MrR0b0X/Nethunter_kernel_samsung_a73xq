@@ -8,6 +8,8 @@
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/if_rmnet.h>
+#include <linux/ipa_rmnet.h>
+#include <linux/rtnetlink.h>
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
 #include <linux/skbuff.h>
@@ -26,6 +28,7 @@
 #define IPA_NETDEV_NAME		"rmnet_ipa%d"
 #define IPA_NETDEV_TAILROOM	0	/* for padding by mux layer */
 #define IPA_NETDEV_TIMEOUT	10	/* seconds */
+#define IPA_CTL_QUEUE_LIMIT	512
 
 enum ipa_modem_state {
 	IPA_MODEM_STATE_STOPPED	= 0,
@@ -40,13 +43,110 @@ enum ipa_modem_state {
  * @tx:		Transmit endpoint pointer
  * @rx:		Receive endpoint pointer
  * @work:	Work structure used to wake the modem netdev TX queue
+ * @ctl_tx:	Dedicated control TX endpoint
+ * @ctl_rx:	Dedicated control RX endpoint
+ * @ctl:	Control packet client, protected by RCU for RX
+ * @ctl_queue:	Pending control packets, also serializes changes to ctl_online
+ * @ctl_work:	Drain the control queue with the hardware powered
+ * @ctl_online:	Both endpoints running and advertised to the modem
  */
 struct ipa_priv {
 	struct ipa *ipa;
 	struct ipa_endpoint *tx;
 	struct ipa_endpoint *rx;
 	struct work_struct work;
+	struct ipa_endpoint *ctl_tx;
+	struct ipa_endpoint *ctl_rx;
+	struct ipa_rmnet_ctl __rcu *ctl;
+	struct sk_buff_head ctl_queue;
+	struct delayed_work ctl_work;
+	bool ctl_online;
 };
+
+static int ipa_ctl_enable(struct ipa_priv *priv)
+{
+	struct ipa_rmnet_ctl *ctl = rtnl_dereference(priv->ctl);
+	int ret;
+
+	ret = ipa_endpoint_enable_one(priv->ctl_tx);
+	if (ret)
+		return ret;
+	ret = ipa_endpoint_enable_one(priv->ctl_rx);
+	if (ret)
+		goto disable_tx;
+
+	ret = ipa_qmi_ctl_notify(priv->ipa, true);
+	if (ret)
+		goto disable_rx;
+
+	scoped_guard(spinlock_bh, &priv->ctl_queue.lock)
+		WRITE_ONCE(priv->ctl_online, true);
+	ctl->state(ctl, true);
+	return 0;
+
+disable_rx:
+	ipa_endpoint_disable_one(priv->ctl_rx);
+disable_tx:
+	ipa_endpoint_disable_one(priv->ctl_tx);
+	return ret;
+}
+
+static void ipa_ctl_disable(struct ipa_priv *priv)
+{
+	struct ipa_rmnet_ctl *ctl = rtnl_dereference(priv->ctl);
+	struct ipa *ipa = priv->ipa;
+	int ret;
+
+	if (!priv->ctl_online)
+		return;
+
+	scoped_guard(spinlock_bh, &priv->ctl_queue.lock)
+		WRITE_ONCE(priv->ctl_online, false);
+	synchronize_net();
+	ctl->state(ctl, false);
+	cancel_delayed_work_sync(&priv->ctl_work);
+	skb_queue_purge(&priv->ctl_queue);
+
+	ret = pm_runtime_resume_and_get(ipa->dev);
+	if (ret < 0)
+		return;
+	ipa_qmi_ctl_notify(ipa, false);
+	ipa_endpoint_disable_one(priv->ctl_rx);
+	ipa_endpoint_disable_one(priv->ctl_tx);
+	pm_runtime_put_autosuspend(ipa->dev);
+}
+
+static void ipa_ctl_xmit_work(struct work_struct *work)
+{
+	struct ipa_priv *priv = container_of(to_delayed_work(work), struct ipa_priv, ctl_work);
+	struct device *dev = priv->ipa->dev;
+	struct sk_buff *skb;
+	int ret;
+
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0) {
+		skb_queue_purge(&priv->ctl_queue);
+		return;
+	}
+
+	while (READ_ONCE(priv->ctl_online) && (skb = skb_dequeue(&priv->ctl_queue))) {
+		local_bh_disable();
+		ret = ipa_endpoint_skb_tx(priv->ctl_tx, skb);
+		local_bh_enable();
+		if (!ret)
+			continue;
+		if (ret == -EBUSY) {
+			guard(spinlock_bh)(&priv->ctl_queue.lock);
+			if (priv->ctl_online) {
+				__skb_queue_head(&priv->ctl_queue, skb);
+				mod_delayed_work(system_wq, &priv->ctl_work, 1);
+				break;
+			}
+		}
+		dev_kfree_skb_any(skb);
+	}
+	pm_runtime_put_autosuspend(dev);
+}
 
 /** ipa_open() - Opens the modem network interface */
 static int ipa_open(struct net_device *netdev)
@@ -71,6 +171,12 @@ static int ipa_open(struct net_device *netdev)
 
 	netif_start_queue(netdev);
 
+	if (rtnl_dereference(priv->ctl)) {
+		ret = ipa_ctl_enable(priv);
+		if (ret)
+			netdev_warn(netdev, "error %d reopening IPA control channels\n", ret);
+	}
+
 	(void)pm_runtime_put_autosuspend(dev);
 
 	return 0;
@@ -90,6 +196,8 @@ static int ipa_stop(struct net_device *netdev)
 	struct ipa *ipa = priv->ipa;
 	struct device *dev;
 	int ret;
+
+	ipa_ctl_disable(priv);
 
 	dev = ipa->dev;
 	ret = pm_runtime_get_sync(dev);
@@ -193,9 +301,23 @@ err_drop_skb:
 	return NETDEV_TX_OK;
 }
 
-void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb)
+void ipa_modem_skb_rx(struct ipa_endpoint *endpoint, struct sk_buff *skb)
 {
+	struct net_device *netdev = endpoint->netdev;
 	struct net_device_stats *stats = &netdev->stats;
+	struct ipa_priv *priv = netdev_priv(netdev);
+
+	if (endpoint == priv->ctl_rx) {
+		struct ipa_rmnet_ctl *ctl;
+
+		guard(rcu)();
+		ctl = rcu_dereference(priv->ctl);
+		if (skb && ctl && READ_ONCE(priv->ctl_online))
+			ctl->receive(ctl, skb);
+		else
+			kfree_skb(skb);
+		return;
+	}
 
 	if (skb) {
 		skb->dev = netdev;
@@ -214,6 +336,74 @@ static const struct net_device_ops ipa_modem_ops = {
 	.ndo_stop	= ipa_stop,
 	.ndo_start_xmit	= ipa_start_xmit,
 };
+
+int ipa_rmnet_ctl_register(struct net_device *dev, struct ipa_rmnet_ctl *ctl)
+{
+	struct ipa_priv *priv;
+	int ret;
+
+	ASSERT_RTNL();
+	if (dev->netdev_ops != &ipa_modem_ops)
+		return -EOPNOTSUPP;
+	priv = netdev_priv(dev);
+	if (!priv->ctl_tx || !priv->ctl_rx)
+		return -EOPNOTSUPP;
+	if (!netif_running(dev))
+		return -ENETDOWN;
+	if (rtnl_dereference(priv->ctl))
+		return -EBUSY;
+
+	ret = pm_runtime_resume_and_get(priv->ipa->dev);
+	if (ret < 0)
+		return ret;
+	rcu_assign_pointer(priv->ctl, ctl);
+	ret = ipa_ctl_enable(priv);
+	if (ret) {
+		RCU_INIT_POINTER(priv->ctl, NULL);
+		synchronize_net();
+	}
+	pm_runtime_put_autosuspend(priv->ipa->dev);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(ipa_rmnet_ctl_register);
+
+void ipa_rmnet_ctl_unregister(struct net_device *dev, struct ipa_rmnet_ctl *ctl)
+{
+	struct ipa_priv *priv;
+
+	ASSERT_RTNL();
+	if (dev->netdev_ops != &ipa_modem_ops)
+		return;
+	priv = netdev_priv(dev);
+	if (rtnl_dereference(priv->ctl) != ctl)
+		return;
+
+	ipa_ctl_disable(priv);
+	RCU_INIT_POINTER(priv->ctl, NULL);
+	synchronize_net();
+}
+EXPORT_SYMBOL_GPL(ipa_rmnet_ctl_unregister);
+
+int ipa_rmnet_ctl_send(struct net_device *dev, struct ipa_rmnet_ctl *ctl, struct sk_buff *skb)
+{
+	struct ipa_priv *priv;
+
+	if (dev->netdev_ops != &ipa_modem_ops)
+		return -EOPNOTSUPP;
+	priv = netdev_priv(dev);
+
+	guard(spinlock_bh)(&priv->ctl_queue.lock);
+	if (!priv->ctl_online || rcu_access_pointer(priv->ctl) != ctl)
+		return -ENETDOWN;
+	if (skb_queue_len(&priv->ctl_queue) >= IPA_CTL_QUEUE_LIMIT)
+		return -ENOBUFS;
+
+	__skb_queue_tail(&priv->ctl_queue, skb);
+	mod_delayed_work(system_wq, &priv->ctl_work, 0);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(ipa_rmnet_ctl_send);
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */
 static void ipa_modem_netdev_setup(struct net_device *netdev)
@@ -247,14 +437,16 @@ static void ipa_modem_netdev_setup(struct net_device *netdev)
  */
 void ipa_modem_suspend(struct net_device *netdev)
 {
-	struct ipa_priv *priv;
+	struct ipa_priv *priv = netdev_priv(netdev);
 
-	if (!(netdev->flags & IFF_UP))
-		return;
-
-	priv = netdev_priv(netdev);
-	ipa_endpoint_suspend_one(priv->rx);
-	ipa_endpoint_suspend_one(priv->tx);
+	if (priv->ctl_rx) {
+		ipa_endpoint_suspend_one(priv->ctl_rx);
+		ipa_endpoint_suspend_one(priv->ctl_tx);
+	}
+	if (netdev->flags & IFF_UP) {
+		ipa_endpoint_suspend_one(priv->rx);
+		ipa_endpoint_suspend_one(priv->tx);
+	}
 }
 
 /**
@@ -298,15 +490,17 @@ static void ipa_modem_wake_queue_work(struct work_struct *work)
  */
 void ipa_modem_resume(struct net_device *netdev)
 {
-	struct ipa_priv *priv;
+	struct ipa_priv *priv = netdev_priv(netdev);
 
+	if (priv->ctl_rx) {
+		ipa_endpoint_resume_one(priv->ctl_tx);
+		ipa_endpoint_resume_one(priv->ctl_rx);
+	}
 	if (!(netdev->flags & IFF_UP))
 		return;
 
-	priv = netdev_priv(netdev);
 	ipa_endpoint_resume_one(priv->tx);
 	ipa_endpoint_resume_one(priv->rx);
-
 	/* Arrange for the TX queue to be restarted */
 	(void)queue_pm_work(&priv->work);
 }
@@ -339,6 +533,12 @@ int ipa_modem_start(struct ipa *ipa)
 	priv->tx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_TX];
 	priv->rx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_RX];
 	INIT_WORK(&priv->work, ipa_modem_wake_queue_work);
+	priv->ctl_tx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_TX];
+	priv->ctl_rx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_RX];
+	skb_queue_head_init(&priv->ctl_queue);
+	INIT_DELAYED_WORK(&priv->ctl_work, ipa_ctl_xmit_work);
+	if (priv->ctl_rx)
+		priv->ctl_rx->netdev = netdev;
 
 	priv->tx->netdev = netdev;
 	priv->rx->netdev = netdev;
@@ -350,6 +550,8 @@ int ipa_modem_start(struct ipa *ipa)
 		ipa->modem_netdev = NULL;
 		priv->rx->netdev = NULL;
 		priv->tx->netdev = NULL;
+		if (priv->ctl_rx)
+			priv->ctl_rx->netdev = NULL;
 
 		free_netdev(netdev);
 	}
@@ -386,14 +588,13 @@ int ipa_modem_stop(struct ipa *ipa)
 		struct ipa_priv *priv = netdev_priv(netdev);
 
 		cancel_work_sync(&priv->work);
-		/* If it was opened, stop it first */
-		if (netdev->flags & IFF_UP)
-			(void)ipa_stop(netdev);
 		unregister_netdev(netdev);
 
 		ipa->modem_netdev = NULL;
 		priv->rx->netdev = NULL;
 		priv->tx->netdev = NULL;
+		if (priv->ctl_rx)
+			priv->ctl_rx->netdev = NULL;
 
 		free_netdev(netdev);
 	}

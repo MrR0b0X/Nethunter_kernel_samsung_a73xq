@@ -798,6 +798,7 @@ static int ipa_probe(struct platform_device *pdev)
 	const struct ipa_data *data;
 	struct ipa_power *power;
 	struct ipa *ipa;
+	u32 endpoint_count;
 	int ret;
 
 	ipa_validate_build();
@@ -863,13 +864,19 @@ static int ipa_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_mem_exit;
 
-	ret = gsi_init(&ipa->gsi, pdev, ipa->version, data->endpoint_count,
+	/* The IPA 4.11 low-latency channel mapping is used by Yupik firmware. */
+	endpoint_count = data->endpoint_count;
+	if (ipa->version == IPA_VERSION_4_11 &&
+	    !of_property_read_bool(dev->of_node, "qcom,rmnet-ctl-enable"))
+		endpoint_count = min_t(u32, endpoint_count, IPA_ENDPOINT_AP_MODEM_CTL_TX);
+
+	ret = gsi_init(&ipa->gsi, pdev, ipa->version, endpoint_count,
 		       data->endpoint_data);
 	if (ret)
 		goto err_mem_exit;
 
 	/* Result is a non-zero mask of endpoints that support filtering */
-	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data);
+	ret = ipa_endpoint_init(ipa, endpoint_count, data->endpoint_data);
 	if (ret)
 		goto err_gsi_exit;
 

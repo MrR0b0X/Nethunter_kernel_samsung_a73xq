@@ -167,6 +167,41 @@ static const struct ipa_gsi_endpoint_data ipa_gsi_endpoint_data[] = {
 			.filter_support	= true,
 		},
 	},
+	[IPA_ENDPOINT_AP_MODEM_CTL_TX] = {
+		.ee_id		= GSI_EE_AP,
+		.channel_id	= 1,
+		.endpoint_id	= 1,
+		.toward_ipa	= true,
+		.channel = {
+			.tre_count	= 256,
+			.event_count	= 256,
+			.tlv_count	= 4,
+		},
+		.endpoint.config = {
+			.resource_group	= IPA_RSRC_GROUP_SRC_UL_DL,
+			.checksum	= true,
+			.qmap		= true,
+			.dma_mode	= true,
+			.dma_endpoint	= IPA_ENDPOINT_MODEM_AP_RX,
+			.tx.seq_type	= IPA_SEQ_DMA,
+		},
+	},
+	[IPA_ENDPOINT_AP_MODEM_CTL_RX] = {
+		.ee_id		= GSI_EE_AP,
+		.channel_id	= 11,
+		.endpoint_id	= 20,
+		.channel = {
+			.tre_count	= 256,
+			.event_count	= 256,
+			.tlv_count	= 4,
+		},
+		.endpoint.config = {
+			.resource_group	= IPA_RSRC_GROUP_DST_UL_DL_DPL,
+			.checksum	= true,
+			.qmap		= true,
+			.rx.buffer_size	= 4096,
+		},
+	},
 };
 
 /* Source resource configuration data for an SoC having IPA v4.11 */

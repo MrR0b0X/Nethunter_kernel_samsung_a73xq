@@ -9,6 +9,7 @@
 #include <linux/types.h>
 
 #include "ipa.h"
+#include "ipa_endpoint.h"
 #include "ipa_mem.h"
 #include "ipa_modem.h"
 #include "ipa_qmi_msg.h"
@@ -75,6 +76,39 @@
 #define IPA_MODEM_SVC_VERS		1
 
 #define QMI_INIT_DRIVER_TIMEOUT		60000	/* A minute in milliseconds */
+
+int ipa_qmi_ctl_notify(struct ipa *ipa, bool connected)
+{
+	struct ipa_qmi *qmi = &ipa->qmi;
+	s32 status = connected ? IPA_QMI_ENDPOINT_CONNECTED : IPA_QMI_ENDPOINT_DISCONNECTED;
+	const struct ipa_ctl_endpoint_ind indication = {
+		.desc_valid = 1,
+		.desc_len = IPA_QMI_CTL_ENDPOINT_COUNT,
+		.desc = {
+			{
+				.interconnect = IPA_QMI_ENDPOINT_AP,
+				.type = IPA_QMI_ENDPOINT_CTL_PROD,
+				.id = ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_RX]->endpoint_id,
+				.status = status,
+			}, {
+				.interconnect = IPA_QMI_ENDPOINT_AP,
+				.type = IPA_QMI_ENDPOINT_CTL_CONS,
+				.id = ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_TX]->endpoint_id,
+				.status = status,
+			},
+		},
+		.count_valid = 1,
+		.count = IPA_QMI_CTL_ENDPOINT_COUNT,
+	};
+
+	guard(mutex)(&qmi->endpoint_lock);
+	if (!qmi->endpoint_sq.sq_port)
+		return -EAGAIN;
+
+	return qmi_send_indication(&qmi->server_handle, &qmi->endpoint_sq, IPA_QMI_ENDPOINT_DESC,
+				   IPA_QMI_CTL_ENDPOINT_DESC_SZ, ipa_ctl_endpoint_ind_ei,
+				   &indication);
+}
 
 /* Send an INIT_COMPLETE indication message to the modem */
 static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
@@ -154,6 +188,11 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 
 	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
 
+	scoped_guard(mutex, &ipa_qmi->endpoint_lock) {
+		if (ipa_qmi->endpoint_sq.sq_node == node)
+			ipa_qmi->endpoint_sq.sq_port = 0;
+	}
+
 	/* The modem client and server go away at the same time */
 	memset(&ipa_qmi->modem_sq, 0, sizeof(ipa_qmi->modem_sq));
 
@@ -192,6 +231,8 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
 				ipa_indication_register_rsp_ei, &rsp);
 	if (!ret) {
+		scoped_guard(mutex, &ipa_qmi->endpoint_lock)
+			ipa_qmi->endpoint_sq = *sq;
 		ipa_qmi->indication_requested = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
@@ -471,6 +512,7 @@ int ipa_qmi_setup(struct ipa *ipa)
 	int ret;
 
 	ipa_qmi->initial_boot = true;
+	mutex_init(&ipa_qmi->endpoint_lock);
 
 	/* The server handle is used to handle the DRIVER_INIT_COMPLETE
 	 * request on the first modem boot.  It also receives the

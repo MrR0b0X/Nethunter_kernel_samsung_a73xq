@@ -19,6 +19,7 @@
 #define IPA_QMI_INIT_DRIVER		0x21	/* AP -> modem request */
 #define IPA_QMI_INIT_COMPLETE		0x22	/* AP -> modem indication */
 #define IPA_QMI_DRIVER_INIT_COMPLETE	0x35	/* modem -> AP request */
+#define IPA_QMI_ENDPOINT_DESC		0x3f	/* AP -> modem indication */
 
 /* The maximum size required for message types.  These sizes include
  * the message data, along with type (1 byte) and length (2 byte)
@@ -34,7 +35,7 @@
 #define IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ	7	/* <- server handle */
 
 /* Maximum size of messages we expect the AP to receive (max of above) */
-#define IPA_QMI_SERVER_MAX_RCV_SZ		8
+#define IPA_QMI_SERVER_MAX_RCV_SZ		IPA_QMI_INDICATION_REGISTER_REQ_SZ
 #define IPA_QMI_CLIENT_MAX_RCV_SZ		25
 
 /* Request message for the IPA_QMI_INDICATION_REGISTER request */
@@ -76,6 +77,32 @@ struct ipa_driver_init_complete_rsp {
 struct ipa_init_complete_ind {
 	struct qmi_response_type_v01 status;
 };
+
+/* Stock endpoint descriptors for the embedded QMAP flow control pipes. */
+#define IPA_QMI_CTL_ENDPOINT_COUNT	2
+#define IPA_QMI_CTL_ENDPOINT_DESC_SZ	43
+#define IPA_QMI_ENDPOINT_AP		0x04
+#define IPA_QMI_ENDPOINT_CTL_CONS	0x0a
+#define IPA_QMI_ENDPOINT_CTL_PROD	0x0b
+#define IPA_QMI_ENDPOINT_CONNECTED	0x02
+#define IPA_QMI_ENDPOINT_DISCONNECTED	0x03
+
+struct ipa_ctl_endpoint_desc {
+	s32 interconnect;
+	s32 type;
+	u32 id;
+	s32 status;
+};
+
+struct ipa_ctl_endpoint_ind {
+	u8 desc_valid;
+	u32 desc_len;
+	struct ipa_ctl_endpoint_desc desc[IPA_QMI_CTL_ENDPOINT_COUNT];
+	u8 count_valid;
+	u32 count;
+};
+
+extern const struct qmi_elem_info ipa_ctl_endpoint_ind_ei[];
 
 /* The AP tells the modem its platform type.  We assume Android. */
 enum ipa_platform_type {

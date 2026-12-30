@@ -32,6 +32,9 @@ struct ipa_qmi {
 	/* Information used for the client handle */
 	struct sockaddr_qrtr modem_sq;
 	struct work_struct init_driver_work;
+	/* Serialize endpoint descriptor indications and peer registration. */
+	struct mutex endpoint_lock;
+	struct sockaddr_qrtr endpoint_sq;
 
 	/* Flags used in negotiating readiness */
 	bool initial_boot;
@@ -62,5 +65,6 @@ int ipa_qmi_setup(struct ipa *ipa);
  * @ipa:		IPA pointer
  */
 void ipa_qmi_teardown(struct ipa *ipa);
+int ipa_qmi_ctl_notify(struct ipa *ipa, bool connected);
 
 #endif /* !_IPA_QMI_H_ */
