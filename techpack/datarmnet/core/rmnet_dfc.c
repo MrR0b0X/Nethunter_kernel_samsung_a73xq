@@ -10,6 +10,7 @@
 #include <linux/icmpv6.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
+#include <linux/jiffies.h>
 #include <linux/rtnetlink.h>
 #include <linux/tcp.h>
 #include <net/ip.h>
@@ -51,6 +52,10 @@ struct rmnet_dfc_flow {
 struct rmnet_dfc_bearer {
 	u32 grant;
 	u32 threshold;
+	u32 in_flight;
+	u32 query_transaction;
+	u32 end_transaction;
+	unsigned long query_deadline;
 	u16 sequence;
 	u8 refs;
 	u8 queue;
@@ -60,6 +65,7 @@ struct rmnet_dfc_bearer {
 	bool tcp_bidir;
 	bool switching;
 	bool tx_off;
+	bool query_pending;
 };
 
 struct rmnet_dfc_qos {
@@ -162,6 +168,38 @@ static void rmnet_dfc_send_acks(struct sk_buff_head *acks, struct rmnet_port *po
 
 	while ((skb = __skb_dequeue(acks)))
 		rmnet_map_tx_command(skb, port);
+}
+
+static void rmnet_dfc_complete_bearer(struct rmnet_port *port, struct net_device *dev,
+				      struct sk_buff_head *acks, u8 id)
+{
+	struct rmnet_priv *priv = netdev_priv(dev);
+	struct rmnet_dfc_bearer *bearer = &priv->dfc->bearers[id];
+	struct sk_buff *skb;
+
+	if (!rcu_access_pointer(port->dfc_qmap)) {
+		rmnet_dfc_add_ack(dev, acks, id, DFC_ACK_DISABLE);
+		return;
+	}
+
+	skb = rmnet_dfc_qmap_end_ack(port, READ_ONCE(priv->mux_id), id, bearer->sequence,
+				     bearer->end_transaction);
+	if (skb) {
+		__skb_queue_tail(acks, skb);
+		bearer->ack = false;
+	}
+}
+
+static void rmnet_dfc_query_bearer(struct rmnet_port *port, u8 mux, u8 id,
+				   struct rmnet_dfc_bearer *bearer)
+{
+	if (bearer->query_pending)
+		return;
+
+	bearer->query_transaction = rmnet_dfc_qmap_query(port, mux, id);
+	bearer->query_deadline = jiffies + RMNET_DFC_QMAP_TIMEOUT;
+	bearer->query_pending = true;
+	rmnet_dfc_qmap_schedule(port);
 }
 
 static void rmnet_dfc_drop_mapping(struct net_device *dev, struct rmnet_dfc_qos *qos,
@@ -362,8 +400,8 @@ void rmnet_dfc_tx_status(struct rmnet_port *port, u8 mux, u8 id, bool enabled)
 		bearer->tx_off = !enabled;
 		if (!enabled) {
 			bearer->grant = 0;
-			if (bearer->refs && bearer->ack)
-				rmnet_dfc_add_ack(dev, &acks, id, DFC_ACK_DISABLE);
+		if (bearer->refs && bearer->ack)
+			rmnet_dfc_complete_bearer(port, dev, &acks, id);
 		} else if (!bearer->grant && !bearer->switching) {
 			bearer->grant = 1;
 			bearer->threshold = 0;
@@ -373,6 +411,151 @@ void rmnet_dfc_tx_status(struct rmnet_port *port, u8 mux, u8 id, bool enabled)
 		rmnet_dfc_apply_queues(dev, bearer);
 	}
 	rmnet_dfc_send_acks(&acks, port);
+}
+
+static void rmnet_dfc_qmap_update(struct rmnet_port *port, struct net_device *dev,
+				  struct sk_buff_head *acks, u8 id, u32 bytes,
+				  u16 seq, bool tcp, u32 transaction, bool rx_valid, u32 rx_bytes)
+{
+	struct rmnet_priv *priv = netdev_priv(dev);
+	struct rmnet_dfc_bearer *bearer = &priv->dfc->bearers[id];
+	u32 available = bytes;
+
+	if (bearer->tx_off && bytes)
+		return;
+
+	if (transaction) {
+		if (transaction != bearer->query_transaction)
+			return;
+		if (rx_valid) {
+			bearer->in_flight -= min(bearer->in_flight, rx_bytes);
+			available -= min(available, bearer->in_flight);
+		}
+	} else {
+		if (bearer->ack)
+			rmnet_dfc_complete_bearer(port, dev, acks, id);
+		bearer->sequence = seq;
+		bearer->in_flight = 0;
+	}
+
+	bearer->valid = true;
+	bearer->modem_grant = true;
+	bearer->grant = available;
+	bearer->threshold = available / READ_ONCE(port->dfc_scale);
+	bearer->tcp_bidir = tcp;
+	bearer->query_transaction = 0;
+	bearer->query_pending = transaction && available < bytes / 5;
+	if (bearer->query_pending) {
+		bearer->threshold = available;
+		bearer->query_deadline = jiffies + RMNET_DFC_QMAP_TIMEOUT;
+		rmnet_dfc_qmap_schedule(port);
+	}
+	if (!available && bearer->ack)
+		rmnet_dfc_complete_bearer(port, dev, acks, id);
+	rmnet_dfc_apply_queues(dev, bearer);
+}
+
+void rmnet_dfc_qmap_grant(struct rmnet_port *port, u8 mux, u8 id, u32 bytes,
+			 u16 sequence, bool tcp, u32 transaction, bool rx_valid, u32 rx_bytes)
+{
+	struct sk_buff_head acks;
+	struct net_device *dev;
+	struct rmnet_priv *priv;
+	unsigned int i;
+
+	guard(rcu)();
+	dev = rmnet_dfc_vnd(port, mux);
+	if (!dev)
+		return;
+
+	priv = netdev_priv(dev);
+	__skb_queue_head_init(&acks);
+	scoped_guard(spinlock_bh, &priv->dfc->lock) {
+		if (READ_ONCE(port->dfc_powersave))
+			return;
+		if (id == DFC_ALL_BEARERS) {
+			if (!transaction)
+				for (i = 0; i < ARRAY_SIZE(priv->dfc->bearers); i++)
+					if (priv->dfc->bearers[i].valid)
+						rmnet_dfc_qmap_update(port, dev, &acks, i, bytes,
+								      sequence, tcp, 0, false, 0);
+		} else {
+			rmnet_dfc_qmap_update(port, dev, &acks, id, bytes, sequence, tcp,
+					      transaction, rx_valid, rx_bytes);
+		}
+	}
+	rmnet_dfc_send_acks(&acks, port);
+}
+
+void rmnet_dfc_qmap_end(struct rmnet_port *port, u8 mux, u8 id, u16 sequence, u32 transaction)
+{
+	struct rmnet_dfc_bearer *bearer;
+	struct rmnet_priv *priv;
+	struct net_device *dev;
+	struct sk_buff *skb;
+
+	guard(rcu)();
+	dev = rmnet_dfc_vnd(port, mux);
+	if (!dev)
+		return;
+
+	priv = netdev_priv(dev);
+	scoped_guard(spinlock_bh, &priv->dfc->lock) {
+		if (id != DFC_ALL_BEARERS) {
+			bearer = &priv->dfc->bearers[id];
+			if (bearer->valid && bearer->sequence == sequence && bearer->grant &&
+			    !READ_ONCE(port->dfc_powersave)) {
+				bearer->ack = true;
+				bearer->end_transaction = transaction;
+				return;
+			}
+		}
+	}
+
+	skb = rmnet_dfc_qmap_end_ack(port, mux, id, sequence, transaction);
+	if (skb)
+		rmnet_map_tx_command(skb, port);
+}
+
+bool rmnet_dfc_qmap_recover(struct rmnet_port *port)
+{
+	struct rmnet_endpoint *ep;
+	bool pending = false;
+	unsigned int bucket;
+	u32 scale = READ_ONCE(port->dfc_scale);
+
+	guard(rcu)();
+	hash_for_each_rcu(port->muxed_ep, bucket, ep, hlnode) {
+		struct net_device *dev = READ_ONCE(ep->egress_dev);
+		struct rmnet_priv *priv;
+		unsigned int i;
+
+		if (!dev)
+			continue;
+		priv = netdev_priv(dev);
+		scoped_guard(spinlock_bh, &priv->dfc->lock) {
+			for (i = 0; i < ARRAY_SIZE(priv->dfc->bearers); i++) {
+				struct rmnet_dfc_bearer *bearer = &priv->dfc->bearers[i];
+
+				if (!bearer->query_pending)
+					continue;
+				if (time_before(jiffies, bearer->query_deadline)) {
+					pending = true;
+					continue;
+				}
+
+				/* Restore the stock call grant if the modem stalls. */
+				bearer->query_pending = false;
+				bearer->query_transaction = 0;
+				bearer->in_flight = 0;
+				if (!bearer->grant && !bearer->tx_off)
+					bearer->grant = DFC_DEFAULT_GRANT;
+				bearer->threshold = bearer->grant / scale;
+				rmnet_dfc_apply_queues(dev, bearer);
+			}
+		}
+	}
+	return pending;
 }
 
 static bool rmnet_dfc_tcp_ack(struct sk_buff *skb)
@@ -455,6 +638,7 @@ static int rmnet_dfc_charge(struct rmnet_port *port, struct net_device *dev, str
 	struct rmnet_dfc_bearer *bearer;
 	struct rmnet_dfc_flow *flow;
 	u32 old_grant;
+	bool qmap = rcu_access_pointer(port->dfc_qmap) != NULL;
 
 	if (!queue || queue >= RMNET_DFC_QUEUES)
 		return 0;
@@ -473,16 +657,22 @@ static int rmnet_dfc_charge(struct rmnet_port *port, struct net_device *dev, str
 	if (!old_grant && !(ack_queue && bearer->tcp_bidir))
 		return -EAGAIN;
 
+	if (qmap)
+		bearer->in_flight += min_t(u32, U32_MAX - bearer->in_flight, skb->len);
 	if (!old_grant)
 		return 0;
 
 	bearer->grant = skb->len < old_grant ? old_grant - skb->len : 0;
-	if (old_grant > bearer->threshold && bearer->grant <= bearer->threshold)
-		rmnet_dfc_add_ack(dev, acks, flow->bearer, DFC_ACK_THRESHOLD);
+	if (old_grant > bearer->threshold && bearer->grant <= bearer->threshold) {
+		if (qmap)
+			rmnet_dfc_query_bearer(port, READ_ONCE(priv->mux_id), flow->bearer, bearer);
+		else
+			rmnet_dfc_add_ack(dev, acks, flow->bearer, DFC_ACK_THRESHOLD);
+	}
 	if (!bearer->grant) {
 		rmnet_dfc_apply_queues(dev, bearer);
 		if (bearer->ack)
-			rmnet_dfc_add_ack(dev, acks, flow->bearer, DFC_ACK_DISABLE);
+			rmnet_dfc_complete_bearer(port, dev, acks, flow->bearer);
 	}
 	return 0;
 }
@@ -582,7 +772,7 @@ void rmnet_dfc_powersave(struct rmnet_port *port, bool enabled)
 
 	guard(spinlock_bh)(&port->dfc_lock);
 	WRITE_ONCE(port->dfc_powersave, enabled);
-	if (!enabled) {
+	if (!enabled && !rcu_access_pointer(port->dfc_qmap)) {
 		for (i = 0; i < ARRAY_SIZE(port->dfc_clients); i++)
 			if (port->dfc_clients[i])
 				rmnet_dfc_qmi_requery(port->dfc_clients[i]);
@@ -603,7 +793,15 @@ void rmnet_dfc_powersave(struct rmnet_port *port, bool enabled)
 
 				if (!bearer->valid)
 					continue;
+				if (!enabled) {
+					if (bearer->refs)
+						rmnet_dfc_query_bearer(port, ep->mux_id, i, bearer);
+					continue;
+				}
 				bearer->sequence = 0;
+				bearer->in_flight = 0;
+				bearer->query_transaction = 0;
+				bearer->query_pending = false;
 				bearer->modem_grant = false;
 				bearer->ack = false;
 				bearer->tcp_bidir = false;
@@ -637,6 +835,8 @@ int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 	unsigned int slot = !!tcm->tcm_handle;
 	bool dfc = (tcm->tcm_ifindex & DFC_MODE_MASK) == DFC_MODE_SA;
 	bool wda = !slot && (tcm->tcm_ifindex & DFC_FLAG_POWERSAVE);
+	bool qmap = tcm->tcm_ifindex & DFC_FLAG_QMAP;
+	bool started_qmap = false;
 	int ret;
 
 	ASSERT_RTNL();
@@ -645,14 +845,28 @@ int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 
 	switch (tcm->tcm_family) {
 	case DFC_CLIENT_SETUP:
-		if ((tcm->tcm_ifindex & DFC_FLAG_QMAP) || (!dfc && !wda)) {
-			NL_SET_ERR_MSG_MOD(extack, "only QMI dynamic flow control is supported");
+		if (!dfc && (!wda || qmap)) {
+			NL_SET_ERR_MSG_MOD(extack, "unsupported dynamic flow control mode");
 			return -EOPNOTSUPP;
 		}
 		if (tcm->tcm_handle > U16_MAX || tcm->tcm_info < 1 || tcm->tcm_info > 4)
 			return -EINVAL;
 		client = NULL;
-		if (dfc && !port->dfc_clients[slot]) {
+		if (qmap) {
+			if (port->dfc_clients[0] || port->dfc_clients[1])
+				return -EBUSY;
+			if (!rtnl_dereference(port->dfc_qmap)) {
+				ret = rmnet_dfc_qmap_start(port, tcm->tcm_info, tcm->tcm_parent);
+				if (ret) {
+					NL_SET_ERR_MSG_MOD(extack, "IPA QMAP control channels unavailable");
+					return ret;
+				}
+				port->dfc_qmap_slot = slot;
+				started_qmap = true;
+			}
+		} else if (dfc && rtnl_dereference(port->dfc_qmap)) {
+			return -EBUSY;
+		} else if (dfc && !port->dfc_clients[slot]) {
 			client = rmnet_dfc_qmi_start(port, tcm->tcm_handle, tcm->tcm_info,
 						     tcm->tcm_parent);
 			if (IS_ERR(client))
@@ -665,6 +879,8 @@ int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 		ret = rmnet_wda_start(port, tcm->tcm_info, tcm->tcm_parent);
 		if (ret && client)
 			rmnet_dfc_delete_client(port, slot);
+		if (ret && started_qmap)
+			rmnet_dfc_qmap_stop(port);
 		if (!ret)
 			WRITE_ONCE(port->data_format, port->data_format | RMNET_INGRESS_FORMAT_PS);
 		return ret;
@@ -674,6 +890,8 @@ int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 			rmnet_wda_stop(port);
 			WRITE_ONCE(port->data_format, port->data_format & ~RMNET_INGRESS_FORMAT_PS);
 		}
+		if (rtnl_dereference(port->dfc_qmap) && slot == port->dfc_qmap_slot)
+			rmnet_dfc_qmap_stop(port);
 		rmnet_dfc_delete_client(port, slot);
 		return 0;
 
@@ -713,6 +931,7 @@ void rmnet_dfc_port_exit(struct rmnet_port *port)
 	unsigned int i;
 
 	rmnet_wda_stop(port);
+	rmnet_dfc_qmap_stop(port);
 	for (i = 0; i < ARRAY_SIZE(port->dfc_clients); i++)
 		rmnet_dfc_delete_client(port, i);
 }
@@ -721,7 +940,7 @@ int rmnet_dfc_vnd_init(struct net_device *dev)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 
-	priv->dfc = kzalloc_obj(*priv->dfc);
+	priv->dfc = kvzalloc(sizeof(*priv->dfc), GFP_KERNEL);
 	if (!priv->dfc)
 		return -ENOMEM;
 	spin_lock_init(&priv->dfc->lock);
@@ -732,5 +951,5 @@ void rmnet_dfc_vnd_uninit(struct net_device *dev)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 
-	kfree_rcu(priv->dfc, rcu);
+	kvfree_rcu(priv->dfc, rcu);
 }

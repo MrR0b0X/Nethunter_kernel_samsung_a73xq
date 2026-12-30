@@ -8,6 +8,7 @@
 #define RMNET_DFC_QUEUES		16
 #define RMNET_DFC_ACK_OFFSET	(RMNET_DFC_QUEUES - 1)
 #define RMNET_DFC_TX_QUEUES	(RMNET_DFC_QUEUES + RMNET_DFC_ACK_OFFSET)
+#define RMNET_DFC_QMAP_TIMEOUT	msecs_to_jiffies(50)
 
 struct rmnet_port;
 struct tcmsg;
@@ -22,6 +23,16 @@ void rmnet_dfc_session(struct rmnet_port *port, bool up);
 void rmnet_dfc_grant(struct rmnet_port *port, u8 mux_id, u8 bearer_id,
 		     u32 bytes, u16 seq, bool ack, u32 ancillary, bool queried);
 void rmnet_dfc_tx_status(struct rmnet_port *port, u8 mux_id, u8 bearer_id, bool enabled);
+int rmnet_dfc_qmap_start(struct rmnet_port *port, u32 endpoint, u32 interface);
+void rmnet_dfc_qmap_stop(struct rmnet_port *port);
+u32 rmnet_dfc_qmap_query(struct rmnet_port *port, u8 mux, u8 bearer);
+struct sk_buff *rmnet_dfc_qmap_end_ack(struct rmnet_port *port, u8 mux, u8 bearer,
+				       u16 sequence, u32 transaction);
+void rmnet_dfc_qmap_grant(struct rmnet_port *port, u8 mux, u8 id, u32 bytes,
+			 u16 sequence, bool tcp, u32 transaction, bool rx_valid, u32 rx_bytes);
+void rmnet_dfc_qmap_end(struct rmnet_port *port, u8 mux, u8 id, u16 sequence, u32 transaction);
+void rmnet_dfc_qmap_schedule(struct rmnet_port *port);
+bool rmnet_dfc_qmap_recover(struct rmnet_port *port);
 void rmnet_dfc_port_init(struct rmnet_port *port);
 void rmnet_dfc_port_exit(struct rmnet_port *port);
 int rmnet_dfc_vnd_init(struct net_device *dev);

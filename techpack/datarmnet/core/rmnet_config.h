@@ -66,6 +66,8 @@ struct rmnet_port {
 	unsigned int dfc_sessions;
 	u32 dfc_scale;
 	struct rmnet_dfc_client *dfc_clients[RMNET_DFC_CLIENTS];
+	struct rmnet_dfc_qmap __rcu *dfc_qmap;
+	unsigned int dfc_qmap_slot;
 	struct rmnet_wda __rcu *wda;
 	u32 wda_interval;
 	bool dfc_powersave;
