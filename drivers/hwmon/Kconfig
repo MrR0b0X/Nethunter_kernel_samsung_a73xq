@@ -2257,6 +2257,15 @@ config SENSORS_STTS751
 	  This driver can also be built as a module. If so, the module
 	  will be called stts751.
 
+config SENSORS_SEC_THERMISTOR
+	tristate "SEC Thermistor support"
+	depends on IIO && OF && DRV_SAMSUNG
+	help
+	  Read Samsung board thermistors through IIO and expose their
+	  calibrated temperatures in the SEC and hwmon device classes.
+	  Each sensor uses its board's voltage and temperature tables.
+	  Enable this for Samsung SM7325 devices with SEC thermistors.
+
 config SENSORS_SFCTEMP
 	tristate "Starfive JH71x0 temperature sensor"
 	depends on ARCH_STARFIVE || COMPILE_TEST
