@@ -300,4 +300,7 @@
 #define ADC7_SBUx				0x94
 #define ADC7_VBAT_2S_MID			0x96
 
+/* Qualcomm downstream qcom,scale-fn-type for calibrated voltage. */
+#define ADC_SCALE_HW_CALIB_DEFAULT		5
+
 #endif /* _DT_BINDINGS_QCOM_SPMI_VADC_H */

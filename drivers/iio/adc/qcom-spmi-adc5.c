@@ -848,20 +848,32 @@ static int adc5_get_fw_data(struct adc5_chip *adc)
 		adc->data = &adc5_data_pmic;
 
 	device_for_each_child_node_scoped(adc->dev, child) {
+		u32 scale;
+
 		ret = adc5_get_fw_channel_data(adc, &prop, child, adc->data);
 		if (ret)
 			return ret;
 
-		prop.scale_fn_type =
-			adc->data->adc_chans[prop.channel].scale_fn_type;
-		*chan_props = prop;
 		adc_chan = &adc->data->adc_chans[prop.channel];
+		prop.scale_fn_type = adc_chan->scale_fn_type;
+		iio_chan->type = adc_chan->type;
+
+		/*
+		 * Board-calibrated thermistors consume microvolts, not the
+		 * generic PM7 resistance-to-temperature conversion.
+		 */
+		if (prop.scale_fn_type == SCALE_HW_CALIB_THERM_100K_PU_PM7 &&
+		    !fwnode_property_read_u32(child, "qcom,scale-fn-type", &scale) &&
+		    scale == ADC_SCALE_HW_CALIB_DEFAULT) {
+			prop.scale_fn_type = SCALE_HW_CALIB_DEFAULT;
+			iio_chan->type = IIO_VOLTAGE;
+		}
+		*chan_props = prop;
 
 		iio_chan->channel = prop.channel;
 		iio_chan->datasheet_name = adc_chan->datasheet_name;
 		iio_chan->extend_name = prop.channel_name;
 		iio_chan->info_mask_separate = adc_chan->info_mask;
-		iio_chan->type = adc_chan->type;
 		iio_chan->address = index;
 		iio_chan++;
 		chan_props++;
