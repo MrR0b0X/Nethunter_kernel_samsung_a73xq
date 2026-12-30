@@ -32,7 +32,8 @@ static ssize_t write_pmsg(struct file *file, const char __user *buf,
 	mutex_lock(&pmsg_lock);
 	ret = psinfo->write_user(&record, buf);
 	mutex_unlock(&pmsg_lock);
-	if (!ret)
+	/* Ramoops and the compatibility backend return the bytes written. */
+	if (ret >= 0 && (!ret || ret == count))
 		sec_bootstat_pmsg(buf, count);
 	return ret ? ret : count;
 }
