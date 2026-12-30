@@ -9,26 +9,10 @@
 #ifndef _RMNET_DFC_QMI_MESSAGES_H
 #define _RMNET_DFC_QMI_MESSAGES_H
 
-#include <linux/soc/qcom/qmi.h>
+#include "rmnet_qmi.h"
 
 #define DFC_MAX_QOS_ID_V01 2
 #define DFC_MAX_BEARERS_V01 16
-
-enum data_ep_type_enum_v01 {
-	DATA_EP_TYPE_ENUM_MIN_ENUM_VAL_V01 = INT_MIN,
-	DATA_EP_TYPE_RESERVED_V01 = 0x00,
-	DATA_EP_TYPE_HSIC_V01 = 0x01,
-	DATA_EP_TYPE_HSUSB_V01 = 0x02,
-	DATA_EP_TYPE_PCIE_V01 = 0x03,
-	DATA_EP_TYPE_EMBEDDED_V01 = 0x04,
-	DATA_EP_TYPE_ENUM_MAX_ENUM_VAL_V01 = INT_MAX
-};
-
-struct data_ep_id_type_v01 {
-
-	enum data_ep_type_enum_v01 ep_type;
-	u32 iface_id;
-};
 
 enum dfc_ip_type_enum_v01 {
 	DFC_IP_TYPE_ENUM_MIN_ENUM_VAL_V01 = -2147483647,
@@ -86,40 +70,8 @@ struct dfc_tx_link_status_ind_msg_v01 {
 	struct dfc_bearer_info_type_v01 bearer_info[DFC_MAX_BEARERS_V01];
 };
 
-static const struct qmi_elem_info data_ep_id_type_v01_ei[] = {
-	{
-		.data_type	= QMI_SIGNED_4_BYTE_ENUM,
-		.elem_len	= 1,
-		.elem_size	= sizeof(enum data_ep_type_enum_v01),
-		.array_type	= NO_ARRAY,
-		.tlv_type	= QMI_COMMON_TLV_TYPE,
-		.offset		= offsetof(struct data_ep_id_type_v01,
-					   ep_type),
-		.ei_array	= NULL,
-	},
-	{
-		.data_type	= QMI_UNSIGNED_4_BYTE,
-		.elem_len	= 1,
-		.elem_size	= sizeof(u32),
-		.array_type	= NO_ARRAY,
-		.tlv_type	= QMI_COMMON_TLV_TYPE,
-		.offset		= offsetof(struct data_ep_id_type_v01,
-					   iface_id),
-		.ei_array	= NULL,
-	},
-	{
-		.data_type	= QMI_EOTI,
-		.elem_len	= 0,
-		.elem_size	= 0,
-		.array_type	= NO_ARRAY,
-		.tlv_type	= QMI_COMMON_TLV_TYPE,
-		.offset		= 0,
-		.ei_array	= NULL,
-	},
-};
 #define DFC_SERVICE_ID_V01 0x4E
 #define DFC_SERVICE_VERS_V01 0x01
-#define DFC_TIMEOUT_JF msecs_to_jiffies(1000)
 
 #define QMI_DFC_BIND_CLIENT_REQ_V01 0x0020
 #define QMI_DFC_BIND_CLIENT_RESP_V01 0x0020

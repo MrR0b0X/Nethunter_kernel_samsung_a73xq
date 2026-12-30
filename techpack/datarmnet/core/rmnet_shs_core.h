@@ -11,12 +11,14 @@ void rmnet_shs_vnd_down(struct net_device *dev);
 void rmnet_shs_port_exit(struct rmnet_port *port);
 bool rmnet_shs_ingress(struct sk_buff *skb);
 void rmnet_shs_marker(struct rmnet_port *port, bool start, u32 seq, u32 packets);
+void rmnet_shs_powersave(struct rmnet_port *port);
 #else
 static inline void rmnet_shs_vnd_up(struct net_device *dev, struct rmnet_port *port) {}
 static inline void rmnet_shs_vnd_down(struct net_device *dev) {}
 static inline void rmnet_shs_port_exit(struct rmnet_port *port) {}
 static inline bool rmnet_shs_ingress(struct sk_buff *skb) { return false; }
 static inline void rmnet_shs_marker(struct rmnet_port *port, bool start, u32 seq, u32 packets) {}
+static inline void rmnet_shs_powersave(struct rmnet_port *port) {}
 #endif
 
 #endif

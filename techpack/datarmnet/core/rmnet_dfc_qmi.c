@@ -15,6 +15,7 @@ struct rmnet_dfc_client {
 	struct rmnet_port *port;
 	struct qmi_handle qmi;
 	struct work_struct bind_work;
+	struct work_struct query_work;
 	struct sockaddr_qrtr address;
 	spinlock_t lock;
 	u32 generation;
@@ -41,25 +42,57 @@ static void dfc_qmi_disconnect(struct rmnet_dfc_client *client)
 	}
 }
 
-static int dfc_qmi_request(struct rmnet_dfc_client *client, struct sockaddr_qrtr *sq,
-			   unsigned int id, size_t len, const struct qmi_elem_info *req_ei,
-			   const void *req, const struct qmi_elem_info *resp_ei,
-			   struct qmi_response_type_v01 *resp)
+const struct qmi_elem_info data_ep_id_type_v01_ei[] = {
+	{
+		.data_type	= QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len	= 1,
+		.elem_size	= sizeof(enum data_ep_type_enum_v01),
+		.array_type	= NO_ARRAY,
+		.tlv_type	= QMI_COMMON_TLV_TYPE,
+		.offset		= offsetof(struct data_ep_id_type_v01,
+					   ep_type),
+		.ei_array	= NULL,
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u32),
+		.array_type	= NO_ARRAY,
+		.tlv_type	= QMI_COMMON_TLV_TYPE,
+		.offset		= offsetof(struct data_ep_id_type_v01,
+					   iface_id),
+		.ei_array	= NULL,
+	},
+	{
+		.data_type	= QMI_EOTI,
+		.elem_len	= 0,
+		.elem_size	= 0,
+		.array_type	= NO_ARRAY,
+		.tlv_type	= QMI_COMMON_TLV_TYPE,
+		.offset		= 0,
+		.ei_array	= NULL,
+	},
+};
+
+int rmnet_qmi_request(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
+		      unsigned int id, size_t len, const struct qmi_elem_info *req_ei,
+		      const void *req, const struct qmi_elem_info *resp_ei,
+		      struct qmi_response_type_v01 *resp)
 {
 	struct qmi_txn txn;
 	int ret;
 
-	ret = qmi_txn_init(&client->qmi, &txn, resp_ei, resp);
+	ret = qmi_txn_init(qmi, &txn, resp_ei, resp);
 	if (ret < 0)
 		return ret;
 
-	ret = qmi_send_request(&client->qmi, sq, &txn, id, len, req_ei, req);
+	ret = qmi_send_request(qmi, sq, &txn, id, len, req_ei, req);
 	if (ret < 0) {
 		qmi_txn_cancel(&txn);
 		return ret;
 	}
 
-	ret = qmi_txn_wait(&txn, DFC_TIMEOUT_JF);
+	ret = qmi_txn_wait(&txn, msecs_to_jiffies(1000));
 	if (ret < 0)
 		return ret;
 	return resp->result == QMI_RESULT_SUCCESS_V01 ? 0 : -EREMOTEIO;
@@ -77,7 +110,7 @@ static void dfc_qmi_query(struct rmnet_dfc_client *client, struct sockaddr_qrtr 
 	if (!rsp)
 		return;
 
-	ret = dfc_qmi_request(client, sq, QMI_DFC_GET_FLOW_STATUS_REQ_V01,
+	ret = rmnet_qmi_request(&client->qmi, sq, QMI_DFC_GET_FLOW_STATUS_REQ_V01,
 			      QMI_DFC_GET_FLOW_STATUS_REQ_V01_MAX_MSG_LEN,
 			      dfc_get_flow_status_req_msg_v01_ei, &req,
 			      dfc_get_flow_status_resp_msg_v01_ei, &rsp->resp);
@@ -94,6 +127,26 @@ static void dfc_qmi_query(struct rmnet_dfc_client *client, struct sockaddr_qrtr 
 		rmnet_dfc_grant(client->port, flow->mux_id, flow->bearer_id, flow->num_bytes,
 				 flow->seq_num, false, 0, true);
 	}
+}
+
+static void dfc_qmi_query_work(struct work_struct *work)
+{
+	struct rmnet_dfc_client *client = container_of(work, struct rmnet_dfc_client, query_work);
+	struct sockaddr_qrtr address;
+	u32 generation;
+
+	scoped_guard(spinlock_bh, &client->lock) {
+		if (client->stopping || !client->connected)
+			return;
+		address = client->address;
+		generation = client->generation;
+	}
+	dfc_qmi_query(client, &address, generation);
+}
+
+void rmnet_dfc_qmi_requery(struct rmnet_dfc_client *client)
+{
+	schedule_work(&client->query_work);
 }
 
 static void dfc_qmi_bind_work(struct work_struct *work)
@@ -121,7 +174,7 @@ static void dfc_qmi_bind_work(struct work_struct *work)
 		generation = client->generation;
 	}
 
-	ret = dfc_qmi_request(client, &sq, QMI_DFC_BIND_CLIENT_REQ_V01,
+	ret = rmnet_qmi_request(&client->qmi, &sq, QMI_DFC_BIND_CLIENT_REQ_V01,
 			      QMI_DFC_BIND_CLIENT_REQ_V01_MAX_MSG_LEN,
 			      dfc_bind_client_req_msg_v01_ei, &bind,
 			      dfc_bind_client_resp_msg_v01_ei, &response);
@@ -134,7 +187,7 @@ static void dfc_qmi_bind_work(struct work_struct *work)
 		client->accepting = true;
 	}
 
-	ret = dfc_qmi_request(client, &sq, QMI_DFC_INDICATION_REGISTER_REQ_V01,
+	ret = rmnet_qmi_request(&client->qmi, &sq, QMI_DFC_INDICATION_REGISTER_REQ_V01,
 			      QMI_DFC_INDICATION_REGISTER_REQ_V01_MAX_MSG_LEN,
 			      dfc_indication_register_req_msg_v01_ei, &ind,
 			      dfc_indication_register_resp_msg_v01_ei, &response);
@@ -279,6 +332,7 @@ rmnet_dfc_qmi_start(struct rmnet_port *port, u32 instance, u32 ep_type, u32 ifac
 	client->iface = iface;
 	spin_lock_init(&client->lock);
 	INIT_WORK(&client->bind_work, dfc_qmi_bind_work);
+	INIT_WORK(&client->query_work, dfc_qmi_query_work);
 
 	ret = qmi_handle_init(&client->qmi, DFC_QMI_RX_LEN, &dfc_qmi_ops, dfc_qmi_handlers);
 	if (ret < 0)
@@ -304,6 +358,7 @@ void rmnet_dfc_qmi_stop(struct rmnet_dfc_client *client)
 		dfc_qmi_disconnect(client);
 	}
 	cancel_work_sync(&client->bind_work);
+	cancel_work_sync(&client->query_work);
 	qmi_handle_release(&client->qmi);
 	kfree(client);
 }

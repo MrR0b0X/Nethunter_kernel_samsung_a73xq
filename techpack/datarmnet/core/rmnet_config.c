@@ -443,6 +443,8 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 		else if (netif_running(dev))
 			rmnet_shs_vnd_up(dev, port);
 	}
+	if ((old_format ^ port->data_format) & RMNET_FORMAT_PS_NOTIF)
+		rmnet_shs_powersave(port);
 
 	return 0;
 }

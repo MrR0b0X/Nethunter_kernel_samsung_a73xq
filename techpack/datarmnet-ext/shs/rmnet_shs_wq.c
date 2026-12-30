@@ -31,6 +31,11 @@ DATARMNET25c61a512c)
 #define DATARMNET2f8c32c8eb ((0xd1f+216-0xdf5))
 DEFINE_SPINLOCK(DATARMNETfbdbab2ef6);DEFINE_SPINLOCK(DATARMNETec2a4f5211);static
  time64_t DATARMNETb3a4036d6d;static struct workqueue_struct*DATARMNETf141197982;
+static void rmnet_shs_powersave_work(struct work_struct *work);
+static DECLARE_WORK(shs_powersave_work, rmnet_shs_powersave_work);
+static bool shs_powersave_requested;
+static bool shs_powersave_active;
+
 static struct DATARMNETa144e2bd00*DATARMNET9dc7755be5;static struct
 DATARMNETc8fdbf9c85 DATARMNET6cdd58e74c;struct list_head DATARMNET9825511866=
 LIST_HEAD_INIT(DATARMNET9825511866);static int DATARMNETe038d33545;struct
@@ -781,8 +786,37 @@ DATARMNET9b44b71ee9*ep=NULL;struct list_head*DATARMNET7b34b7b5be=NULL,*next=NULL
 (DATARMNET7b34b7b5be,struct DATARMNET9b44b71ee9,DATARMNET0763436b8d);
 trace_rmnet_shs_wq_high(DATARMNET5e796836fb,DATARMNET1ee5d0565d,
 (0x16e8+787-0xc0c),(0x16e8+787-0xc0c),(0x16e8+787-0xc0c),(0x16e8+787-0xc0c),ep,
-NULL);DATARMNETf7d317ed55(ep);kfree(ep);}}void DATARMNETf7dcab9a9e(void){if(!
+NULL);DATARMNETf7d317ed55(ep);kfree(ep);}}
+
+static void rmnet_shs_powersave_work(struct work_struct *work)
+{
+	bool enabled = READ_ONCE(shs_powersave_requested);
+	struct delayed_work *poll = &DATARMNET9dc7755be5->DATARMNET1150269da2;
+	unsigned long flags;
+
+	if (enabled == shs_powersave_active)
+		return;
+	shs_powersave_active = enabled;
+
+	if (enabled) {
+		disable_delayed_work_sync(poll);
+		spin_lock_irqsave(&DATARMNETec2a4f5211, flags);
+		memset(DATARMNET2d482e7d9f, 0, sizeof(DATARMNET2d482e7d9f));
+		spin_unlock_irqrestore(&DATARMNETec2a4f5211, flags);
+	} else if (enable_delayed_work(poll)) {
+		queue_delayed_work(DATARMNETf141197982, poll, 0);
+	}
+}
+
+void rmnet_shs_wq_powersave(bool enabled)
+{
+	WRITE_ONCE(shs_powersave_requested, enabled);
+	queue_work(DATARMNETf141197982, &shs_powersave_work);
+}
+
+void DATARMNETf7dcab9a9e(void){if(!
 DATARMNETf141197982||!DATARMNET9dc7755be5)return;
+cancel_work_sync(&shs_powersave_work);
 disable_delayed_work_sync(&DATARMNET9dc7755be5->DATARMNET1150269da2);
 DATARMNETeacad8334e();
 DATARMNET28d33bd09f();
@@ -807,6 +841,8 @@ DATARMNETf141197982&&DATARMNET9dc7755be5)queue_delayed_work(DATARMNETf141197982,
 {
 	int ret;
 
+	shs_powersave_requested = false;
+	shs_powersave_active = false;
 	DATARMNETf141197982 = alloc_workqueue("rmnet_shs_wq", WQ_CPU_INTENSIVE, 1);
 	if (!DATARMNETf141197982)
 		return -ENOMEM;

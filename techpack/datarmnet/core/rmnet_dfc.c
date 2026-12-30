@@ -20,6 +20,7 @@
 #include "rmnet_genl.h"
 #include "rmnet_handlers.h"
 #include "rmnet_map.h"
+#include "rmnet_private.h"
 
 #define DFC_MAX_FLOWS		32
 #define DFC_ALL_BEARERS		U8_MAX
@@ -34,8 +35,10 @@
 #define DFC_CLIENT_SETUP	4
 #define DFC_CLIENT_DELETE	5
 #define DFC_SCALE_FACTOR	6
+#define DFC_WORK_FREQUENCY	7
 #define DFC_MODE_MASK		GENMASK(3, 0)
 #define DFC_MODE_SA		4
+#define DFC_FLAG_POWERSAVE	BIT(4)
 #define DFC_FLAG_QMAP		BIT(5)
 
 struct rmnet_dfc_flow {
@@ -52,6 +55,7 @@ struct rmnet_dfc_bearer {
 	u8 refs;
 	u8 queue;
 	bool valid;
+	bool modem_grant;
 	bool ack;
 	bool tcp_bidir;
 	bool switching;
@@ -290,6 +294,7 @@ static void rmnet_dfc_set_grant(struct net_device *dev, struct sk_buff_head *ack
 		return;
 
 	bearer->valid = true;
+	bearer->modem_grant = true;
 	bearer->grant = bytes;
 	bearer->threshold = bytes / scale;
 	bearer->sequence = seq;
@@ -317,12 +322,14 @@ void rmnet_dfc_grant(struct rmnet_port *port, u8 mux, u8 id, u32 bytes,
 	priv = netdev_priv(dev);
 	__skb_queue_head_init(&acks);
 	scoped_guard(spinlock_bh, &priv->dfc->lock) {
+		if (READ_ONCE(port->dfc_powersave))
+			return;
 		if (id == DFC_ALL_BEARERS) {
 			for (i = 0; i < ARRAY_SIZE(priv->dfc->bearers); i++)
 				if (!queried && priv->dfc->bearers[i].valid)
 					rmnet_dfc_set_grant(dev, &acks, i, bytes, seq,
 							    ack, ancillary, scale);
-		} else if (!queried || !priv->dfc->bearers[id].valid) {
+		} else if (!queried || !priv->dfc->bearers[id].modem_grant) {
 			rmnet_dfc_set_grant(dev, &acks, id, bytes, seq, ack, ancillary, scale);
 		}
 	}
@@ -436,7 +443,7 @@ u16 rmnet_dfc_select_queue(struct net_device *dev, struct sk_buff *skb, struct n
 	return flow->queue + (rmnet_dfc_tcp_ack(skb) ? RMNET_DFC_ACK_OFFSET : 0);
 }
 
-static int rmnet_dfc_charge(struct net_device *dev, struct sk_buff *skb,
+static int rmnet_dfc_charge(struct rmnet_port *port, struct net_device *dev, struct sk_buff *skb,
 			    struct sk_buff_head *acks)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
@@ -459,7 +466,11 @@ static int rmnet_dfc_charge(struct net_device *dev, struct sk_buff *skb,
 
 	bearer = &qos->bearers[flow->bearer];
 	old_grant = bearer->grant;
-	if (bearer->tx_off || (!old_grant && !(ack_queue && bearer->tcp_bidir)))
+	if (bearer->tx_off)
+		return -EAGAIN;
+	if (READ_ONCE(port->dfc_powersave))
+		return 0;
+	if (!old_grant && !(ack_queue && bearer->tcp_bidir))
 		return -EAGAIN;
 
 	if (!old_grant)
@@ -489,7 +500,7 @@ netdev_tx_t rmnet_dfc_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (unlikely(!port))
 		goto drop;
 
-	ret = rmnet_dfc_charge(dev, skb, &acks);
+	ret = rmnet_dfc_charge(port, dev, skb, &acks);
 	if (ret == -EAGAIN)
 		return NETDEV_TX_BUSY;
 	if (ret)
@@ -537,11 +548,96 @@ void rmnet_dfc_session(struct rmnet_port *port, bool up)
 	}
 }
 
+bool rmnet_dfc_flows_enabled(struct rmnet_port *port)
+{
+	struct rmnet_endpoint *ep;
+	unsigned int bucket;
+
+	guard(rcu)();
+	hash_for_each_rcu(port->muxed_ep, bucket, ep, hlnode) {
+		struct net_device *dev = READ_ONCE(ep->egress_dev);
+		struct rmnet_priv *priv;
+		unsigned int i;
+
+		if (!dev)
+			continue;
+		priv = netdev_priv(dev);
+		scoped_guard(spinlock_bh, &priv->dfc->lock) {
+			for (i = 0; i < ARRAY_SIZE(priv->dfc->bearers); i++) {
+				const struct rmnet_dfc_bearer *bearer = &priv->dfc->bearers[i];
+
+				if (bearer->refs && !bearer->grant)
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
+void rmnet_dfc_powersave(struct rmnet_port *port, bool enabled)
+{
+	struct rmnet_endpoint *ep;
+	unsigned int bucket, i;
+	u32 scale = READ_ONCE(port->dfc_scale);
+
+	guard(spinlock_bh)(&port->dfc_lock);
+	WRITE_ONCE(port->dfc_powersave, enabled);
+	if (!enabled) {
+		for (i = 0; i < ARRAY_SIZE(port->dfc_clients); i++)
+			if (port->dfc_clients[i])
+				rmnet_dfc_qmi_requery(port->dfc_clients[i]);
+		return;
+	}
+
+	guard(rcu)();
+	hash_for_each_rcu(port->muxed_ep, bucket, ep, hlnode) {
+		struct net_device *dev = READ_ONCE(ep->egress_dev);
+		struct rmnet_priv *priv;
+
+		if (!dev)
+			continue;
+		priv = netdev_priv(dev);
+		scoped_guard(spinlock_bh, &priv->dfc->lock) {
+			for (i = 0; i < ARRAY_SIZE(priv->dfc->bearers); i++) {
+				struct rmnet_dfc_bearer *bearer = &priv->dfc->bearers[i];
+
+				if (!bearer->valid)
+					continue;
+				bearer->sequence = 0;
+				bearer->modem_grant = false;
+				bearer->ack = false;
+				bearer->tcp_bidir = false;
+				bearer->switching = false;
+				if (!bearer->tx_off) {
+					bearer->grant = DFC_DEFAULT_GRANT;
+					bearer->threshold = DFC_DEFAULT_GRANT / scale;
+				}
+				rmnet_dfc_apply_queues(dev, bearer);
+			}
+		}
+	}
+}
+
+static void rmnet_dfc_delete_client(struct rmnet_port *port, unsigned int slot)
+{
+	struct rmnet_dfc_client *client;
+
+	scoped_guard(spinlock_bh, &port->dfc_lock) {
+		client = port->dfc_clients[slot];
+		port->dfc_clients[slot] = NULL;
+	}
+	if (client)
+		rmnet_dfc_qmi_stop(client);
+}
+
 int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 			 const struct tcmsg *tcm, struct netlink_ext_ack *extack)
 {
 	struct rmnet_dfc_client *client;
 	unsigned int slot = !!tcm->tcm_handle;
+	bool dfc = (tcm->tcm_ifindex & DFC_MODE_MASK) == DFC_MODE_SA;
+	bool wda = !slot && (tcm->tcm_ifindex & DFC_FLAG_POWERSAVE);
+	int ret;
 
 	ASSERT_RTNL();
 	if (!net_eq(dev_net(dev), &init_net))
@@ -549,32 +645,48 @@ int rmnet_dfc_changelink(struct net_device *dev, struct rmnet_port *port,
 
 	switch (tcm->tcm_family) {
 	case DFC_CLIENT_SETUP:
-		if ((tcm->tcm_ifindex & (DFC_MODE_MASK | DFC_FLAG_QMAP)) != DFC_MODE_SA) {
+		if ((tcm->tcm_ifindex & DFC_FLAG_QMAP) || (!dfc && !wda)) {
 			NL_SET_ERR_MSG_MOD(extack, "only QMI dynamic flow control is supported");
 			return -EOPNOTSUPP;
 		}
 		if (tcm->tcm_handle > U16_MAX || tcm->tcm_info < 1 || tcm->tcm_info > 4)
 			return -EINVAL;
-		if (port->dfc_clients[slot])
+		client = NULL;
+		if (dfc && !port->dfc_clients[slot]) {
+			client = rmnet_dfc_qmi_start(port, tcm->tcm_handle, tcm->tcm_info,
+						     tcm->tcm_parent);
+			if (IS_ERR(client))
+				return PTR_ERR(client);
+			scoped_guard(spinlock_bh, &port->dfc_lock)
+				port->dfc_clients[slot] = client;
+		}
+		if (!wda)
 			return 0;
-		client = rmnet_dfc_qmi_start(port, tcm->tcm_handle, tcm->tcm_info,
-					     tcm->tcm_parent);
-		if (IS_ERR(client))
-			return PTR_ERR(client);
-		port->dfc_clients[slot] = client;
-		return 0;
+		ret = rmnet_wda_start(port, tcm->tcm_info, tcm->tcm_parent);
+		if (ret && client)
+			rmnet_dfc_delete_client(port, slot);
+		if (!ret)
+			WRITE_ONCE(port->data_format, port->data_format | RMNET_INGRESS_FORMAT_PS);
+		return ret;
 
 	case DFC_CLIENT_DELETE:
-		client = port->dfc_clients[slot];
-		port->dfc_clients[slot] = NULL;
-		if (client)
-			rmnet_dfc_qmi_stop(client);
+		if (!slot) {
+			rmnet_wda_stop(port);
+			WRITE_ONCE(port->data_format, port->data_format & ~RMNET_INGRESS_FORMAT_PS);
+		}
+		rmnet_dfc_delete_client(port, slot);
 		return 0;
 
 	case DFC_SCALE_FACTOR:
 		if (tcm->tcm_ifindex <= 0)
 			return -EINVAL;
 		WRITE_ONCE(port->dfc_scale, tcm->tcm_ifindex);
+		return 0;
+
+	case DFC_WORK_FREQUENCY:
+		if (tcm->tcm_ifindex < 0)
+			return -EINVAL;
+		WRITE_ONCE(port->wda_interval, tcm->tcm_ifindex);
 		return 0;
 
 	case DFC_FLOW_ACTIVATE:
@@ -593,16 +705,16 @@ void rmnet_dfc_port_init(struct rmnet_port *port)
 {
 	spin_lock_init(&port->dfc_lock);
 	port->dfc_scale = 5;
+	port->wda_interval = 1000;
 }
 
 void rmnet_dfc_port_exit(struct rmnet_port *port)
 {
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(port->dfc_clients); i++) {
-		if (port->dfc_clients[i])
-			rmnet_dfc_qmi_stop(port->dfc_clients[i]);
-	}
+	rmnet_wda_stop(port);
+	for (i = 0; i < ARRAY_SIZE(port->dfc_clients); i++)
+		rmnet_dfc_delete_client(port, i);
 }
 
 int rmnet_dfc_vnd_init(struct net_device *dev)

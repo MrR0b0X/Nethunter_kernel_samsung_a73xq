@@ -49,6 +49,7 @@ void rmnet_receive_skb(struct sk_buff *skb)
 
 static void rmnet_deliver_skb(struct sk_buff *skb, struct rmnet_port *port)
 {
+	rmnet_wda_activity(port, true);
 	skb_reset_transport_header(skb);
 	skb_reset_network_header(skb);
 	rmnet_vnd_rx_fixup(skb, skb->dev);
@@ -295,6 +296,7 @@ void rmnet_egress_handler(struct sk_buff *skb)
 	if (!port)
 		goto drop;
 
+	rmnet_wda_activity(port, true);
 	err = rmnet_map_egress_handler(skb, port, mux_id, orig_dev);
 	if (err == -ENOMEM)
 		goto drop;

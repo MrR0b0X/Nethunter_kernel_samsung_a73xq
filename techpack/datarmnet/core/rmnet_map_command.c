@@ -131,6 +131,7 @@ void rmnet_map_command(struct sk_buff *skb, struct rmnet_port *port, u16 len)
 	cmd = (struct rmnet_map_control_command *)(map_header + 1);
 	len -= offsetof(struct rmnet_map_control_command, data);
 	if (rmnet_map_dl_marker(port, cmd, len)) {
+		rmnet_wda_activity(port, false);
 		consume_skb(skb);
 		return;
 	}

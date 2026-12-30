@@ -15,6 +15,7 @@
 #include <linux/netdevice.h>
 #include <net/rtnetlink.h>
 
+#include "rmnet_private.h"
 #include "rmnet_shs.h"
 #include "rmnet_shs_core.h"
 #include "rmnet_shs_wq_genl.h"
@@ -56,6 +57,7 @@ void rmnet_shs_vnd_up(struct net_device *dev, struct rmnet_port *port)
 	DATARMNETe46c480d71();
 	DATARMNET7b6c061b06();
 	rcu_assign_pointer(rmnet_shs_vnd, dev);
+	rmnet_shs_powersave(port);
 }
 
 void rmnet_shs_vnd_down(struct net_device *dev)
@@ -106,6 +108,16 @@ void rmnet_shs_marker(struct rmnet_port *port, bool start, u32 seq, u32 packets)
 		rmnet_shs_burst_start(seq, packets);
 	else
 		rmnet_shs_burst_end(seq);
+}
+
+void rmnet_shs_powersave(struct rmnet_port *port)
+{
+#if IS_ENABLED(CONFIG_RMNET_DFC)
+	guard(rcu)();
+	if (rcu_dereference(rmnet_shs_vnd) && READ_ONCE(DATARMNETecc0627c70.port) == port)
+		rmnet_shs_wq_powersave(READ_ONCE(port->dfc_powersave) &&
+				      (READ_ONCE(port->data_format) & RMNET_FORMAT_PS_NOTIF));
+#endif
 }
 
 static int __init rmnet_shs_init(void)
