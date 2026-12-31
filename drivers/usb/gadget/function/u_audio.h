@@ -58,6 +58,7 @@ struct uac_params {
 };
 
 struct g_audio {
+	int card_number;
 	struct usb_function func;
 	struct usb_gadget *gadget;
 

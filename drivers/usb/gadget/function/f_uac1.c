@@ -19,6 +19,7 @@
 
 #include "u_audio.h"
 #include "u_uac1.h"
+#include "../android_configfs_uevent.h"
 
 /* UAC1 spec: 3.7.2.3 Audio Channel Cluster Format */
 #define UAC1_CHANNEL_MASK 0x0FFF
@@ -1478,7 +1479,14 @@ static int f_audio_bind(struct usb_configuration *c, struct usb_function *f)
 	if (FUOUT_EN(audio_opts) || FUIN_EN(audio_opts))
 		audio->notify = audio_notify;
 
-	status = g_audio_setup(audio, "UAC1_PCM", "UAC1_Gadget");
+#ifdef CONFIG_USB_F_AUDIO_SRC
+	if (audio_opts->source_dev) {
+		status = g_audio_setup(audio, "USB audio source", "audio_source");
+		if (!status)
+			WRITE_ONCE(audio_opts->source_card, audio->card_number);
+	} else
+#endif
+		status = g_audio_setup(audio, "UAC1_PCM", "UAC1_Gadget");
 	if (status)
 		goto err_card_register;
 
@@ -1735,7 +1743,7 @@ static struct configfs_attribute *f_uac1_attrs[] = {
 	NULL,
 };
 
-static const struct config_item_type f_uac1_func_type = {
+static const struct config_item_type f_uac1_func_type __maybe_unused = {
 	.ct_item_ops	= &f_uac1_item_ops,
 	.ct_attrs	= f_uac1_attrs,
 	.ct_owner	= THIS_MODULE,
@@ -1746,10 +1754,14 @@ static void f_audio_free_inst(struct usb_function_instance *f)
 	struct f_uac1_opts *opts;
 
 	opts = container_of(f, struct f_uac1_opts, func_inst);
+#ifdef CONFIG_USB_F_AUDIO_SRC
+	if (opts->source_dev)
+		device_unregister(opts->source_dev);
+#endif
 	kfree(opts);
 }
 
-static struct usb_function_instance *f_audio_alloc_inst(void)
+static struct usb_function_instance *uac1_alloc_inst(const struct config_item_type *type)
 {
 	struct f_uac1_opts *opts;
 
@@ -1760,8 +1772,7 @@ static struct usb_function_instance *f_audio_alloc_inst(void)
 	mutex_init(&opts->lock);
 	opts->func_inst.free_func_inst = f_audio_free_inst;
 
-	config_group_init_type_name(&opts->func_inst.group, "",
-				    &f_uac1_func_type);
+	config_group_init_type_name(&opts->func_inst.group, "", type);
 
 	opts->c_chmask = UAC1_DEF_CCHMASK;
 	opts->c_srates[0] = UAC1_DEF_CSRATE;
@@ -1816,6 +1827,9 @@ static void f_audio_unbind(struct usb_configuration *c, struct usb_function *f)
 {
 	struct g_audio *audio = func_to_g_audio(f);
 
+#ifdef CONFIG_USB_F_AUDIO_SRC
+	WRITE_ONCE(g_audio_to_uac1_opts(audio)->source_card, -1);
+#endif
 	g_audio_cleanup(audio);
 	usb_free_all_descriptors(f);
 
@@ -1846,6 +1860,10 @@ static struct usb_function *f_audio_alloc(struct usb_function_instance *fi)
 	mutex_unlock(&opts->lock);
 
 	uac1->g_audio.func.name = "uac1_func";
+#ifdef CONFIG_USB_F_AUDIO_SRC
+	if (opts->source_dev)
+		uac1->g_audio.func.name = "audio_source";
+#endif
 	uac1->g_audio.func.bind = f_audio_bind;
 	uac1->g_audio.func.unbind = f_audio_unbind;
 	uac1->g_audio.func.set_alt = f_audio_set_alt;
@@ -1858,7 +1876,75 @@ static struct usb_function *f_audio_alloc(struct usb_function_instance *fi)
 	return &uac1->g_audio.func;
 }
 
+#if IS_ENABLED(CONFIG_USB_CONFIGFS_F_UAC1) || \
+	(defined(CONFIG_GADGET_UAC1) && !defined(CONFIG_GADGET_UAC1_LEGACY))
+static struct usb_function_instance *f_audio_alloc_inst(void)
+{
+	return uac1_alloc_inst(&f_uac1_func_type);
+}
+
 DECLARE_USB_FUNCTION_INIT(uac1, f_audio_alloc_inst, f_audio_alloc);
+#endif
+
+#ifdef CONFIG_USB_F_AUDIO_SRC
+/* Android accessory audio is a fixed 44.1 kHz, stereo, S16_LE IN stream. */
+static const struct config_item_type audio_source_type = {
+	.ct_item_ops	= &f_uac1_item_ops,
+	.ct_owner	= THIS_MODULE,
+};
+
+static ssize_t pcm_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	struct f_uac1_opts *opts = dev_get_drvdata(dev);
+	int card = READ_ONCE(opts->source_card);
+
+	/* g_audio_setup() allocates a single PCM at device zero. */
+	return sysfs_emit(buf, "%d %d\n", card, card < 0 ? -1 : 0);
+}
+static DEVICE_ATTR_RO(pcm);
+
+static struct usb_function_instance *audio_source_alloc_inst(void)
+{
+	struct usb_function_instance *fi;
+	struct f_uac1_opts *opts;
+	struct device *dev;
+	int ret;
+
+	fi = uac1_alloc_inst(&audio_source_type);
+	if (IS_ERR(fi))
+		return fi;
+
+	opts = container_of(fi, struct f_uac1_opts, func_inst);
+	opts->c_chmask = 0;
+	opts->c_mute_present = false;
+	opts->c_volume_present = false;
+	opts->p_mute_present = false;
+	opts->p_volume_present = false;
+	opts->p_chmask = 3;
+	opts->p_ssize = 2;
+	opts->p_srates[0] = 44100;
+	opts->source_card = -1;
+
+	dev = android_function_device_create("f_audio_source", NULL);
+	if (IS_ERR(dev)) {
+		kfree(opts);
+		return ERR_CAST(dev);
+	}
+
+	opts->source_dev = dev;
+	dev_set_drvdata(dev, opts);
+	ret = device_create_file(dev, &dev_attr_pcm);
+	if (ret) {
+		f_audio_free_inst(fi);
+		return ERR_PTR(ret);
+	}
+
+	return fi;
+}
+
+DECLARE_USB_FUNCTION_INIT(audio_source, audio_source_alloc_inst, f_audio_alloc);
+#endif
 MODULE_DESCRIPTION("USB Audio Class 1.0 Function (using u_audio API)");
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ruslan Bilovol");

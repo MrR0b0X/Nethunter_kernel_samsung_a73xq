@@ -29,6 +29,10 @@
 
 
 struct f_uac1_opts {
+#ifdef CONFIG_USB_F_AUDIO_SRC
+	struct device			*source_dev;
+	int				source_card;
+#endif
 	struct usb_function_instance	func_inst;
 	int				c_chmask;
 	int				c_srates[UAC_MAX_RATES];

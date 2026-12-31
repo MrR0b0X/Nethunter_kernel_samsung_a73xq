@@ -196,6 +196,10 @@ config USB_F_FS
 config USB_F_UAC1
 	tristate
 
+config USB_F_AUDIO_SRC
+	bool
+	select USB_F_UAC1
+
 config USB_F_UAC1_LEGACY
 	tristate
 
@@ -548,6 +552,16 @@ config USB_CONFIGFS_F_PTP
 	help
 	  Enable the Picture Transfer Protocol function using the Samsung
 	  Android MTP gadget interface.
+
+config USB_CONFIGFS_F_AUDIO_SRC
+	bool "Android USB audio source"
+	depends on USB_CONFIGFS=y && ANDROID_USB_CONFIGFS_UEVENT && SND=y
+	select SND_PCM
+	select USB_U_AUDIO
+	select USB_F_AUDIO_SRC
+	help
+	  Provide the Android audio_source function and the associated
+	  f_audio_source/pcm attribute for USB accessory audio playback.
 
 config ANDROID_USB_CONFIGFS_F_ACC
 	bool "Android Open Accessory gadget"

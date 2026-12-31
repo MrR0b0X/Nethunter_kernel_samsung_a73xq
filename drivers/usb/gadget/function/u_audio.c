@@ -1446,6 +1446,7 @@ int g_audio_setup(struct g_audio *g_audio, const char *pcm_name,
 	snd_pcm_set_managed_buffer_all(pcm, SNDRV_DMA_TYPE_CONTINUOUS,
 				       NULL, 0, BUFF_SIZE_MAX);
 
+	g_audio->card_number = card->number;
 	err = snd_card_register(card);
 
 	if (!err)
