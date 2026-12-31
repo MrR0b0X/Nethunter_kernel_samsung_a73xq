@@ -31,6 +31,9 @@ subdir-y += qcom
 subdir-y += realtek
 subdir-y += renesas
 subdir-y += rockchip
+ifeq ($(CONFIG_ARCH_QCOM),y)
+include $(src)/samsung/Makefile
+endif
 subdir-y += socionext
 subdir-y += sophgo
 subdir-y += sprd

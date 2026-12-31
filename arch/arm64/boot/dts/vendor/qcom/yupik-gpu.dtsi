@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include <dt-bindings/power/qcom,rpmhpd.h>
+
+&gpu {
+	status = "okay";
+};
+
+&gpu_opp_table {
+	/* Yupik bins 96 (bit 5) and 148 (bit 6) share the Kodiak levels. */
+	opp-315000000 {
+		opp-supported-hw = <0x77>;
+	};
+
+	opp-450000000 {
+		opp-supported-hw = <0x77>;
+	};
+
+	opp-550000000-1 {
+		opp-supported-hw = <0x56>;
+	};
+
+	opp-608000000 {
+		opp-supported-hw = <0x56>;
+	};
+
+	opp-700000000 {
+		opp-supported-hw = <0x46>;
+	};
+
+	/* Stock speed bin 117 has separate frequencies and voltage levels. */
+	opp-180000000 {
+		opp-hz = /bits/ 64 <180000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_RETENTION>;
+		opp-peak-kBps = <1804000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-320000000 {
+		opp-hz = /bits/ 64 <320000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
+		opp-peak-kBps = <2188000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-450000000-1 {
+		opp-hz = /bits/ 64 <450000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+		opp-peak-kBps = <4068000>;
+		opp-supported-hw = <0x08>;
+	};
+
+	opp-560000000 {
+		opp-hz = /bits/ 64 <560000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
+		opp-peak-kBps = <6832000>;
+		opp-supported-hw = <0x08>;
+	};
+};
+
+&gpu_zap_shader {
+	firmware-name = "a660_zap.mdt";
+};

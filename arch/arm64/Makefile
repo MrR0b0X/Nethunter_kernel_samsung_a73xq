@@ -194,6 +194,10 @@ Image.%: Image
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
 ifeq ($(CONFIG_ARCH_QCOM)$(CONFIG_OF_OVERLAY),yy)
+# Explicit DTB goals run separate Kbuild sub-makes. Build their common
+# base once before parallel Samsung overlay validation.
+$(filter samsung/%.dtb,$(MAKECMDGOALS)): vendor/qcom/yupik.dtb
+
 DTBO_VARIANT ?= $(or $(subst ",,$(CONFIG_SAMSUNG_SM7325_DTBO_VARIANT)),a73xq-eur-open)
 dtbo-revisions-a52sxq-chn-tw := 00 01 02
 dtbo-revisions-a52sxq-eur-open := 00 01 02
@@ -202,8 +206,14 @@ dtbo-revisions-a73xq-eur-open := 00 02
 dtbo-revisions-m52xq-cis-ser := 00 01 02 03 05
 dtbo-revisions-m52xq-eur-open := 00 01 02 03 05
 dtbo-revisions-m52xq-swa-ins := 00 01 02 03 05
+samsung-dts-family-a52sxq := a52
+samsung-dts-family-a73xq := a73
+samsung-dts-family-m52xq := m52
+samsung-dtbo-model := $(firstword $(subst -, ,$(DTBO_VARIANT)))
+samsung-dtbo-dir := samsung/$(samsung-dts-family-$(samsung-dtbo-model))/$(samsung-dtbo-model)
+samsung-dtbo-name := $(subst -,_,$(DTBO_VARIANT))_w00
 samsung-dtbo-files := $(foreach rev,$(dtbo-revisions-$(DTBO_VARIANT)),\
-	qcom/sm7325-samsung-$(DTBO_VARIANT)-r$(rev).dtbo)
+	$(samsung-dtbo-dir)/$(samsung-dtbo-name)_r$(rev).dtbo)
 
 PHONY += dtbo.img
 dtbo.img: $(samsung-dtbo-files)

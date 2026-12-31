@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "../../qcom/sm7325.dtsi"
+#include "../../qcom/pm7325.dtsi"
+#include "../../qcom/pm8350c.dtsi"
+#include "../../qcom/pmk8350.dtsi"
+#include "yupik-gpu.dtsi"
+/ {
+	reserved-memory {
+		samsung_ipa_gsi_mem: ipa-gsi@8b710000 {
+			reg = <0x0 0x8b710000 0x0 0xa000>;
+			no-map;
+		};
+	};
+};
+
+&ipa {
+	firmware-name = "yupik_ipa_fws.mdt";
+	memory-region = <&samsung_ipa_gsi_mem>;
+	qcom,rmnet-ctl-enable;
+	status = "okay";
+};
+
+&remoteproc_mpss {
+	firmware-name = "modem.mdt";
+	status = "okay";
+};
+&soc {
+	sleep-counter@c221000 {
+		compatible = "qcom,mpm2-sleep-counter";
+		reg = <0 0x0c221000 0 0x1000>;
+		clock-frequency = <32768>;
+	};
+};
+
+&{/soc@0/sram@146a5000} {
+	boot-stat@56b0 {
+		compatible = "qcom,msm-imem-boot_stats";
+		reg = <0x56b0 0x20>;
+	};
+};
+
+/delete-node/ &adsp_mem;
+
+/ {
+	qcom,msm-id = <475 0x10000>, <515 0x10000>;
+
+	chosen {
+		bootargs = "quiet noirqdebug";
+	};
+
+	aliases {
+		bluetooth0 = &bluetooth;
+		mmc0 = &sdhc_2;
+		wifi0 = &wifi;
+	};
+
+	reserved-memory {
+		adsp_mem: adsp@84700000 {
+			reg = <0x0 0x84700000 0x0 0x04800000>;
+			no-map;
+		};
+	};
+};
+
+&uart7 {
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn6750-bt";
+	};
+};
+
+/* The firmware owns these domains. DT overlays cannot remove properties. */
+&lpass_audiocc {
+	/delete-property/ power-domains;
+};
+
+&lpass_rx_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+};
+
+&lpass_tx_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+};
+
+&lpass_va_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+};
+
+&wifi {
+	compatible = "samsung,sm7325-icnss2", "qcom,wcn6750-wifi";
+	reg = <0 0x17a10040 0 0x0>, <0 0xb0000000 0 0x10000>;
+	reg-names = "msi_addr", "smmu_iova_ipa";
+	qcom,iommu-dma = "fastmap";
+	qcom,iommu-dma-addr-pool = <0xa0000000 0x10000000>;
+	qcom,fw-prefix;
+	qcom,qmp = <&aoss_qmp>;
+	dma-coherent;
+};
