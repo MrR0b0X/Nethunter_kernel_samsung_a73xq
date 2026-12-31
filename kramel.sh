@@ -12,19 +12,97 @@
 
 # Some Placeholders: [!] [*] [✓] [✗]
 
-# Default defconfig to use for builds.
+# Select the device before configuring Kbuild.
+config_override=${CONFIG:-}
 export CONFIG=nethunter_defconfig
-export FRAG=a73xq.config
+device=${config:-a73}
+for _a in "$@"; do
+    case "$_a" in config=*) device=${_a#config=} ;; esac
+done
+
+case "$device" in
+    a73)
+        defconfig=nethunter_defconfig
+        DEVICE="Samsung A73 5G"
+        CODENAME=a73xq
+        ;;
+    a52s)
+        defconfig=vendor/a52sxq_eur_open_defconfig
+        DEVICE="Samsung A52s 5G"
+        CODENAME=a52sxq
+        ;;
+    m52)
+        defconfig=vendor/m52xq_eur_open_defconfig
+        DEVICE="Samsung M52 5G"
+        CODENAME=m52xq
+        ;;
+    *)
+        echo "Unknown device '$device'. Use config=a73, config=a52s or config=m52." >&2
+        exit 1
+        ;;
+esac
+
+defconfig_variant() {
+    awk -F= '
+        /^CONFIG_SEC_(A52SXQ|A73XQ|M52XQ)_PROJECT=y$/ {
+            if (project) exit 1
+            project = tolower($1)
+            sub(/^config_sec_/, "", project)
+            sub(/_project$/, "", project)
+        }
+        /^CONFIG_MACH_(A52SXQ|A73XQ|M52XQ)_.*=y$/ {
+            if (machine) exit 1
+            machine = tolower($1)
+            sub(/^config_mach_/, "", machine)
+            gsub(/_/, "-", machine)
+        }
+        /^CONFIG_SAMSUNG_SM7325_DTBO_VARIANT="/ {
+            legacy = $2
+            gsub(/"/, "", legacy)
+        }
+        END {
+            if (project && machine && index(machine, project "-") != 1)
+                exit 1
+            if (machine)
+                print machine
+            else if (project)
+                print project "-eur-open"
+            else
+                print legacy
+        }
+    ' "$1"
+}
+
+defconfig_matches_device() {
+    local variant
+    [[ -f "$1" ]] || return 1
+    variant=$(defconfig_variant "$1") || return 1
+    if [[ -n "$variant" ]]; then
+        [[ "$variant" == "$CODENAME"-* ]]
+        return
+    fi
+
+    # Older A73 NetHunter configs use the Kbuild A73 default for DTBO.
+    [[ "$CODENAME" == a73xq ]] &&
+        grep -qx 'CONFIG_ARCH_QCOM=y' "$1" &&
+        grep -qx 'CONFIG_OF_OVERLAY=y' "$1" &&
+        grep -qx 'CONFIG_TYPEC_S2MU106=y' "$1"
+}
+
+configured_defconfig=${config_override:-$CONFIG}
+if [[ "$configured_defconfig" != /* && "/$configured_defconfig/" != */../* ]] &&
+   defconfig_matches_device "arch/arm64/configs/$configured_defconfig"; then
+    defconfig=$configured_defconfig
+elif [[ "$configured_defconfig" != nethunter_defconfig ]]; then
+    printf 'Using %s for config=%s. The configured defconfig %s is unavailable or belongs to another device.\n' \
+        "$defconfig" "$device" "$configured_defconfig" >&2
+fi
+printf -v CONFIG '%s' "$defconfig"
+export DEVICE CODENAME
 
 # Default directory where kernel is located in.
 KDIR=$(pwd)
 export KDIR
-
-# Device name.
-export DEVICE="Samsung A73 5G"
-
-# Device codename.
-export CODENAME="a73xq"
 
 # Builder name.
 export BUILDER="Robin"
@@ -52,6 +130,16 @@ export PROCS
 BUILD_MODULES=0
 for _a in "$@"; do [[ "$_a" == "mod" ]] && BUILD_MODULES=1; done
 export BUILD_MODULES
+
+# Package the base DTB directly when building without modules.
+DTB_ONLY=0
+for _a in "$@"; do
+    case "$_a" in dtb-only|--dtb-only|--dt-only) DTB_ONLY=1 ;; esac
+done
+if [[ "${DTB_ONLY}" == "1" && "${BUILD_MODULES}" == "1" ]]; then
+    echo "dtb-only cannot be used with mod" >&2
+    exit 1
+fi
 
 # Flag: set to 1 if "hdr" is passed as an argument.
 HEADERS=0
@@ -164,17 +252,23 @@ clean() {
     echo -e "\n\e[1;32m[✓] Source cleaned and out/ removed! \e[0m"
 }
 
+# Load the selected defconfig into the build directory.
+load_config() {
+    # Keep the workflow's CONFIG substitution scoped to the export above.
+    make "${MAKE[@]}" "KBUILD_DEFCONFIG"="$CONFIG" defconfig || exit 1
+}
+
 # A function to regenerate defconfig.
 rgn() {
     echo -e "\n\e[1;93m[*] Regenerating defconfig! \e[0m"
-    make "${MAKE[@]}" $CONFIG $FRAG
-    cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG
+    load_config
+    cp "${KDIR}/out/.config" "${KDIR}/arch/arm64/configs/$CONFIG" || exit 1
     echo -e "\n\e[1;32m[✓] Defconfig regenerated! \e[0m"
 }
 
 # A function to open a menu based program to update current config.
 mcfg() {
-    rgn
+    load_config
     echo -e "\n\e[1;93m[*] Making Menuconfig! \e[0m"
     make "${MAKE[@]}" menuconfig
     cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG
@@ -197,7 +291,7 @@ img() {
 *Last Commit*: [${COMMIT_HASH}](${REPO_URL}/commit/${COMMIT_HASH})
 "
     fi
-    rgn
+    load_config
     echo -e "\n\e[1;93m[*] Building Kernel! \e[0m"
     BUILD_START=$(date +"%s")
     time make -j"$PROCS" "${MAKE[@]}" 2>&1 | tee log.txt
@@ -219,15 +313,21 @@ img() {
 
 # A function to build DTBs.
 dtb() {
-    rgn
+    load_config
     echo -e "\n\e[1;93m[*] Building DTBS! \e[0m"
-    time make -j"$PROCS" "${MAKE[@]}" dtbs dtbo.img
+    time make -j"$PROCS" "${MAKE[@]}" dtbs && make -j"$PROCS" "${MAKE[@]}" dtbo.img || exit 1
     echo -e "\n\e[1;32m[✓] Built DTBS! \e[0m"
 }
 
 # Internal helper: repack vendor_boot.img (with or without newly built modules).
 # Called by mod() after building modules, or by mkzip() when mod was not requested.
 _repack_vendor_boot() {
+    [[ "${DTB_ONLY}" != "1" ]] || return 0
+    if [[ "${CODENAME}" != "a73xq" ]]; then
+        echo "The vendor_boot template is for A73. Use dtb-only for $DEVICE." >&2
+        return 1
+    fi
+
     # -----------------------------------------------------------------
     # 1. Ensure helper tools (magiskboot, avbtool) are present
     # -----------------------------------------------------------------
@@ -395,13 +495,15 @@ mod() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building Modules*"
     fi
-    rgn
+    load_config
     echo -e "\n\e[1;93m[*] Building Modules! \e[0m"
     mkdir -p "${KDIR}"/out/modules
     make "${MAKE[@]}" modules_prepare
     make -j"$PROCS" "${MAKE[@]}" modules INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
     make "${MAKE[@]}" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
-    _repack_vendor_boot
+    if [[ "${DTB_ONLY}" != "1" ]]; then
+        _repack_vendor_boot || exit 1
+    fi
 }
 
 # A function to build kernel headers
@@ -409,7 +511,7 @@ hdr() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building Kernel Headers!*"
     fi
-    rgn
+    load_config
     echo -e "\n\e[1;94m[*] Building Kernel Headers \e[0m"
 
     local arch
@@ -655,24 +757,62 @@ CONTROL_EOF
     fi
 } 
 
+# Keep the checked-out AnyKernel installer unchanged.
+zip_dtb_only() (
+    local stage
+    stage=$(mktemp -d "${KDIR}/out/.dtb-only.XXXXXX") || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    sed "s/^device\.name1=a73xq$/device.name1=$CODENAME/" anykernel.sh > "$stage/anykernel.sh" || exit 1
+    grep -qx "device.name1=$CODENAME" "$stage/anykernel.sh" || exit 1
+    cat >> "$stage/anykernel.sh" <<'EOF' || exit 1
+
+# Apply the DTB staged by AnyKernel's multi-partition setup.
+if [ -f "$AKHOME/vendor_boot-files/dtb" ] &&
+   [ ! -f "$AKHOME/vendor_boot-files/current" ]; then
+  BLOCK=vendor_boot;
+  RAMDISK_COMPRESSION=auto;
+  PATCH_VBMETA_FLAG=0;
+  NO_MAGISK_CHECK=1;
+  reset_ak;
+  split_boot;
+  [ -f "$SPLITIMG/dtb" ] || abort "Existing vendor_boot has no DTB.";
+  flash_boot;
+fi;
+EOF
+    zip -FSr9 "$zipn.zip" . -x ".git*" "README.md" "LICENSE" "*.zip" "anykernel.sh" "vendor_boot.img" "vendor_kernel_boot.img" || exit 1
+    zip -j9 "$zipn.zip" "$stage/anykernel.sh"
+)
+
 # A function to build an AnyKernel3 zip.
 mkzip() {
     if [[ "${TGI}" != "0" ]]; then
         tg "*Building zip!*"
     fi
     echo -e "\n\e[1;93m[*] Building zip! \e[0m"
-    # If modules were not built this run, still repack vendor_boot (DTB + fstab, no new .ko files).
-    if [[ "${BUILD_MODULES}" != "1" ]]; then
+    make -j"$PROCS" "${MAKE[@]}" vendor/qcom/yupik.dtb dtbo.img || exit 1
+    if [[ "$DTB_ONLY" == 1 ]]; then
+        local variant
+        variant=$(defconfig_variant "${KDIR}/out/.config") || exit 1
+        if [[ "${DTBO_VARIANT:-${variant:-a73xq-eur-open}}" != "$CODENAME"-* ]]; then
+            echo "Build with config=$device before packaging its DTB." >&2
+            exit 1
+        fi
+        cp "${KDIR}/out/arch/arm64/boot/dts/vendor/qcom/yupik.dtb" "${KDIR}/anykernel3/dtb" || exit 1
+    elif [[ "${BUILD_MODULES}" != "1" ]]; then
         echo -e "\n\e[1;93m[*] Repacking vendor_boot without modules (pass 'mod' to include modules)! \e[0m"
-        _repack_vendor_boot
+        _repack_vendor_boot || exit 1
     fi
-    mv "${KDIR}"/out/arch/arm64/boot/Image "${KDIR}"/anykernel3
-    mv "${KDIR}"/out/arch/arm64/boot/dtbo.img "${KDIR}"/anykernel3
-    if [ -f "${KDIR}/out/arch/arm64/boot/vendor_boot.img" ]; then
-        cp "${KDIR}/out/arch/arm64/boot/vendor_boot.img" "${KDIR}/anykernel3"
+    mv "${KDIR}"/out/arch/arm64/boot/Image "${KDIR}"/anykernel3 || exit 1
+    mv "${KDIR}"/out/arch/arm64/boot/dtbo.img "${KDIR}"/anykernel3 || exit 1
+    if [[ "$DTB_ONLY" != 1 && -f "${KDIR}/out/arch/arm64/boot/vendor_boot.img" ]]; then
+        cp "${KDIR}/out/arch/arm64/boot/vendor_boot.img" "${KDIR}/anykernel3" || exit 1
     fi
     cd "${KDIR}"/anykernel3 || exit 1
-    zip -r9 "$zipn".zip . -x ".git*" -x "README.md" -x "LICENSE" -x "*.zip"
+    if [[ "$DTB_ONLY" == 1 ]]; then
+        zip_dtb_only || exit 1
+    else
+        zip -FSr9 "$zipn".zip . -x ".git*" "README.md" "LICENSE" "*.zip" "dtb" || exit 1
+    fi
     echo -e "\n\e[1;32m[✓] Built zip! \e[0m"
     if [[ "${TGI}" != "0" ]]; then
         tgs "${zipn}.zip" "*#${kver} ${KBUILD_COMPILER_STRING}*"
@@ -681,7 +821,7 @@ mkzip() {
 
 # A function to build specific objects.
 obj() {
-    rgn
+    load_config
     echo -e "\n\e[1;93m[*] Building ${1}! \e[0m"
     time make -j"$PROCS" "${MAKE[@]}" "$1"
     echo -e "\n\e[1;32m[✓] Built ${1}! \e[0m"
@@ -709,12 +849,15 @@ example: $0 --kver=69420 --zipn=Kernel-Beta mcfg img hdr mkzip
 example: $0 --kver=1 --zipn=Kernel-Beta --obj=drivers/android/binder.o
 example: $0 --kver=2 --zipn=Kernel-Beta --obj=kernel/sched/
 example: $0 --kver=3 --zipn=Kernel-Beta--upr=r16
+example: $0 img mkzip dtb-only config=a52s
 	 mcfg   Runs make menuconfig
 	 img    Builds Kernel
 	 dtb    Builds dtb(o).img
 	 mod    Builds out-of-tree modules
 	 hdr    Builds kernel headers
 	 mkzip  Builds anykernel3 zip
+	 config=a73|a52s|m52  Selects the device defconfig (default: a73)
+	 dtb-only  Adds the base DTB to mkzip in place of vendor_boot.img
 	 --obj  Builds specific driver/subsystem
 	 rgn    Regenerates defconfig
 	 --upr  Uprevs kernel version in defconfig
@@ -916,6 +1059,8 @@ for arg in "$@"; do
 	;;
     "mkzip")
         mkzip
+        ;;
+    dtb-only|--dtb-only|--dt-only|config=*)
         ;;
     "--obj="*)
         object="${arg#*=}"
