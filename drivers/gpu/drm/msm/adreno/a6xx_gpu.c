@@ -2625,6 +2625,45 @@ static int a6xx_read_speedbin(struct device *dev, struct a6xx_gpu *a6xx_gpu,
 	return -ENOENT;
 }
 
+/* The Samsung Yupik boards share a GPU table distinct from other Kodiak
+ * devices. An older boot image may still supply the generic OPP table.
+ */
+static u32 a635_samsung_supported_hw(struct device *dev, u32 fuse, u32 fallback)
+{
+	static const char * const boards[] = {
+		"samsung,a52sxq", "samsung,a73xq", "samsung,m52xq", NULL
+	};
+	struct device_node *table __free(device_node) = NULL;
+	u32 mask;
+
+	switch (fuse) {
+	case 96:
+		mask = BIT(5);
+		break;
+	case 117:
+		mask = BIT(3);
+		break;
+	case 148:
+		mask = BIT(6);
+		break;
+	default:
+		return fallback;
+	}
+
+	if (!of_machine_compatible_match(boards))
+		return fallback;
+
+	table = dev_pm_opp_of_get_opp_desc_node(dev);
+	for_each_available_child_of_node_scoped(table, opp) {
+		u32 hw;
+
+		if (!of_property_read_u32(opp, "opp-supported-hw", &hw) && (hw & mask))
+			return mask;
+	}
+
+	return fallback;
+}
+
 static int a6xx_set_supported_hw(struct device *dev, struct a6xx_gpu *a6xx_gpu,
 		const struct adreno_info *info)
 {
@@ -2646,9 +2685,7 @@ static int a6xx_set_supported_hw(struct device *dev, struct a6xx_gpu *a6xx_gpu,
 	}
 
 	supp_hw = fuse_to_supp_hw(info, speedbin);
-	/* The A73 has its own OPPs for this fuse value. */
-	if (speedbin == 117 && of_machine_is_compatible("samsung,a73xq"))
-		supp_hw = BIT(3);
+	supp_hw = a635_samsung_supported_hw(dev, speedbin, supp_hw);
 
 	if (supp_hw == UINT_MAX) {
 		DRM_DEV_ERROR(dev,
