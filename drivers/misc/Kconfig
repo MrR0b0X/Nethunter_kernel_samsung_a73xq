@@ -438,6 +438,16 @@ config MISC_RTSX
 	tristate
 	default MISC_RTSX_PCI || MISC_RTSX_USB
 
+config UID_SYS_STATS
+	bool "Per-UID statistics"
+	depends on PROFILING && TASK_XACCT && TASK_IO_ACCOUNTING
+	depends on TRACEPOINTS && PROC_FS
+	help
+	  Export per-UID CPU times in microseconds under /proc/uid_cputime
+	  and foreground and background I/O statistics under /proc/uid_io.
+	  Android can change a UID's accounting state via /proc/uid_procstat
+	  and clear its counters when an application is removed.
+
 config OPEN_DICE
 	tristate "Open Profile for DICE driver"
 	depends on OF_RESERVED_MEM
