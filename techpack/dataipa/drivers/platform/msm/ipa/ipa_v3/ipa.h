@@ -68,6 +68,7 @@ struct ipa_smp2p;
  * @setup_complete:	Flag indicating whether setup stage has completed
  * @modem_state:	State of modem (stopped, running)
  * @modem_netdev:	Network device structure used for modem
+ * @wan:		Android WAN event interface for IPA v4.11
  * @qmi:		QMI information
  */
 struct ipa {
@@ -128,6 +129,7 @@ struct ipa {
 
 	atomic_t modem_state;		/* enum ipa_modem_state */
 	struct net_device *modem_netdev;
+	struct ipa_wan *wan;
 	struct ipa_qmi qmi;
 };
 

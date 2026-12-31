@@ -21,6 +21,7 @@
 
 #include "ipa.h"
 #include "ipa_endpoint.h"
+#include "ipa_intf.h"
 #include "ipa_mem.h"
 #include "ipa_modem.h"
 #include "ipa_smp2p.h"
@@ -346,8 +347,19 @@ static int ipa_rmnet_ioctl_extended(struct net_device *netdev, void __user *data
 
 	switch (reply.extended_ioctl) {
 	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
-		/* The data pipes are configured by the driver. */
+		/* The IPA driver owns ingress and egress pipe setup. */
+		if (priv->ipa->wan && net_eq(dev_net(netdev), &init_net))
+			reply.u.data = RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL;
 		break;
+	case RMNET_IOCTL_ADD_MUX_CHANNEL:
+	case RMNET_IOCTL_GET_MTU:
+	case RMNET_IOCTL_SET_MTU:
+	case RMNET_IOCTL_SET_OFFLOAD:
+	case RMNET_IOCTL_SET_SLEEP_STATE:
+		/* /dev/ipa and its power votes belong to the host modem. */
+		if (!net_eq(dev_net(netdev), &init_net))
+			return -EOPNOTSUPP;
+		return ipa_wan_ioctl(priv->ipa->wan, &reply, data);
 	case RMNET_IOCTL_GET_EPID:
 		reply.u.data = IPA_RMNET_EPID;
 		break;
@@ -653,6 +665,7 @@ int ipa_modem_stop(struct ipa *ipa)
 
 		cancel_work_sync(&priv->work);
 		unregister_netdev(netdev);
+		ipa_wan_reset(ipa->wan);
 
 		ipa->modem_netdev = NULL;
 		priv->rx->netdev = NULL;
@@ -754,11 +767,23 @@ int ipa_modem_config(struct ipa *ipa)
 {
 	void *notifier;
 
+	if (ipa->version == IPA_VERSION_4_11 && ipa->name_map[IPA_ENDPOINT_AP_MODEM_CTL_RX]) {
+		ipa->wan = ipa_wan_register(ipa->dev);
+		if (IS_ERR(ipa->wan)) {
+			dev_warn(ipa->dev, "could not register IPA WAN interface: %pe\n",
+				 ipa->wan);
+			ipa->wan = NULL;
+		}
+	}
+
 	ipa->nb.notifier_call = ipa_modem_notify;
 
 	notifier = qcom_register_ssr_notifier("mpss", &ipa->nb);
-	if (IS_ERR(notifier))
+	if (IS_ERR(notifier)) {
+		ipa_wan_unregister(ipa->wan);
+		ipa->wan = NULL;
 		return PTR_ERR(notifier);
+	}
 
 	ipa->notifier = notifier;
 
@@ -774,6 +799,8 @@ void ipa_modem_deconfig(struct ipa *ipa)
 	if (ret)
 		dev_err(dev, "error %d unregistering notifier", ret);
 
+	ipa_wan_unregister(ipa->wan);
+	ipa->wan = NULL;
 	ipa->notifier = NULL;
 	memset(&ipa->nb, 0, sizeof(ipa->nb));
 }
