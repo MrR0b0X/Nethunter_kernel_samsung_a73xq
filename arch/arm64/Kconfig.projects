@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config ARCH_YUPIK
+	bool "Samsung SM7325 (Yupik) devices"
+	depends on ARCH_QCOM && OF_OVERLAY
+	help
+	  Enable project and regional board selection for the Galaxy
+	  A52s, A73 and M52 on the Qualcomm SM7325 platform.
+
+if ARCH_YUPIK
+
+choice
+	prompt "Samsung project"
+
+config SEC_A52SXQ_PROJECT
+	bool "Samsung A52SXQ Project"
+
+config SEC_M52XQ_PROJECT
+	bool "Samsung M52XQ Project"
+
+config SEC_A73XQ_PROJECT
+	bool "Samsung A73XQ Project"
+
+endchoice
+
+choice
+	prompt "Samsung A52SXQ variant"
+	depends on SEC_A52SXQ_PROJECT
+
+config MACH_A52SXQ_EUR_OPEN
+	bool "Samsung A52SXQ EUR OPEN"
+
+config MACH_A52SXQ_KOR_SINGLE
+	bool "Samsung A52SXQ KOR SINGLE"
+
+config MACH_A52SXQ_CHN_TW
+	bool "Samsung A52SXQ CHN TW"
+
+endchoice
+
+choice
+	prompt "Samsung M52XQ variant"
+	depends on SEC_M52XQ_PROJECT
+
+config MACH_M52XQ_EUR_OPEN
+	bool "Samsung M52XQ EUR OPEN"
+
+config MACH_M52XQ_SWA_INS
+	bool "Samsung M52XQ SWA INS"
+
+config MACH_M52XQ_CIS_SER
+	bool "Samsung M52XQ CIS SER"
+
+endchoice
+
+choice
+	prompt "Samsung A73XQ variant"
+	depends on SEC_A73XQ_PROJECT
+
+config MACH_A73XQ_EUR_OPEN
+	bool "Samsung A73XQ EUR OPEN"
+
+endchoice
+
+endif
+
+config SAMSUNG_SM7325_DTBO_VARIANT
+	string "Samsung SM7325 DTBO variant" if !ARCH_YUPIK
+	depends on ARCH_QCOM && OF_OVERLAY
+	default "a52sxq-eur-open" if MACH_A52SXQ_EUR_OPEN
+	default "a52sxq-kor-single" if MACH_A52SXQ_KOR_SINGLE
+	default "a52sxq-chn-tw" if MACH_A52SXQ_CHN_TW
+	default "m52xq-eur-open" if MACH_M52XQ_EUR_OPEN
+	default "m52xq-swa-ins" if MACH_M52XQ_SWA_INS
+	default "m52xq-cis-ser" if MACH_M52XQ_CIS_SER
+	default "a73xq-eur-open" if MACH_A73XQ_EUR_OPEN
+	help
+	  The selected machine determines the regional DTBO set.
+	  Older configurations can still specify a variant directly.
