@@ -71,6 +71,7 @@ typedef void (*hdd_suspend_callback)(void);
  * Messages should use either bodyptr or bodyval; not both !!!
  * @callback: callback to be called by scheduler thread once message is posted
  *   and scheduler thread has started processing the message.
+ * @timer_callback: native callback for SYS_MSG_ID_MC_TIMER messages
  * @flush_callback: flush callback which will be invoked during driver unload
  *   such that component can release the ref count of common global objects
  *   like PSOC, PDEV, VDEV and PEER. A component needs to populate flush
@@ -86,7 +87,10 @@ struct scheduler_msg {
 	uint16_t reserved;
 	uint32_t bodyval;
 	void *bodyptr;
-	scheduler_msg_process_fn_t callback;
+	union {
+		scheduler_msg_process_fn_t callback;
+		qdf_mc_timer_callback_t timer_callback;
+	};
 	scheduler_msg_process_fn_t flush_callback;
 	qdf_list_node_t node;
 #ifdef WLAN_SCHED_HISTORY_SIZE
