@@ -557,13 +557,8 @@ static int __init system_heap_create(void)
 		uncached = dma_heap_add(&exp_info);
 		if (IS_ERR(uncached))
 			return PTR_ERR(uncached);
-		if (IS_ENABLED(CONFIG_ION)) {
-			int ret = ion_system_heap_register(sys_heap, uncached,
-							   &system_heap_ops);
-
-			if (ret)
-				return ret;
-		}
+		if (IS_ENABLED(CONFIG_ION))
+			ion_system_heap_register(sys_heap, uncached, &system_heap_ops);
 	}
 
 	if (IS_ENABLED(CONFIG_HIGHMEM) ||
