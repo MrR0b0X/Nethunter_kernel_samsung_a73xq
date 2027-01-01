@@ -270,8 +270,8 @@ rgn() {
 mcfg() {
     load_config
     echo -e "\n\e[1;93m[*] Making Menuconfig! \e[0m"
-    make "${MAKE[@]}" menuconfig
-    cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG
+    make "${MAKE[@]}" menuconfig || exit 1
+    cp -rf "${KDIR}"/out/.config "${KDIR}"/arch/arm64/configs/$CONFIG || exit 1
     echo -e "\n\e[1;32m[✓] Saved Modifications! \e[0m"
 }
 
@@ -294,10 +294,14 @@ img() {
     load_config
     echo -e "\n\e[1;93m[*] Building Kernel! \e[0m"
     BUILD_START=$(date +"%s")
-    time make -j"$PROCS" "${MAKE[@]}" 2>&1 | tee log.txt
+    local build_status=0
+    (
+        set -o pipefail
+        time make -j"$PROCS" "${MAKE[@]}" 2>&1 | tee log.txt
+    ) || build_status=$?
     BUILD_END=$(date +"%s")
     DIFF=$((BUILD_END - BUILD_START))
-    if [ -f "${KDIR}/out/arch/arm64/boot/Image" ]; then
+    if [[ $build_status == 0 && -s "${KDIR}/out/arch/arm64/boot/Image" ]]; then
         if [[ "${SILENT}" != "1" ]]; then
             tg "*Kernel Built after $((DIFF / 60)) minute(s) and $((DIFF % 60)) second(s)*"
         fi
@@ -498,9 +502,9 @@ mod() {
     load_config
     echo -e "\n\e[1;93m[*] Building Modules! \e[0m"
     mkdir -p "${KDIR}"/out/modules
-    make "${MAKE[@]}" modules_prepare
-    make -j"$PROCS" "${MAKE[@]}" modules INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
-    make "${MAKE[@]}" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules
+    make "${MAKE[@]}" modules_prepare || exit 1
+    make -j"$PROCS" "${MAKE[@]}" modules INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules || exit 1
+    make "${MAKE[@]}" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${KDIR}"/out/modules || exit 1
     if [[ "${DTB_ONLY}" != "1" ]]; then
         _repack_vendor_boot || exit 1
     fi
@@ -548,7 +552,7 @@ hdr() {
                 exit 1
             }
         fi
-        dpkg-deb -x "${OPENSSL_DEV_PKG}" .
+        dpkg-deb -x "${OPENSSL_DEV_PKG}" . || exit 1
         touch "${SSL_SENTINEL}"
         popd >/dev/null || exit 1
     fi
@@ -567,7 +571,7 @@ hdr() {
                 exit 1
             }
         fi
-        dpkg-deb -x "${YAML_DEV_PKG}" .
+        dpkg-deb -x "${YAML_DEV_PKG}" . || exit 1
         touch "${YAML_SENTINEL}"
         popd >/dev/null || exit 1
     fi
@@ -596,7 +600,7 @@ hdr() {
          HOSTCC="aarch64-linux-gnu-gcc -static ${HOST_CFLAGS} ${HOST_LDFLAGS}" \
          HOSTCXX="aarch64-linux-gnu-g++ -static" \
          HOSTLD=aarch64-linux-gnu-ld \
-         olddefconfig prepare modules_prepare
+         olddefconfig prepare modules_prepare || exit 1
 
     # ------------------------------------------------------------------
     # Step 3: Collect source-tree files
@@ -749,7 +753,7 @@ CONTROL_EOF
     # Step 8: Build the .deb package
     # ------------------------------------------------------------------
     echo -e "\n\e[1;93m[*] Building .deb package \e[0m"
-    fakeroot dpkg-deb --build "${pkgdir}" "${KDIR}/${pkgname}"
+    fakeroot dpkg-deb --build "${pkgdir}" "${KDIR}/${pkgname}" || exit 1
 
     echo -e "\n\e[1;32m[✓] Kernel Headers built: ${pkgname} \e[0m"
     if [[ "${HEADERS}" == "1" ]]; then
@@ -823,7 +827,7 @@ mkzip() {
 obj() {
     load_config
     echo -e "\n\e[1;93m[*] Building ${1}! \e[0m"
-    time make -j"$PROCS" "${MAKE[@]}" "$1"
+    time make -j"$PROCS" "${MAKE[@]}" "$1" || exit 1
     echo -e "\n\e[1;32m[✓] Built ${1}! \e[0m"
 }
 
