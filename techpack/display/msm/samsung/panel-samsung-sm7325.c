@@ -49,6 +49,7 @@ struct sm7325_panel_desc {
 	const char *second_supply;
 	u16 max_brightness;
 	u8 slice_height;
+	u16 poweron_delay_us;
 	u16 poweroff_delay_us;
 	u16 reset_assert_us;
 	u16 reset_release_us;
@@ -590,6 +591,7 @@ static const struct sm7325_panel_desc amb667an01_m52_desc = {
 	.second_supply = "vddi",
 	.max_brightness = 0x7ff,
 	.slice_height = 40,
+	.poweron_delay_us = 15000,
 	.reset_release_us = 5000,
 	.hs_rate = 1125000000,
 	.all_slices_per_packet = true,
@@ -827,6 +829,7 @@ static const struct sm7325_panel_desc amb667an01_a73_desc = {
 	.second_supply = "vddi",
 	.max_brightness = 0x7ff,
 	.slice_height = 40,
+	.poweron_delay_us = 15000,
 	.reset_release_us = 5000,
 	.hs_rate = 1125000000,
 	.all_slices_per_packet = true,
@@ -886,19 +889,29 @@ static int sm7325_panel_prepare(struct drm_panel *panel)
 		goto unlock;
 	}
 
+	if (ctx->desc->poweron_delay_us)
+		fsleep(ctx->desc->poweron_delay_us);
+
 	if (ctx->desc->reset_assert_us) {
-		gpiod_set_value_cansleep(ctx->reset, 1);
+		ret = gpiod_set_value_cansleep(ctx->reset, 1);
+		if (ret)
+			goto power_off;
 		fsleep(ctx->desc->reset_assert_us);
 	}
-	gpiod_set_value_cansleep(ctx->reset, 0);
+	ret = gpiod_set_value_cansleep(ctx->reset, 0);
+	if (ret)
+		goto power_off;
 	fsleep(ctx->desc->reset_release_us);
 
 	ret = sm7325_panel_send(ctx, &ctx->desc->on);
 	if (ret)
-		sm7325_panel_power_off(ctx);
-	else
-		ctx->powered = true;
+		goto power_off;
 
+	ctx->powered = true;
+	goto unlock;
+
+power_off:
+	sm7325_panel_power_off(ctx);
 unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
