@@ -49,6 +49,17 @@
 		bootargs = "quiet noirqdebug";
 	};
 
+	firmware {
+		android {
+			compatible = "android,firmware";
+
+			vbmeta {
+				compatible = "android,vbmeta";
+				parts = "vbmeta,boot,system,vendor,dtbo,product,odm,prism,optics,vbmeta_system,vendor_boot,recovery,abl,xbl,tz,hyp";
+			};
+		};
+	};
+
 	aliases {
 		bluetooth0 = &bluetooth;
 		mmc0 = &sdhc_2;
