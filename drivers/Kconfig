@@ -254,6 +254,10 @@ source "drivers/cdx/Kconfig"
 source "drivers/resctrl/Kconfig"
 
 source "drivers/samsung/Kconfig"
+if DRV_SAMSUNG && ARCH_YUPIK
+source "drivers/sti/common/Kconfig"
+source "drivers/sti/abc/Kconfig"
+endif
 source "drivers/kperfmon/Kconfig"
 
 source "drivers/spu_verify/Kconfig"
