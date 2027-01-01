@@ -13,6 +13,7 @@
 #include <linux/cc_platform.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-heap.h>
 #include <linux/err.h>
 #include <linux/highmem.h>
@@ -27,6 +28,7 @@
 
 struct system_heap_priv {
 	bool cc_shared;
+	bool uncached;
 };
 
 struct system_heap_buffer {
@@ -38,6 +40,7 @@ struct system_heap_buffer {
 	int vmap_cnt;
 	void *vaddr;
 	bool cc_shared;
+	bool uncached;
 };
 
 struct dma_heap_attachment {
@@ -46,6 +49,7 @@ struct dma_heap_attachment {
 	struct list_head list;
 	bool mapped;
 	bool cc_shared;
+	bool uncached;
 };
 
 #define cc_shared_buffer(b) (IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_CC_SHARED) && \
@@ -132,6 +136,7 @@ static int system_heap_attach(struct dma_buf *dmabuf,
 	INIT_LIST_HEAD(&a->list);
 	a->mapped = false;
 	a->cc_shared = buffer->cc_shared;
+	a->uncached = buffer->uncached;
 
 	attachment->priv = a;
 
@@ -165,6 +170,8 @@ static struct sg_table *system_heap_map_dma_buf(struct dma_buf_attachment *attac
 	int ret;
 
 	attrs = cc_shared_buffer(a) ? DMA_ATTR_CC_SHARED : 0;
+	if (a->uncached)
+		attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 	ret = dma_map_sgtable(attachment->dev, table, direction, attrs);
 	if (ret)
 		return ERR_PTR(ret);
@@ -180,7 +187,8 @@ static void system_heap_unmap_dma_buf(struct dma_buf_attachment *attachment,
 	struct dma_heap_attachment *a = attachment->priv;
 
 	a->mapped = false;
-	dma_unmap_sgtable(attachment->dev, table, direction, 0);
+	dma_unmap_sgtable(attachment->dev, table, direction,
+			  a->uncached ? DMA_ATTR_SKIP_CPU_SYNC : 0);
 }
 
 static int system_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
@@ -195,7 +203,7 @@ static int system_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 		invalidate_kernel_vmap_range(buffer->vaddr, buffer->len);
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		if (!a->mapped)
+		if (!a->mapped || a->uncached)
 			continue;
 		dma_sync_sgtable_for_cpu(a->dev, &a->table, direction);
 	}
@@ -216,7 +224,7 @@ static int system_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 		flush_kernel_vmap_range(buffer->vaddr, buffer->len);
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		if (!a->mapped)
+		if (!a->mapped || a->uncached)
 			continue;
 		dma_sync_sgtable_for_device(a->dev, &a->table, direction);
 	}
@@ -238,6 +246,8 @@ static int system_heap_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 	prot = vma->vm_page_prot;
 	if (cc_shared_buffer(buffer))
 		prot = pgprot_decrypted(prot);
+	if (IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_UNCACHED) && buffer->uncached)
+		prot = pgprot_writecombine(prot);
 
 	for_each_sgtable_sg(table, sg, i) {
 		unsigned long n = sg->length >> PAGE_SHIFT;
@@ -287,6 +297,8 @@ static void *system_heap_do_vmap(struct system_heap_buffer *buffer)
 	prot = PAGE_KERNEL;
 	if (cc_shared_buffer(buffer))
 		prot = pgprot_decrypted(prot);
+	if (IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_UNCACHED) && buffer->uncached)
+		prot = pgprot_writecombine(prot);
 	vaddr = vmap(pages, npages, VM_MAP, prot);
 	vfree(pages);
 
@@ -425,6 +437,7 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 	buffer->heap = heap;
 	buffer->len = len;
 	buffer->cc_shared = cc_shared;
+	buffer->uncached = priv->uncached;
 
 	INIT_LIST_HEAD(&pages);
 	i = 0;
@@ -454,6 +467,9 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 
 	sg = table->sgl;
 	list_for_each_entry_safe(page, tmp_page, &pages, lru) {
+		/* Clean the cached __GFP_ZERO writes before exposing a WC mapping. */
+		if (IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_UNCACHED) && buffer->uncached)
+			arch_dma_prep_coherent(page, page_size(page));
 		sg_set_page(sg, page, page_size(page), 0);
 		sg = sg_next(sg);
 		list_del(&page->lru);
@@ -514,6 +530,10 @@ static struct system_heap_priv system_heap_cc_shared_priv = {
 	.cc_shared = true,
 };
 
+static struct system_heap_priv system_uncached_heap_priv = {
+	.uncached = true,
+};
+
 static int __init system_heap_create(void)
 {
 	struct dma_heap_export_info exp_info;
@@ -526,6 +546,16 @@ static int __init system_heap_create(void)
 	sys_heap = dma_heap_add(&exp_info);
 	if (IS_ERR(sys_heap))
 		return PTR_ERR(sys_heap);
+
+	if (IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_UNCACHED)) {
+		struct dma_heap *uncached;
+
+		exp_info.name = "system-uncached";
+		exp_info.priv = &system_uncached_heap_priv;
+		uncached = dma_heap_add(&exp_info);
+		if (IS_ERR(uncached))
+			return PTR_ERR(uncached);
+	}
 
 	if (IS_ENABLED(CONFIG_HIGHMEM) ||
 	    !IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_CC_SHARED) ||

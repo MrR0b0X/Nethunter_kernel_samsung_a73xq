@@ -5,6 +5,15 @@ config DMABUF_HEAPS_SYSTEM
 	  Choose this option to enable the system dmabuf heap. The system heap
 	  is backed by pages from the buddy allocator. If in doubt, say Y.
 
+config DMABUF_HEAPS_SYSTEM_UNCACHED
+	bool "Uncached DMA-BUF system heap"
+	depends on DMABUF_HEAPS_SYSTEM=y && ARM64 && ARCH_HAS_DMA_PREP_COHERENT
+	help
+	  Provide the system-uncached heap for Android graphics and media
+	  clients that request write-combined CPU mappings.
+	  Newly zeroed pages are cleaned before they become visible to
+	  devices. The regular system heap keeps its cached mappings.
+
 config DMABUF_HEAPS_SYSTEM_CC_SHARED
 	bool "DMA-BUF System Heap for decrypted CoCo VMs"
 	depends on DMABUF_HEAPS && ARCH_HAS_MEM_ENCRYPT && DMABUF_HEAPS_SYSTEM=y
