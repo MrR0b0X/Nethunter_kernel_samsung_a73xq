@@ -99,8 +99,9 @@ static QDF_STATUS tdls_process_rx_mgmt(
 	tdls_soc_obj = rx_mgmt_event->tdls_soc_obj;
 	rx_mgmt = rx_mgmt_event->rx_mgmt;
 
-	if (!tdls_soc_obj || !rx_mgmt) {
-		tdls_err("invalid psoc object or rx mgmt");
+	if (!tdls_soc_obj || !rx_mgmt ||
+	    rx_mgmt->frame_len < TDLS_PUBLIC_ACTION_FRAME_OFFSET + 2) {
+		tdls_err("invalid psoc object or rx management frame");
 		return QDF_STATUS_E_INVAL;
 	}
 
