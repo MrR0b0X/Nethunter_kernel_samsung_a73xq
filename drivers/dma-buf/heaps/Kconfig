@@ -29,3 +29,12 @@ config DMABUF_HEAPS_CMA
 	  Choose this option to enable dma-buf CMA heap. This heap is backed
 	  by the Contiguous Memory Allocator (CMA). If your system has these
 	  regions, you should say Y here.
+
+config ION
+	bool "SM7325 Android ION system heap compatibility"
+	depends on ARCH_YUPIK && DMABUF_HEAPS_SYSTEM_UNCACHED
+	help
+	  Expose the Android ION system heap through /dev/ion for Galaxy
+	  applications using the legacy Qualcomm buffer allocation ABI.
+	  It supports both cached and write-combined DMA buffers.
+	  Protected buffers and carveouts are not provided.
