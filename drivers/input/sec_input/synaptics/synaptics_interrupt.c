@@ -237,7 +237,7 @@ static void synaptics_ts_status_event(struct synaptics_ts_data *ts, u8 *event_bu
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_get_touch_data(struct synaptics_ts_data *ts, const unsigned char *report,
+static int synaptics_ts_get_touch_data(struct synaptics_ts_data *ts, const unsigned char *report,
 		unsigned int report_size, unsigned int offset,
 		unsigned int bits, unsigned int *data)
 {
@@ -380,7 +380,7 @@ static int synaptics_ts_get_gesture_data(struct synaptics_ts_data *ts, const uns
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_parse_touch_report(struct synaptics_ts_data *ts,
+static int synaptics_ts_parse_touch_report(struct synaptics_ts_data *ts,
 		unsigned char *report, unsigned int report_size,
 		struct synaptics_ts_touch_data_blob *touch_data)
 {
@@ -815,7 +815,7 @@ exit:
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_get_event(struct synaptics_ts_data *ts,
+static int synaptics_ts_get_event(struct synaptics_ts_data *ts,
 		unsigned char *code, struct synaptics_ts_buffer *report,
 		struct synaptics_ts_touch_data_blob *tp_data)
 {

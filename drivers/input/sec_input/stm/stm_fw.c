@@ -54,7 +54,7 @@ struct stm_ts_header {
 #define DRAM_SIZE (32 * 1024) // 64kB
 #define	SIGNEDKEY_SIZE		(256)
 
-int stm_ts_check_dma_startanddone(struct stm_ts_data *ts)
+static int stm_ts_check_dma_startanddone(struct stm_ts_data *ts)
 {
 	int timeout = 60;
 	u8 reg[6] = { STM_TS_CMD_REG_W, 0x20, 0x00, 0x00, 0x71, 0xC0 };
@@ -121,7 +121,7 @@ static int stm_ts_check_erase_done(struct stm_ts_data *ts)
 	return 0;
 }
 
-int stm_ts_fw_fillflash(struct stm_ts_data *ts, u32 address, u8 *data, int size)
+static int stm_ts_fw_fillflash(struct stm_ts_data *ts, u32 address, u8 *data, int size)
 {
 	int remaining, index = 0;
 	int towrite = 0;

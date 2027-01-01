@@ -739,7 +739,7 @@ int stm_ts_set_opmode(struct stm_ts_data *ts, u8 mode)
 }
 
 
-void  stm_ts_set_utc_sponge(struct stm_ts_data *ts)
+static void  stm_ts_set_utc_sponge(struct stm_ts_data *ts)
 {
 	struct timespec64 current_time;
 	u8 data[6] = {STM_TS_CMD_SPONGE_OFFSET_UTC, 0};
@@ -871,7 +871,7 @@ void stm_ts_reset(struct stm_ts_data *ts, unsigned int ms)
 	sec_delay(TOUCH_POWER_ON_DWORK_TIME);
 }
 
-int stm_ts_reset_work_from_preparation_to_completion(struct stm_ts_data *ts, bool prepare, bool need_to_reset)
+static int stm_ts_reset_work_from_preparation_to_completion(struct stm_ts_data *ts, bool prepare, bool need_to_reset)
 {
 	if (prepare) {
 #if IS_ENABLED(CONFIG_INPUT_SEC_SECURE_TOUCH)
@@ -1724,7 +1724,7 @@ int _stm_tclm_data_write(struct stm_ts_data *ts, int address)
 	}
 }
 
-void stm_chk_tsp_ic_status(struct stm_ts_data *ts, int call_pos)
+static void stm_chk_tsp_ic_status(struct stm_ts_data *ts, int call_pos)
 {
 	u8 data[3] = { 0 };
 

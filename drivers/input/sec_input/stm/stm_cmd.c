@@ -295,7 +295,7 @@ static ssize_t support_feature_show(struct device *dev,
 	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d", feature);
 }
 
-ssize_t get_lp_dump_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t get_lp_dump_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct sec_cmd_data *sec = dev_get_drvdata(dev);
 	struct stm_ts_data *ts = container_of(sec, struct stm_ts_data, sec);
@@ -938,7 +938,7 @@ static void stm_ts_print_channel(struct stm_ts_data *ts, s16 *tx_data, s16 *rx_d
 	vfree(pStr);
 }
 
-void stm_ts_print_frame(struct stm_ts_data *ts, short *min, short *max)
+static void stm_ts_print_frame(struct stm_ts_data *ts, short *min, short *max)
 {
 	int i = 0;
 	int j = 0;
@@ -994,7 +994,7 @@ void stm_ts_print_frame(struct stm_ts_data *ts, short *min, short *max)
 	kfree(pStr);
 }
 
-int stm_ts_read_frame(struct stm_ts_data *ts, u8 type, short *min, short *max)
+static int stm_ts_read_frame(struct stm_ts_data *ts, u8 type, short *min, short *max)
 {
 	struct stm_ts_syncframeheader *psyncframeheader;
 	u8 reg[8] = { 0 };
@@ -1095,7 +1095,7 @@ ERROREXIT:
 	return rc;
 }
 
-int stm_ts_read_nonsync_frame(struct stm_ts_data *ts, short *min, short *max)
+static int stm_ts_read_nonsync_frame(struct stm_ts_data *ts, short *min, short *max)
 {
 	struct stm_ts_syncframeheader *psyncframeheader;
 	u8 reg[8] = { 0 };
@@ -1179,7 +1179,7 @@ ERROREXIT:
 }
 
 #define JITTER_TEST_RETRY	10
-int stm_ts_get_jitter_result(struct stm_ts_data *ts, u8 *reg, u8 count, s16 *result, u8 type)
+static int stm_ts_get_jitter_result(struct stm_ts_data *ts, u8 *reg, u8 count, s16 *result, u8 type)
 {
 	int rc = 0;
 	u8 address;
@@ -1470,7 +1470,7 @@ int stm_ts_panel_ito_test(struct stm_ts_data *ts, int testmode)
 	return result;
 }
 
-int stm_ts_panel_test_result(struct stm_ts_data *ts, int type)
+static int stm_ts_panel_test_result(struct stm_ts_data *ts, int type)
 {
 	u8 data[STM_TS_EVENT_BUFF_SIZE];
 	u8 cmd = STM_TS_READ_ONE_EVENT;
@@ -4506,7 +4506,7 @@ static void set_tsp_test_result(void *device_data)
 	input_info(true, &ts->client->dev, "%s: %s\n", __func__, buff);
 }
 
-int stm_ts_get_disassemble_count(struct stm_ts_data *ts)
+static int stm_ts_get_disassemble_count(struct stm_ts_data *ts)
 {
 	u8 data;
 	int ret;

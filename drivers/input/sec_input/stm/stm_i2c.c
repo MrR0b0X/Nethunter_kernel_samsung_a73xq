@@ -84,7 +84,7 @@ int stm_stui_tsp_type(void)
 #endif
 
 #ifdef TCLM_CONCEPT
-int stm_ts_tclm_execute_force_calibration(struct i2c_client *client, int cal_mode)
+static int stm_ts_tclm_execute_force_calibration(struct i2c_client *client, int cal_mode)
 {
 	struct stm_ts_data *ts = (struct stm_ts_data *)i2c_get_clientdata(client);
 
@@ -101,13 +101,13 @@ int stm_tclm_data_write(struct stm_ts_data *ts, int address)
 	return ts->tdata->tclm_write(ts->tdata->client, address);
 }
 
-int stm_tclm_i2c_data_read(struct i2c_client *client, int address)
+static int stm_tclm_i2c_data_read(struct i2c_client *client, int address)
 {
 	struct stm_ts_data *ts = i2c_get_clientdata(client);
 
 	return _stm_tclm_data_read(ts, address);
 }
-int stm_tclm_i2c_data_write(struct i2c_client *client, int address)
+static int stm_tclm_i2c_data_write(struct i2c_client *client, int address)
 {
 	struct stm_ts_data *ts = i2c_get_clientdata(client);
 
@@ -170,7 +170,7 @@ int stm_ts_write_to_sponge(struct stm_ts_data *ts, u8 *data, int length)
 
 }
 
-int stm_ts_i2c_write(struct stm_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
+static int stm_ts_i2c_write(struct stm_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
 {
 	int ret;
 	unsigned char retry;
@@ -282,7 +282,7 @@ err:
 	return -EIO;
 }
 
-int stm_ts_i2c_read(struct stm_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
+static int stm_ts_i2c_read(struct stm_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
 {
 	int ret;
 	unsigned char retry;

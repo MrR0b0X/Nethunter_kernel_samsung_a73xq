@@ -12,6 +12,8 @@
 #include <linux/module.h>
 #include <linux/input.h>
 
+#include "sec_input.h"
+
 static BLOCKING_NOTIFIER_HEAD(sec_input_notifier_list);
 
 /*

@@ -2158,7 +2158,7 @@ irqreturn_t stm_ts_irq_thread(int irq, void *ptr)
 	return IRQ_HANDLED;
 }
 
-int stm_ts_input_open(struct input_dev *dev)
+static int stm_ts_input_open(struct input_dev *dev)
 {
 	struct stm_ts_data *ts = input_get_drvdata(dev);
 	int ret;
@@ -2320,7 +2320,7 @@ void stm_ts_close_work(struct work_struct *work)
 }
 #endif
 #endif
-void stm_ts_input_close(struct input_dev *dev)
+static void stm_ts_input_close(struct input_dev *dev)
 {
 	struct stm_ts_data *ts = input_get_drvdata(dev);
 
@@ -2719,7 +2719,7 @@ error_allocate_mem:
 	return ret;
 }
 
-void stm_ts_release(struct stm_ts_data *ts)
+static void stm_ts_release(struct stm_ts_data *ts)
 {
 	input_info(true, &ts->client->dev, "%s\n", __func__);
 

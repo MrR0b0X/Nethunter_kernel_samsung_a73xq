@@ -29,7 +29,7 @@ static struct sec_cmd_data *sub_sec;
 
 #ifdef USE_SEC_CMD_QUEUE
 static void sec_cmd_store_function(struct sec_cmd_data *data);
-void sec_cmd_execution(struct sec_cmd_data *data, bool lock)
+static void sec_cmd_execution(struct sec_cmd_data *data, bool lock)
 {
 	if (lock)
 		mutex_lock(&data->fs_lock);

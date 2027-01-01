@@ -269,7 +269,7 @@ int synaptics_stui_tsp_type(void)
 }
 #endif
 
-int synaptics_ts_i2c_write(struct synaptics_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
+static int synaptics_ts_i2c_write(struct synaptics_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
 {
 	int ret;
 	unsigned char retry;
@@ -521,7 +521,7 @@ err:
 }
 
 
-int synaptics_ts_i2c_read(struct synaptics_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
+static int synaptics_ts_i2c_read(struct synaptics_ts_data *ts, u8 *reg, int cnum, u8 *data, int len)
 {
 	int ret;
 	unsigned char retry;
@@ -840,7 +840,7 @@ static void synaptics_ts_del_message_wrap(struct synaptics_ts_message_data_blob 
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_allocate_device(struct synaptics_ts_data *ts)
+static int synaptics_ts_allocate_device(struct synaptics_ts_data *ts)
 {
 	int retval = 0;
 
@@ -896,7 +896,7 @@ err_init_message_wrap:
  * @return
  *    none.
  */
-void synaptics_ts_remove_device(struct synaptics_ts_data *ts)
+static void synaptics_ts_remove_device(struct synaptics_ts_data *ts)
 {
 	if (!ts) {
 		pr_err("%s%s: Invalid tcm device handle\n", SECLOG, __func__);
@@ -928,7 +928,7 @@ void synaptics_ts_external_func(struct synaptics_ts_data *ts)
 		sec_input_set_temperature(&ts->client->dev, SEC_INPUT_SET_TEMPERATURE_IN_IRQ);
 }
 
-int synaptics_ts_input_open(struct input_dev *dev)
+static int synaptics_ts_input_open(struct input_dev *dev)
 {
 	struct synaptics_ts_data *ts = input_get_drvdata(dev);
 	int ret;
@@ -972,7 +972,7 @@ int synaptics_ts_input_open(struct input_dev *dev)
 	return 0;
 }
 
-void synaptics_ts_input_close(struct input_dev *dev)
+static void synaptics_ts_input_close(struct input_dev *dev)
 {
 	struct synaptics_ts_data *ts = input_get_drvdata(dev);
 
@@ -1385,7 +1385,7 @@ error_allocate_pdata:
 	return ret;
 }
 
-void synaptics_ts_release(struct i2c_client *client)
+static void synaptics_ts_release(struct i2c_client *client)
 {
 	struct synaptics_ts_data *ts = i2c_get_clientdata(client);
 
@@ -1487,7 +1487,7 @@ static void synaptics_ts_remove(struct i2c_client *client)
 	synaptics_ts_remove_device(ts);
 }
 
-void synaptics_ts_shutdown(struct i2c_client *client)
+static void synaptics_ts_shutdown(struct i2c_client *client)
 {
 	struct synaptics_ts_data *ts = i2c_get_clientdata(client);
 

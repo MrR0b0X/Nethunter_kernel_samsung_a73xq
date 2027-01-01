@@ -432,6 +432,7 @@ static void synaptics_ts_v1_dispatch_report(struct synaptics_ts_data *ts)
 			switch (tcm_msg->command) {
 			case SYNAPTICS_TS_CMD_RESET:
 				input_err(true, &ts->client->dev, "%s: Reset by CMD_RESET\n", __func__);
+				fallthrough;
 			case SYNAPTICS_TS_CMD_REBOOT_TO_ROM_BOOTLOADER:
 			case SYNAPTICS_TS_CMD_RUN_BOOTLOADER_FIRMWARE:
 			case SYNAPTICS_TS_CMD_RUN_APPLICATION_FIRMWARE:
@@ -804,6 +805,7 @@ retry:
 			break;
 		case STATUS_CONTINUED_READ:
 			input_err(true, &ts->client->dev, "%s:Out-of-sync continued read\n", __func__);
+			fallthrough;
 		case STATUS_IDLE:
 			tcm_msg->payload_length = 0;
 			retval = 0;
@@ -1269,7 +1271,7 @@ exit:
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_enable_report(struct synaptics_ts_data *ts,
+static int synaptics_ts_enable_report(struct synaptics_ts_data *ts,
 		unsigned char report_code, bool en)
 {
 	int retval = 0;
@@ -1325,7 +1327,7 @@ exit:
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_preserve_touch_report_config(struct synaptics_ts_data *ts)
+static int synaptics_ts_preserve_touch_report_config(struct synaptics_ts_data *ts)
 {
 	int retval = 0;
 	unsigned char resp_code;
@@ -1526,7 +1528,7 @@ int synaptics_ts_v1_parse_idinfo(struct synaptics_ts_data *ts,
 	return 0;
 }
 
-int synaptics_ts_v1_detect(struct synaptics_ts_data *ts, unsigned char *data,
+static int synaptics_ts_v1_detect(struct synaptics_ts_data *ts, unsigned char *data,
 		unsigned int size)
 {
 	int retval;
@@ -1616,7 +1618,7 @@ int synaptics_ts_v1_detect(struct synaptics_ts_data *ts, unsigned char *data,
 	return retval;
 }
 
-int synaptics_ts_v2_detect(struct synaptics_ts_data *ts, unsigned char *data,
+static int synaptics_ts_v2_detect(struct synaptics_ts_data *ts, unsigned char *data,
 		unsigned int size)
 {
 	/* don't use v2 version. so We will port it in Next project.*/
@@ -1879,7 +1881,7 @@ void synaptics_ts_get_touch_function(struct work_struct *work)
 
 }
 
-void  synaptics_ts_set_utc_sponge(struct synaptics_ts_data *ts)
+static void  synaptics_ts_set_utc_sponge(struct synaptics_ts_data *ts)
 {
 	int ret;
 	u8 data[4] = {0};
@@ -1912,7 +1914,7 @@ void  synaptics_ts_set_utc_sponge(struct synaptics_ts_data *ts)
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_get_dynamic_config(struct synaptics_ts_data *ts,
+static int synaptics_ts_get_dynamic_config(struct synaptics_ts_data *ts,
 		unsigned char id, unsigned short *value)
 {
 	int retval = 0;

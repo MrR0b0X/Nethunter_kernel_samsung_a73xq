@@ -40,7 +40,7 @@ enum {
  * @return
  *    on success, 0 or positive value; otherwise, negative value on error.
  */
-int synaptics_ts_identify(struct synaptics_ts_data *ts,
+static int synaptics_ts_identify(struct synaptics_ts_data *ts,
 		struct synaptics_ts_identification_info *id_info)
 {
 	int retval = 0;
@@ -347,7 +347,7 @@ exit:
  * @return
  *    Blocks to be updated
  */
-int synaptics_ts_compare_image_id_info(struct synaptics_ts_data *ts,
+static int synaptics_ts_compare_image_id_info(struct synaptics_ts_data *ts,
 		struct synaptics_ts_reflash_data_blob *reflash_data)
 {
 	enum update_area result;
@@ -1511,6 +1511,7 @@ static int synaptics_ts_do_reflash_generic(struct synaptics_ts_data *ts,
 			input_err(true, &ts->client->dev, "%s: Fail to update application firmware\n", __func__);
 			goto exit;
 		}
+		fallthrough;
 	case UPDATE_CONFIG_ONLY:
 		block = &reflash_data->image_info.data[AREA_APP_CONFIG];
 
@@ -1531,7 +1532,7 @@ exit:
 	return retval;
 }
 
-int synaptics_ts_do_fw_update(struct synaptics_ts_data *ts,
+static int synaptics_ts_do_fw_update(struct synaptics_ts_data *ts,
 		const unsigned char *image, unsigned int image_size,
 		unsigned int wait_delay_ms, bool force_reflash)
 {
