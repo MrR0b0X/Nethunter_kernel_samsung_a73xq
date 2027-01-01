@@ -1077,13 +1077,22 @@ static const struct backlight_ops sm7325_panel_backlight_ops = {
 	.update_status = sm7325_panel_update_brightness,
 };
 
+#define SM7325_PANEL(_panel, _desc) \
+	(IS_ENABLED(CONFIG_PANEL_##_panel) ? &(_desc) : NULL)
+
 static const struct sm7325_panel_desc *sm7325_panel_select(struct device *dev)
 {
 	static const struct sm7325_panel_desc * const a73_panels[] = {
-		&bf067xmm_desc, &wm6676z21_desc, &amb667an01_a73_desc, &amb667bv01_desc,
+		SM7325_PANEL(SW83109_BF067XMM_A73_FHD, bf067xmm_desc),
+		SM7325_PANEL(SW83109_WM6676Z21_FHD, wm6676z21_desc),
+		SM7325_PANEL(S6E3HAB_AMB667AN01_A73_FHD, amb667an01_a73_desc),
+		SM7325_PANEL(A73_S6E3FC3_AMB667BV01_FHD, amb667bv01_desc),
 	};
 	static const struct sm7325_panel_desc * const m52_panels[] = {
-		&ams646yd01_desc, &bf067xmm_m52_desc, &amb667an01_m52_desc, &amb667um36_desc,
+		SM7325_PANEL(S6E3FC3_AMS646YD01_LO_FHD, ams646yd01_desc),
+		SM7325_PANEL(SW83109_BF067XMM_FHD, bf067xmm_m52_desc),
+		SM7325_PANEL(S6E3HAB_AMB667AN01_FHD, amb667an01_m52_desc),
+		SM7325_PANEL(S6E3FA9_AMB667UM36_FHD, amb667um36_desc),
 	};
 	const struct sm7325_panel_desc *desc = of_device_get_match_data(dev);
 	const struct sm7325_panel_desc * const *panels;
@@ -1104,7 +1113,7 @@ static const struct sm7325_panel_desc *sm7325_panel_select(struct device *dev)
 	}
 
 	for (i = 0; i < count; i++)
-		if (!strcmp(sm7325_boot_panel, panels[i]->boot_name))
+		if (panels[i] && !strcmp(sm7325_boot_panel, panels[i]->boot_name))
 			return panels[i];
 
 	return NULL;
@@ -1195,9 +1204,18 @@ static void sm7325_panel_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id sm7325_panel_of_match[] = {
-	{ .compatible = "boe,bf067xmm-a73", .data = &bf067xmm_desc },
-	{ .compatible = "boe,bf067xmm-m52", .data = &bf067xmm_m52_desc },
-	{ .compatible = "samsung,ams646yd01-lo", .data = &ams646yd01_desc },
+	{
+		.compatible = "boe,bf067xmm-a73",
+		.data = SM7325_PANEL(SW83109_BF067XMM_A73_FHD, bf067xmm_desc),
+	},
+	{
+		.compatible = "boe,bf067xmm-m52",
+		.data = SM7325_PANEL(SW83109_BF067XMM_FHD, bf067xmm_m52_desc),
+	},
+	{
+		.compatible = "samsung,ams646yd01-lo",
+		.data = SM7325_PANEL(S6E3FC3_AMS646YD01_LO_FHD, ams646yd01_desc),
+	},
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sm7325_panel_of_match);
