@@ -1137,7 +1137,11 @@ static int imx258_power_on(struct device *dev)
 		dev_err(dev, "failed to deassert reset\n");
 		goto err_disable_clk;
 	}
-	fsleep(400);
+	/* A73 requires a longer MCLK settling interval before I2C. */
+	if (IS_ENABLED(CONFIG_CAMERA_MCLK_DELAY))
+		usleep_range(11000, 12000);
+	else
+		fsleep(400);
 
 	return ret;
 

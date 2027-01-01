@@ -27,3 +27,12 @@ config VIDEO_S5KGW3
 	select V4L2_CCI_I2C
 	help
 	  This is a Video4Linux2 sensor driver for the Samsung S5KGW3 camera.
+
+config CAMERA_MCLK_DELAY
+	bool "Extra sensor startup time on Galaxy A73"
+	depends on SEC_A73XQ_PROJECT && (VIDEO_GC5035 || VIDEO_IMX258)
+	default y
+	help
+	  Wait at least 11 ms after releasing reset on the Galaxy A73
+	  auxiliary cameras before the first I2C access. The IMX616
+	  already waits 20 ms.

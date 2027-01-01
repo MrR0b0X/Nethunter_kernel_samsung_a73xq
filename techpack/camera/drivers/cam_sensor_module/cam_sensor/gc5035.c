@@ -568,8 +568,11 @@ static int gc5035_power_on(struct device *dev)
 	usleep_range(1000, 1500);
 	gpiod_set_value_cansleep(gc->reset_gpio, 0);
 
-	/* 8192 clock cycles before the first register access (~0.35 ms), plus margin */
-	usleep_range(5000, 6000);
+	/* A73 requires a longer MCLK settling interval before I2C. */
+	if (IS_ENABLED(CONFIG_CAMERA_MCLK_DELAY))
+		usleep_range(11000, 12000);
+	else
+		usleep_range(5000, 6000);
 	return 0;
 }
 
