@@ -5,17 +5,49 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 
-void ib_trigger(struct input_booster *ib, enum ib_type type)
+static void ib_start(struct input_booster *ib, struct ib_profile *p)
 {
-	struct ib_profile *p = &ib->profiles[type];
-	unsigned long flags;
+	unsigned int tail_ms = p->tail_ms;
 
-	spin_lock_irqsave(&ib->lock, flags);
+	/* Stock caps the held phase in case an input release is lost. */
+	if (p->contacts && tail_ms)
+		tail_ms = 60000;
+
 	p->head_end = jiffies + msecs_to_jiffies(p->head_ms);
-	p->tail_end = p->head_end + msecs_to_jiffies(p->tail_ms);
+	p->tail_end = p->head_end + msecs_to_jiffies(tail_ms);
 	p->active = true;
 	mod_delayed_work(system_highpri_wq, &ib->work, 0);
-	spin_unlock_irqrestore(&ib->lock, flags);
+}
+
+void ib_trigger(struct input_booster *ib, enum ib_type type)
+{
+	guard(spinlock_irqsave)(&ib->lock);
+	ib_start(ib, &ib->profiles[type]);
+}
+
+void ib_contact(struct input_booster *ib, enum ib_type type, bool down)
+{
+	struct ib_profile *p = &ib->profiles[type];
+	unsigned long now;
+
+	guard(spinlock_irqsave)(&ib->lock);
+	if (down) {
+		p->contacts++;
+		ib_start(ib, p);
+		return;
+	}
+
+	if (!p->contacts)
+		return;
+	p->contacts--;
+	if (p->contacts || !p->active || !p->tail_ms)
+		return;
+
+	/* Short taps still get a full head phase before the tail starts. */
+	now = jiffies;
+	p->tail_end = (time_before(now, p->head_end) ? p->head_end : now) +
+		      msecs_to_jiffies(p->tail_ms);
+	mod_delayed_work(system_highpri_wq, &ib->work, 0);
 }
 
 /* Overlapping requests share the highest active floor on each resource. */

@@ -17,11 +17,18 @@ static void ib_event(struct input_handle *handle, unsigned int type,
 
 	if (type == EV_ABS && code == ABS_MT_TRACKING_ID) {
 		if (value < 0) {
-			if (ctx->contacts)
-				ctx->contacts--;
-			return;
+			if (!ctx->contacts)
+				return;
+			if (--ctx->contacts == 1)
+				ib_contact(ib, IB_MULTI_TOUCH, false);
+			else if (!ctx->contacts)
+				ib_contact(ib, IB_TOUCH, false);
+		} else if (++ctx->contacts == 1) {
+			ib_contact(ib, IB_TOUCH, true);
+		} else if (ctx->contacts == 2) {
+			ib_contact(ib, IB_MULTI_TOUCH, true);
 		}
-		profile = ctx->contacts++ ? IB_MULTI_TOUCH : IB_TOUCH;
+		return;
 	} else if (type == EV_REL && code == REL_WHEEL && value) {
 		profile = IB_WHEEL;
 	} else if (type == EV_KEY && value == 1) {
@@ -90,9 +97,16 @@ free:
 
 static void ib_disconnect(struct input_handle *handle)
 {
+	struct ib_handle *ctx = container_of(handle, struct ib_handle, handle);
+	struct input_booster *ib = handle->handler->private;
+
 	input_close_device(handle);
 	input_unregister_handle(handle);
-	kfree(container_of(handle, struct ib_handle, handle));
+	if (ctx->contacts >= 2)
+		ib_contact(ib, IB_MULTI_TOUCH, false);
+	if (ctx->contacts)
+		ib_contact(ib, IB_TOUCH, false);
+	kfree(ctx);
 }
 
 static const struct input_device_id ib_ids[] = {

@@ -15,6 +15,7 @@ struct ib_profile {
 	unsigned int head_ms, tail_ms;
 	u32 cpu[2], ddr[2];
 	unsigned long head_end, tail_end;
+	unsigned int contacts;
 	bool active;
 };
 
@@ -29,6 +30,7 @@ struct input_booster {
 int ib_register_handler(struct input_booster *ib);
 int ib_init_qos(struct device *dev, struct input_booster *ib);
 void ib_set_qos(struct input_booster *ib, u32 cpu, u32 ddr);
+void ib_contact(struct input_booster *ib, enum ib_type type, bool down);
 void ib_trigger(struct input_booster *ib, enum ib_type type);
 
 #endif
