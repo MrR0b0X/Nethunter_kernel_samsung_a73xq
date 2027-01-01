@@ -28,6 +28,391 @@
 #include <dt-bindings/clock/qcom,camcc-sc7280.h>
 #include <dt-bindings/media/video-interfaces.h>
 
+&{/} {
+	smd: samsung_mobile_device {
+		compatible = "simple-bus";
+
+		input_booster {
+			status = "okay";
+			compatible = "input_booster";
+			interconnects = <&gem_noc MASTER_APPSS_PROC 3 &mc_virt SLAVE_EBI1 3>;
+			resValcount = "2";
+			max_resource_count = "4";
+			max_cluster_count = "3";
+			#address-cells = <0x1>;
+			#size-cells = <0x0>;
+			cpu_cluster_policy = "7,4,0";
+			ib_release_values = "-1,0,-2,0";
+			allowed_resources = "0,1,2,3";
+
+			booster_key@1 {
+				reg = <1>;
+				input_booster,label = "key";
+				input_booster,type = <0x0>;
+				input_booster,head_time = <0x1f4>;
+				input_booster,tail_time = <0x0>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x0>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x0>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@2 {
+				reg = <2>;
+				input_booster,label = "touchkey";
+				input_booster,type = <0x1>;
+				input_booster,head_time = <0x1>;
+				input_booster,tail_time = <0x1f4>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x0>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x0>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@3 {
+				reg = <3>;
+				input_booster,label = "touch";
+				input_booster,type = <0x2>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x12c>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x101d00>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x3f9 0x3f9>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x2>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x5 0x5>;
+					};
+				};
+			};
+
+			booster_key@4 {
+				reg = <4>;
+				input_booster,label = "multitouch";
+				input_booster,type = <0x3>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x320>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x1f0e00 0x143700>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x2>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@5 {
+				reg = <5>;
+				input_booster,label = "keyboard";
+				input_booster,type = <0x4>;
+				input_booster,head_time = <0x82>;
+				input_booster,tail_time = <0x82>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x143700>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x2>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@6 {
+				reg = <6>;
+				input_booster,label = "MOUSE";
+				input_booster,type = <0x5>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x12c>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x77880>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x0>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@7 {
+				reg = <7>;
+				input_booster,label = "mouse_wheel";
+				input_booster,type = <0x6>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x0>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x0>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x0>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@8 {
+				reg = <8>;
+				input_booster,label = "pen_hover";
+				input_booster,type = <0x7>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x12c>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x143700 0x77880>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x0>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x0 0x0>;
+					};
+				};
+			};
+
+			booster_key@9 {
+				reg = <9>;
+				input_booster,label = "pen";
+				input_booster,type = <0x8>;
+				input_booster,head_time = <0xc8>;
+				input_booster,tail_time = <0x258>;
+
+				inputbooster,resource {
+					compatible = "resource";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					resource@1 {
+						reg = <1>;
+						resource,label = "CPU";
+						resource,value = <0x1af400 0x101d00>;
+					};
+
+					resource@2 {
+						reg = <2>;
+						resource,label = "DDR";
+						resource,value = <0x0 0x0>;
+					};
+
+					resource@3 {
+						reg = <3>;
+						resource,label = "HMP";
+						resource,value = <0x2 0x2>;
+					};
+
+					resource@4 {
+						reg = <4>;
+						resource,label = "LPM";
+						resource,value = <0x5 0x5>;
+					};
+				};
+			};
+		};
+
+		sec_abc {
+			compatible = "samsung,sec_abc";
+			status = "okay";
+
+			abc_spec_type1 {
+				module_list = "gpu", "gpu_qc", "gpu_qc", "camera", "camera", "vib";
+				name_list = "gpu_fault", "gpu_fault", "gpu_page_fault", "mipi_overflow", "i2c_fail", "int_gnd_short";
+				threshold_cnt = <0x14 0x2 0x14 0x1 0x1 0x19>;
+				threshold_time = <0x4b0 0x4b0 0x4b0 0x0 0x0 0x5>;
+			};
+		};
+
+		abc_hub {
+			compatible = "samsung,abc_hub";
+			status = "okay";
+
+			bootc {
+				bootc,time_spec_user = <0x186a0>;
+				bootc,time_spec_eng = <0x249f0>;
+				bootc,time_spec_fac = <0x186a0>;
+			};
+		};
+	};
+};
+
 &tlmm {
 	cam_mclk0_default: cam-mclk0-default-state {
 		pins = "gpio64";
@@ -449,8 +834,19 @@
 		};
 	};
 
-	vibrator {
-		compatible = "gpio-vibrator";
+	s2mu106_haptic: s2mu106-haptic {
+		compatible = "sec,s2mu106-haptic", "gpio-vibrator";
+		status = "okay";
+		haptic,operation_mode = <0x1>;
+		haptic,motor_en = <&tlmm 0x3e 0x0>;
+		haptic,frequency = <0x0>;
+		haptic,normal_ratio = <0x0>;
+		haptic,overdrive_ratio = <0x0>;
+		haptic,motor_type = "COINDC";
+		haptic,motor_strength = "0x64";
+		samsung,steps = <0x6>;
+		samsung,intensities = <0x0 0x7d0 0xfa0 0x1770 0x1f40 0x2710>;
+		samsung,haptic_intensities = <0x0 0xd48 0x1324 0x1964 0x2008 0x2710>;
 		enable-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
 	};
 
