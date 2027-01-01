@@ -83,6 +83,7 @@
 
 /* ioctl */
 #include "f_conn_gadget.ioctl.h"
+#include "u_conn_gadget.h"
 
 static const char conn_gadget_shortname[] = CONN_GADGET_SHORTNAME;
 
@@ -282,7 +283,7 @@ static inline void conn_gadget_unlock(atomic_t *excl)
 }
 
 /* add a request to the tail of a list */
-void conn_gadget_req_put(struct conn_gadget_dev *dev, struct list_head *head,
+static void conn_gadget_req_put(struct conn_gadget_dev *dev, struct list_head *head,
 		struct usb_request *req)
 {
 	unsigned long flags;
@@ -293,7 +294,7 @@ void conn_gadget_req_put(struct conn_gadget_dev *dev, struct list_head *head,
 }
 
 /* remove a request from the head of a list */
-struct usb_request *conn_gadget_req_get(struct conn_gadget_dev *dev, struct list_head *head)
+static struct usb_request *conn_gadget_req_get(struct conn_gadget_dev *dev, struct list_head *head)
 {
 	return conn_gadget_req_get_ex(dev, head, 1);
 }
@@ -372,7 +373,7 @@ void conn_gadget_req_move(struct conn_gadget_dev *dev, struct list_head *from_he
  return value:
   - empty : 1
  */
-int conn_gadget_empty(struct conn_gadget_dev *dev, struct list_head *head)
+static int conn_gadget_empty(struct conn_gadget_dev *dev, struct list_head *head)
 {
 	int empty = 0;
 	unsigned long flags;
