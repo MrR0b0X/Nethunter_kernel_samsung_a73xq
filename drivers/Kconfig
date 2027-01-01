@@ -259,6 +259,7 @@ source "drivers/samsung/Kconfig"
 if DRV_SAMSUNG && ARCH_YUPIK
 source "drivers/sti/common/Kconfig"
 source "drivers/sti/abc/Kconfig"
+source "drivers/input/input_boost/Kconfig"
 endif
 source "drivers/kperfmon/Kconfig"
 

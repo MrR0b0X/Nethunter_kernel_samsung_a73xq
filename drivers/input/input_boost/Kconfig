@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+config SEC_INPUT_BOOSTER
+	bool "Samsung input booster"
+	depends on INPUT_EVDEV && CPU_FREQ && OF
+	help
+	  Raise minimum CPU frequencies during input events according to
+	  the Samsung board's input booster profiles.
+
+config SEC_INPUT_BOOSTER_QC
+	def_bool SEC_INPUT_BOOSTER
+
+config SEC_INPUT_BOOSTER_HANDLER
+	def_bool SEC_INPUT_BOOSTER
